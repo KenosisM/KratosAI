@@ -43,9 +43,11 @@ public:
 		OmniCrushResistantLevel = reader->Get("OmniCrushResistantLevel", OmniCrushResistantLevel);
 		BuildingCrushableLevel = reader->Get("BuildingCrushableLevel", BuildingCrushableLevel);
 
-		// 墙的等级写在 [WallModel] 段，直接懒读该段（不额外挂钩子）
+		// 墙的等级写在 [WallModel] 段，直接懒读该段（不额外挂钩子）；
+		// 同时接受写在 [General] 里，方便只有 [General] 的 mod
 		INIBufferReader* wallReader = INI::GetSection(INI::Rules, "WallModel");
 		WallCrushableLevel = wallReader->Get("WallCrushableLevel", WallCrushableLevel);
+		WallCrushableLevel = reader->Get("WallCrushableLevel", WallCrushableLevel);
 	}
 
 	// 建筑的被碾压等级：未配置时跟随 OmniCrushResistantLevel

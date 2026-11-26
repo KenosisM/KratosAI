@@ -112,11 +112,13 @@ DEFINE_HOOK(0x741733, UnitClass_CrushCell_IsCrusher, 0x6)
 #pragma endregion
 
 // 跳过引擎在调用 ObjectClass::IsCrushable 之前的 Crusher 前置判断，
-// 让"能不能压"完全由 IsCrushable 按等级裁决（否则等级够了也会被布尔门挡回去）
-DEFINE_JUMP(LJMP, 0x73FB2A, 0x73FB47);
-DEFINE_JUMP(LJMP, 0x73FE5F, 0x73FE7C);
-DEFINE_JUMP(LJMP, 0x741529, 0x741546);
-DEFINE_JUMP(LJMP, 0x7438F7, 0x743918);
+// 让"能不能压"完全由 IsCrushable 按等级裁决（否则等级够了也会被布尔门挡回去）。
+// 注意：这四处原指令都是 6 字节的 mov reg,[reg+0x6C4]，不能用 5 字节的 DEFINE_JUMP 静态补丁
+// （会在指令中间留一个字节，并与其他 DLL 的 Syringe 钩子打架导致崩溃），必须用 6 字节的钩子。
+DEFINE_HOOK(0x73FB2A, CrusherGate_Skip1, 0x6) { return 0x73FB47; }
+DEFINE_HOOK(0x73FE5F, CrusherGate_Skip2, 0x6) { return 0x73FE7C; }
+DEFINE_HOOK(0x741529, CrusherGate_Skip3, 0x6) { return 0x741546; }
+DEFINE_HOOK(0x7438F7, CrusherGate_Skip4, 0x6) { return 0x743918; }
 
 #pragma region 全压 / 墙
 // 靠近目标时判定"是不是全压者"：原版比较 OmniCrusher 标记
@@ -233,7 +235,17 @@ DEFINE_HOOK(0x5F6CD0, ObjectClass_IsCrushable_CrushLevel, 0x6)
 		}
 		else
 		{
-			result = pThis->GetType()->Crushable;
+			// 非 Techno 对象（overlay/地形）：原版只看 [ObjectType]Crushable。
+			// 墙（Wall=yes 的 overlay）还要看碾压等级：等级 > WallCrushableLevel 时同样可压，
+			// 否则会出现"Crushable=no 的墙怎么都压不动、等级白写"的问题。
+			bool crushable = pThis->GetType()->Crushable;
+			if (!crushable && pThis->WhatAmI() == AbstractType::Overlay)
+			{
+				OverlayTypeClass* pOverlay = static_cast<OverlayTypeClass*>(pThis->GetType());
+				if (pOverlay->Wall)
+					crushable = Crush::GetCrushLevel(pCrusher) > General::Data()->WallCrushableLevel;
+			}
+			result = crushable;
 		}
 	}
 
