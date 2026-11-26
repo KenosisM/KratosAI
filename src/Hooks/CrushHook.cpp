@@ -20,6 +20,23 @@
 /// 判定规则：碾压者 CrushLevel > 被碾压者 CrushableLevel（严格大于）。
 /// 等级来源见 Ext/Helper/Crush.h（类型/全局基准 + Status.* 的 AE 加成）。
 
+namespace
+{
+	/// @brief 引擎的"碾压减速"标志位（TechnoClass + 0x6B5）。
+	///
+	/// 置位后 DriveLocomotionClass 每帧把 movementspeed_50 夹到减速系数；
+	/// 但整个引擎只有"真的压掉一个 overlay"的路径（0x73B067）会清零，
+	/// 所有"压不了"的出口都会把位留脏 —— 位一旦卡住就每帧减速、永久不恢复。
+	/// 所以我们在拒绝碾压的分支里补一次清零。
+	constexpr size_t CrushSlowdownFlagOffset = 0x6B5;
+
+	void ClearCrushSlowdownFlag(TechnoClass* pThis)
+	{
+		if (pThis)
+			*reinterpret_cast<BYTE*>(reinterpret_cast<BYTE*>(pThis) + CrushSlowdownFlagOffset) = 0;
+	}
+}
+
 #pragma region 碾压者判定
 // 移动类里"能不能碾压"的内联判断：Crusher 标记 -> 碾压等级 > 0
 DEFINE_HOOK(0x4B3504, DriveLocomotionClass_PassableCheck_IsCrusher, 0x8)
@@ -73,7 +90,12 @@ DEFINE_HOOK(0x6A377B, ShipLocomotionClass_PassableCheck_IsCrusher2, 0x8)
 DEFINE_HOOK(0x73AFEB, UnitClass_PerCellProcess_IsCrusher, 0x6)
 {
 	GET(FootClass*, pThis, EBP);
-	return Crush::GetCrushLevel(pThis) > 0 ? 0x73B002 : 0x73B074;
+	if (Crush::GetCrushLevel(pThis) > 0)
+		return 0x73B002;
+
+	// 压不了：顺手把残留的减速位清掉，避免永久减速
+	ClearCrushSlowdownFlag(pThis);
+	return 0x73B074;
 }
 
 DEFINE_HOOK(0x73FC6C, UnitClass_IsCellOccupied_IsCrusher, 0x6)
@@ -113,18 +135,22 @@ DEFINE_HOOK(0x73B013, UnitClass_PerCellProcess_CrusherWall, 0x6)
 	enum { CanCrush = 0x73B036, CannotCrush = 0x73B074 };
 
 	GET(OverlayTypeClass*, pOverlay, ESI);
+	GET(UnitClass*, pThis, EBP);
 
 	// 原版逻辑：ArrayIndex == 0（GASAND 沙袋）默认可压
 	if (!pOverlay->ArrayIndex || pOverlay->Crushable)
 		return CanCrush;
 
-	if (!pOverlay->Wall)
+	// 不是墙（矿石之类）或墙的等级不够：压不了，清掉残留的减速位
+	if (!pOverlay->Wall
+		|| (pThis->Type->MovementZone != MovementZone::CrusherAll
+			&& Crush::GetCrushLevel(pThis) <= General::Data()->WallCrushableLevel))
+	{
+		ClearCrushSlowdownFlag(pThis);
 		return CannotCrush;
+	}
 
-	GET(UnitClass*, pThis, EBP);
-
-	return pThis->Type->MovementZone == MovementZone::CrusherAll
-		|| Crush::GetCrushLevel(pThis) > General::Data()->WallCrushableLevel ? CanCrush : CannotCrush;
+	return CanCrush;
 }
 
 DEFINE_HOOK(0x73F42E, UnitClass_IsCellOccupied_CrushWall, 0x6)
@@ -161,12 +187,19 @@ DEFINE_HOOK(0x4B19B8, DriveLocomotionClass_ProcessMoving_CrushWall, 0x8)
 
 DEFINE_HOOK(0x4B1A1B, DriveLocomotionClass_ProcessMoving_CrusherAll, 0x8)
 {
-	enum { CanCrush = 0x4B1A2C, CannotCrush = 0x4B1A77 };
+	// 0x4B1A2C 会置"碾压减速"位（+0x6B5），只有真正压掉 overlay 才会被清；
+	// 非 CrusherAll 的单位走等级全压时不能置位，否则会永久减速。
+	enum { CanCrush = 0x4B1A2C, TiltOnly = 0x4B1A36, CannotCrush = 0x4B1A77 };
 
 	GET(FootClass*, pLinkedTo, ECX);
 
-	return pLinkedTo->GetTechnoType()->MovementZone == MovementZone::CrusherAll
-		|| Crush::GetCrushLevel(pLinkedTo) > General::Data()->OmniCrusherLevel ? CanCrush : CannotCrush;
+	if (pLinkedTo->GetTechnoType()->MovementZone == MovementZone::CrusherAll)
+		return CanCrush;
+
+	if (Crush::GetCrushLevel(pLinkedTo) > General::Data()->OmniCrusherLevel)
+		return TiltOnly; // 跳过 mov [foot+0x6B5],1，保留后面的前倾
+
+	return CannotCrush;
 }
 
 DEFINE_HOOK_AGAIN(0x6A2BB8, LocomotionClass_PassableCheck_CrusherAll, 0x8) // Ship
