@@ -46,15 +46,6 @@ int Crush::CalcCrushLevel(TechnoClass* pThis)
 	TechnoTypeExt::TypeData* pData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(pType);
 	if (pData)
 	{
-		// 选项 c：类型上写了 CrushLevel（任意一档）就把它当作 Crusher 类型。
-		// 这样引擎自带的「只认 Type->Crusher」的几处门（机甲/舰船 PassableCheck）也能通过，
-		// 不需要为它们单独飞线。代价是：只给精英档写等级时，新兵也会变成碾压者。
-		if (!pType->Crusher
-			&& (pData->CrushLevel >= 0 || pData->CrushLevel_Veteran >= 0 || pData->CrushLevel_Elite >= 0))
-		{
-			pType->Crusher = true;
-		}
-
 		int level = PickLevel(pData->CrushLevel, pData->CrushLevel_Veteran, pData->CrushLevel_Elite,
 			pThis->Veterancy.GetRemainingLevel());
 		if (level >= 0)
@@ -162,15 +153,6 @@ int Crush::GetOverlayCrushableLevel(OverlayTypeClass* pOverlay)
 	{
 		INIBufferReader* reader = INI::GetSection(INI::Rules, pOverlay->ID);
 		level = reader->Get("CrushableLevel", level);
-	}
-
-	// 墙没有单独配置时，回落到 [General]/[WallModel] 的 WallCrushableLevel；
-	// 该值默认 -1（未配置），此时完全走原版（只有 CrusherAll 能压墙）。
-	if (level < 0 && pOverlay->Wall)
-	{
-		int globalLevel = General::Data()->WallCrushableLevel;
-		if (globalLevel >= 0)
-			level = globalLevel;
 	}
 
 	OverlayCrushableLevels[pOverlay] = level;
