@@ -139,6 +139,17 @@ DEFINE_HOOK(0x73B013, UnitClass_PerCellProcess_CrusherWall, 0x6)
 	GET(OverlayTypeClass*, pOverlay, ESI);
 	GET(UnitClass*, pThis, EBP);
 
+	// overlay 自己配了 CrushableLevel 就以它为准（不配置则完全走原版规则）
+	int overlayLevel = Crush::GetOverlayCrushableLevel(pOverlay);
+	if (overlayLevel >= 0)
+	{
+		if (Crush::GetCrushLevel(pThis) > overlayLevel)
+			return CanCrush;
+
+		ClearCrushSlowdownFlag(pThis);
+		return CannotCrush;
+	}
+
 	// 原版逻辑：ArrayIndex == 0（GASAND 沙袋）默认可压
 	if (!pOverlay->ArrayIndex || pOverlay->Crushable)
 		return CanCrush;
@@ -167,6 +178,11 @@ DEFINE_HOOK(0x73F42E, UnitClass_IsCellOccupied_CrushWall, 0x6)
 
 	GET(OverlayTypeClass*, pOverlayType, ESI);
 
+	// overlay 自己配了 CrushableLevel 就以它为准（不配置则完全走原版规则）
+	int overlayLevel = Crush::GetOverlayCrushableLevel(pOverlayType);
+	if (overlayLevel >= 0)
+		return crushLevel > overlayLevel ? CanCrush : CannotCrush;
+
 	if (pOverlayType->Crushable
 		|| (pOverlayType->Wall
 			&& (pThis->Type->MovementZone == MovementZone::CrusherAll
@@ -182,6 +198,11 @@ DEFINE_HOOK(0x4B19B8, DriveLocomotionClass_ProcessMoving_CrushWall, 0x8)
 
 	GET(FootClass*, pLinkedTo, ECX);
 	GET(OverlayTypeClass*, pOverlay, ESI);
+
+	// overlay 自己配了 CrushableLevel 就以它为准（不配置则完全走原版规则）
+	int overlayLevel = Crush::GetOverlayCrushableLevel(pOverlay);
+	if (overlayLevel >= 0)
+		return Crush::GetCrushLevel(pLinkedTo) > overlayLevel ? CanCrush : CannotCrush;
 
 	return pOverlay->Wall && Crush::GetCrushLevel(pLinkedTo) > General::Data()->WallCrushableLevel
 		? CanCrush : CannotCrush;
@@ -236,13 +257,16 @@ DEFINE_HOOK(0x5F6CD0, ObjectClass_IsCrushable_CrushLevel, 0x6)
 		else
 		{
 			// 非 Techno 对象（overlay/地形）：原版只看 [ObjectType]Crushable。
-			// 墙（Wall=yes 的 overlay）还要看碾压等级：等级 > WallCrushableLevel 时同样可压，
-			// 否则会出现"Crushable=no 的墙怎么都压不动、等级白写"的问题。
+			// overlay 自己配了 CrushableLevel 就以它为准；否则墙（Wall=yes）按
+			// 等级 > WallCrushableLevel 判定，其余保持原版。
 			bool crushable = pThis->GetType()->Crushable;
-			if (!crushable && pThis->WhatAmI() == AbstractType::Overlay)
+			if (pThis->WhatAmI() == AbstractType::Overlay)
 			{
 				OverlayTypeClass* pOverlay = static_cast<OverlayTypeClass*>(pThis->GetType());
-				if (pOverlay->Wall)
+				int overlayLevel = Crush::GetOverlayCrushableLevel(pOverlay);
+				if (overlayLevel >= 0)
+					crushable = Crush::GetCrushLevel(pCrusher) > overlayLevel;
+				else if (!crushable && pOverlay->Wall)
 					crushable = Crush::GetCrushLevel(pCrusher) > General::Data()->WallCrushableLevel;
 			}
 			result = crushable;
