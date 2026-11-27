@@ -26,6 +26,8 @@ public:
 	int OmniCrushResistantLevel = 10; // [General] 全免疫等级
 	int BuildingCrushableLevel = -1;  // [General] 建筑被压等级，<0 表示取 OmniCrushResistantLevel
 	int WallCrushableLevel = 10;      // [WallModel] 墙被压等级
+	bool CrushDealsDamage = false;    // [General] 碾压击杀改为普通伤害结算（来源=碾压者，走 [CombatDamage] CrushWarhead）
+	std::string CrushKillWarhead{};   // [General] 碾压伤害使用的弹头（留空 = 用 CrushWarhead；填别的弹头可避开 Revenge 的弹头过滤等）
 
 	virtual void Read(INIBufferReader* reader) override
 	{
@@ -48,6 +50,10 @@ public:
 		INIBufferReader* wallReader = INI::GetSection(INI::Rules, "WallModel");
 		WallCrushableLevel = wallReader->Get("WallCrushableLevel", WallCrushableLevel);
 		WallCrushableLevel = reader->Get("WallCrushableLevel", WallCrushableLevel);
+
+		// 碾压击杀走普通伤害结算（默认关，保持原版静默击杀）
+		CrushDealsDamage = reader->Get("CrushDealsDamage", CrushDealsDamage);
+		CrushKillWarhead = reader->Get("CrushKillWarhead", CrushKillWarhead);
 	}
 
 	// 建筑的被碾压等级：未配置时跟随 OmniCrushResistantLevel
