@@ -25,7 +25,7 @@ public:
 	int OmniCrusherLevel = 10;        // [General] 全压者等级
 	int OmniCrushResistantLevel = 10; // [General] 全免疫等级
 	int BuildingCrushableLevel = -1;  // [General] 建筑被压等级，<0 表示取 OmniCrushResistantLevel
-	int WallCrushableLevel = 10;      // [WallModel] 墙被压等级
+	int WallCrushableLevel = -1;      // [WallModel]/[General] 墙的默认被压等级，<0 = 未配置（沿用原版：只有 CrusherAll 能压墙）
 
 	virtual void Read(INIBufferReader* reader) override
 	{
