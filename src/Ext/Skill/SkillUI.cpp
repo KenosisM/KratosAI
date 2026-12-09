@@ -832,10 +832,11 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 	{
 		return;
 	}
+	const UnitKey key = SkillUIManager::MakeUnitKey(unit);
 	for (SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
 	{
 		if (event.Type == SkillUiEventType::SkillReport
-			&& event.Unit == unit && event.SkillId == skillId)
+			&& event.Key == key && event.SkillId == skillId)
 		{
 			event.Kind = kind;
 			event.NewValue = newValue;
@@ -846,6 +847,7 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 	}
 	SkillUiEvent event{};
 	event.Type = SkillUiEventType::SkillReport;
+	event.Key = key;
 	event.Unit = unit;
 	event.SkillId = skillId;
 	event.Kind = kind;
@@ -982,14 +984,6 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	const UnitKey unitKey = MakeUnitKey(unit);
 	const int deadline = static_cast<int>(Unsorted::CurrentFrame.get())
 		+ runtime->Cooldown;
-	if (runtime->Cooldown > 0)
-	{
-		SkillUIManager::Instance.Cooldowns.Push(skillId, unitKey, deadline);
-	}
-	else
-	{
-		SkillUIManager::Instance.Cooldowns.Erase(skillId, unitKey);
-	}
 	for (auto& [groupId, group] : SkillUIManager::Instance.Groups)
 	{
 		(void)groupId;
@@ -1092,6 +1086,10 @@ static SkillAggregate BuildAggregateFromList(
 		aggregate.TotalHeld += contribution.Held;
 		aggregate.TotalNoFunds += contribution.NoFunds;
 		aggregate.TotalReady += contribution.Ready;
+		if (contribution.Visible && contribution.AutoCast)
+		{
+			++aggregate.TotalAutoCast;
+		}
 	}
 	if (aggregate.TotalHeld > 0)
 	{
@@ -1896,7 +1894,10 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 
 	if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::LeftPress))
 	{
-		SkillUIManager::Instance.OnButtonClick(this);
+		if (!this->CastDisabled)
+		{
+			SkillUIManager::Instance.OnButtonClick(this);
+		}
 	}
 	else if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::RightPress))
 	{
@@ -2248,7 +2249,6 @@ void SkillUIManager::InitClear()
 {
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
-	this->Cooldowns.Clear();
 	this->CurrentButton = nullptr;
 	for (SkillPanel& panel : this->Panels)
 	{
@@ -2427,7 +2427,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 			}),
 		this->SkillUiEvents.end());
 	SkillUIManager::UnregisterGlobalUnit(unit);
-	this->Cooldowns.EraseUnit(MakeUnitKey(unit));
 	this->LocalApplyRequested = true;
 	removeUnit(this->SelectedUnits);
 	const bool hadTargetState = this->Targeting || this->PlacementMode;
@@ -2912,7 +2911,6 @@ void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
 			{
 				const int deadline =
 					static_cast<int>(Unsorted::CurrentFrame.get()) + runtime.Cooldown;
-				this->Cooldowns.Push(skillId, key, deadline);
 				group.Cooldowns.Push(skillId, key, deadline);
 			}
 		}
@@ -4552,10 +4550,6 @@ void SkillUIManager::FlushSkillUiEvents()
 			break;
 		case SkillUiEventType::UnitOwnerChanged:
 		case SkillUiEventType::UnitLimboChanged:
-			if (!IsPanelUnit(event.Unit))
-			{
-				this->Cooldowns.EraseUnit(MakeUnitKey(event.Unit));
-			}
 			this->RefreshGlobalForUnit(event.Unit);
 			this->RefreshLocalForUnit(event.Unit);
 			break;
@@ -6787,6 +6781,7 @@ void SkillUIManager::OnLoadGame(EventSystem* sender, Event e, void* args)
 	else if (load->IsEnd())
 	{
 		SkillStatus::RebindAllPlacedBuildings();
+		SkillUIManager::NotifySelectionChanged();
 	}
 }
 

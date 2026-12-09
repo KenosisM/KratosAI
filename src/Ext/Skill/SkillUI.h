@@ -232,6 +232,7 @@ enum class SkillUiEventType : uint8_t
 struct SkillUiEvent
 {
 	SkillUiEventType Type = SkillUiEventType::SelectionChanged;
+	UnitKey Key{};
 	TechnoClass* Unit = nullptr;
 	uint64_t SkillId = 0;
 	uint8_t Kind = 0;
@@ -509,7 +510,6 @@ public:
 	mutable std::vector<TechnoClass*> GlobalCarrierOrder{};
 	mutable bool GlobalCarrierOrderDirty = true;
 	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};
-	CooldownHeap Cooldowns{};
 	std::vector<std::string> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsReady = false;
