@@ -227,7 +227,6 @@ struct SkillUiEvent
 	int OldValue = 0;
 	int NewValue = 0;
 	bool Structural = false;
-	bool PendingStart = false;
 	const char* Source = nullptr;
 };
 
@@ -442,8 +441,7 @@ public:
 		const std::vector<TechnoClass*>& units);
 	bool RefreshPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		const std::vector<TechnoClass*>& units);
-	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false,
-		bool pendingStart = false);
+	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false);
 	static void NotifySelectionChanged();
 	static void NotifyUnitRemoved(TechnoClass* unit);
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
@@ -455,7 +453,7 @@ public:
 	void RemoveUnit(TechnoClass* unit);
 	static bool IsUnitReported(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
-	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
+	static void EnqueueReport(TechnoClass* unit, uint64_t skillId,
 		int oldValue, int newValue, bool structural, const char* source);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void OnGadgetDestroyed(GadgetClass* gadget);

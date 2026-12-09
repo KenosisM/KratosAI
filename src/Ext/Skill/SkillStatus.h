@@ -447,7 +447,7 @@ private:
 	void ApplyRemoveEffectsEnd(const SkillStageData& stage);
 	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
 	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell,
-		TargetClass target, bool autoCast);
+		TargetClass target);
 	SkillRuntime MakeRuntime(const SkillTypeData* data, int order) const;
 	SkillRuntime* EnsureRuntime(const SkillTypeData* data);
 	void ProcessNext();

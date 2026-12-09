@@ -800,7 +800,7 @@ bool SkillUIManager::ShouldReport(TechnoClass* unit, uint64_t skillId)
 	return skillIt != unitIt->second.end() && !skillIt->second.empty();
 }
 
-void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
+void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId,
 	int oldValue, int newValue, bool structural, const char* source)
 {
 	if (!unit)
@@ -815,8 +815,6 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 		{
 			event.NewValue = newValue;
 			event.Structural = event.Structural || structural;
-			event.PendingStart = event.PendingStart
-				|| kind == static_cast<uint8_t>(SkillUiChangeKind::PendingStart);
 			event.Source = source;
 			return;
 		}
@@ -829,8 +827,6 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 	event.OldValue = oldValue;
 	event.NewValue = newValue;
 	event.Structural = structural;
-	event.PendingStart =
-		kind == static_cast<uint8_t>(SkillUiChangeKind::PendingStart);
 	event.Source = source;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
@@ -878,8 +874,7 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	return contribution;
 }
 
-void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural,
-	bool pendingStart)
+void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural)
 {
 	if (!unit)
 	{
@@ -4586,11 +4581,9 @@ void SkillUIManager::FlushSkillUiEvents()
 			this->RefreshLocalForUnit(event.Unit);
 			break;
 		case SkillUiEventType::SkillReport:
-			if (event.Structural || event.PendingStart
-				|| ShouldReport(event.Unit, event.SkillId))
+			if (event.Structural || ShouldReport(event.Unit, event.SkillId))
 			{
-				OnSkillChanged(event.Unit, event.SkillId,
-					event.Structural, event.PendingStart);
+				OnSkillChanged(event.Unit, event.SkillId, event.Structural);
 			}
 			break;
 		case SkillUiEventType::HouseTechChanged:

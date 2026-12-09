@@ -435,7 +435,7 @@ SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
 }
 
 void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
-	CellStruct cell, TargetClass target, bool autoCast)
+	CellStruct cell, TargetClass target)
 {
 	if (!data || data->NextSkill.empty())
 	{
@@ -468,9 +468,7 @@ void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
 	this->ChainNextSkill = nextId;
 	this->ChainRemaining = remaining;
 	this->ChainDelay = std::max(0, data->NextDelay);
-	this->ChainNextTargetMode = data->NextTarget == SkillNextTarget::Retarget
-		&& autoCast
-		? SkillNextTarget::Keep : data->NextTarget;
+	this->ChainNextTargetMode = data->NextTarget;
 	this->ChainKind = targetKind;
 	this->ChainCell = cell;
 	this->ChainTarget = target;
@@ -1822,7 +1820,7 @@ void SkillStatus::UpdateProductions()
 			// decides its targeting mode in ProcessNext.
 			this->QueueNext(data, 0,
 				CellClass::Coord2Cell(this->pTechno->GetCoords()),
-				TargetClass(this->pTechno), false);
+				TargetClass(this->pTechno));
 
 						this->StartNextInQueue(data->QueueName);
 			continue;
@@ -1876,7 +1874,7 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 		SkillUIManager::Instance.RefreshGlobalForUnit(this->pTechno);
 	}
 	SkillUIManager::EnqueueReport(this->pTechno, skillId,
-		static_cast<uint8_t>(kind), oldValue, newValue, structural, source);
+		oldValue, newValue, structural, source);
 }
 
 void SkillStatus::RefreshCostAffordability(bool checkMoney, bool checkCounter,
@@ -4398,7 +4396,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 			this->ApplyAttachEffect(data, { effect.Effect }, target, cell, data->Cast.Settings);
 		}
 		this->FinishStage(data, data->Cast, cell, target, true, true);
-		this->QueueNext(data, targetKind, cell, target, autoCast);
+		this->QueueNext(data, targetKind, cell, target);
 		return;
 	}
 
@@ -4644,7 +4642,7 @@ void SkillStatus::ProcessPendingCast()
 			this->FinishStage(data, data->Cast, this->Pending.Cell,
 				this->Pending.Target, true, true);
 			this->QueueNext(data, this->Pending.Kind, this->Pending.Cell,
-				this->Pending.Target, this->Pending.AutoCast);
+				this->Pending.Target);
 			this->CancelPendingCast();
 		}
 		return;
