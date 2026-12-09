@@ -39,7 +39,7 @@ EffectType/Effect/SkillData.h  AE Skill.*
 |---|---|
 | 新增标签 | `UI.Group`、`UI.StackMode`、`UI.StackOffset`、`UI.Cloak`、`UI.Darken`、`[SkillUI] UI.FocusKey`、`Skill.<Stage>.BuildingEffect` |
 | 移除标签 | `UI.Scope`（已无对应字段）、`UI.Anchor=Parent`（枚举里只剩 Screen/Unit）、`[SkillUI] UI.GroupSwitchKey`（改名 FocusKey） |
-| 语义变化 | 面板身份改为 **Group**（一个 Group 一个面板）；`UI.Slot*` 空槽不再占位；`UI.Combine` 改为同优先级平手规则；`UI.VisibleSelection` 与面板级 `UI.Require*` 仍解析但**不再生效**；面板数上限 32；本地多面板自下而上堆叠；放置预览的空指针已加保护 |
+| 语义变化 | 面板身份改为 **Group**（一个 Group 一个面板）；`UI.Slot*` 空槽不再占位；`UI.Combine` 改为同优先级平手规则；`UI.VisibleSelection` 与面板级 `UI.Require*` 仍解析但**不再生效**；面板数上限 32；本地只绘制 `DisplayedGroup` 一个面板；放置预览的空指针已加保护 |
 | 默认值变化 | `UI.VisibleSelection` 默认 `Single → Any`（且已不生效） |
 
 ---
@@ -411,15 +411,15 @@ Skill.Disable.BelowElite=No        ; 同上（当前实现永不命中） | UI
 - 一个 Group 一个面板；同 Group 的多套 Set 合并进同一面板。
 - 本地面板只在"焦点组"显示，`[SkillUI] UI.FocusKey` 循环切换焦点；全局面板（`UI.IsGlobal=Yes`）始终显示。
 - 组内 `UI.StackMode=Replace`（默认）只取 Priority 最高的一套；`=Add` 则把组内所有 Set 依次堆叠（后一套从上一套最后一个按钮 + `UI.StackOffset` 继续）。
-- 多处本地面板同时存在时，非焦点面板在焦点面板上方逐层堆叠（间距 `UI.Spacing`）。
+- 本地只绘制 `DisplayedGroup` 一个 Group；其他本地 Group 保留状态但不绘制。多个 Global Group 同时存在时，各自按 `UI.ScreenAnchor/UI.X/UI.Y` 布局，重叠由配置错开。
 - 面板总数上限 32（不再是 8）。
 
 ```ini
 UI.Scope=                    ; 【已移除】旧值 Unit/Global/Inherit 已无对应字段与判断，写了无效；单位面板与全局面板现在只由 UI.Group + UI.IsGlobal 决定 | —
-UI.Group=                    ; [新] 面板分组键。空=默认哨兵组 THISPANELISBLESSEDBYKENOSIS（所有没写 Group 的 Set 并进同一面板）；同组=同一面板；不同组=不同面板（本地只显示焦点组） | UI
+UI.Group=                    ; [新] 面板分组键。空=默认哨兵组 THISPANELISBLESSEDBYKENOSIS（所有没写 Group 的 Set 并进同一面板）；同组=同一面板；不同组=不同面板（本地只显示焦点组）。Global 必须使用独立 UI.Group；同一 Group 同时出现 Local/Global 时后注册作用域会被拒绝（fail-closed），不会翻转 | UI
 UI.IsGlobal=No               ; Yes=全局面板；字段在 CommandSetData 上，不是 GroupPreset。从"当前玩家所有己方单位"收集绑定该 Set 的单位，有匹配单位就显示，且始终 active、不参与焦点切换 | UI
 UI.Priority=0                ; 组内选基准 Set（大者优先，平手时 Combine=Yes 优先）；多组时也按它排焦点顺序 | UI
-UI.Anchor=Screen             ; Screen 屏幕锚点 / Unit 跟随主体单位（不再支持 Parent） | UI
+UI.Anchor=Screen             ; Screen 屏幕锚点 / Unit 重建时按 Group.Focus 对齐（每帧跟随为待定设计；不再支持 Parent） | UI
 UI.ScreenAnchor=BottomRight  ; 实际支持 TopLeft/TopRight/BottomLeft/BottomRight/TopCenter/BottomCenter/MiddleLeft(LeftMiddle)；其它值返回 false，面板不显示 | UI
 UI.X=-8                      ; 水平偏移（像素） | UI
 UI.Y=-8                      ; 垂直偏移（像素） | UI
@@ -571,7 +571,7 @@ UI.FocusKey=0xC0           ; [新] 切换"焦点组"的按键（VK 码，夹到 
 8. **`Skill.Range=GLOBAL` 会让 AutoCast 直接跳过索敌**；AutoCast 全图要用 `AutoCast.Range=-1`。
 9. **`Next.Mode=Ready` 只对 Production 生效**；**`Next.Count` 只约束自链**。
 10. **Production 右键没有"开启 AutoCast"的可达路径**（暂停/取消分支后直接 return），只能靠 `AutoCast.DefaultEnabled`。
-11. **面板身份是 Group**：不写 `UI.Group` 的所有 Set 会并进同一个"默认组"面板；想让两套面板分开显示，必须写不同的 `UI.Group`，并用 `UI.FocusKey` 切换。
+11. **面板身份是 Group**：不写 `UI.Group` 的所有 Set 会并进同一个"默认组"面板；想让两套面板分开显示，必须写不同的 `UI.Group`，并用 `UI.FocusKey` 切换。Global Set 必须使用独立的 `UI.Group`，不能与 Local 共用；冲突时后注册作用域被拒绝，不会静默翻转。
 12. **`UI.Slot*` 空槽不占位**（2026-12-08 后）：槽号只决定拼接顺序，写 `UI.Slot5` 不会在前面留 4 个空格。旧文档的"保留空洞"已失效。
 13. **`UI.VisibleSelection`、面板级 `UI.RequireAE/RequireMark/RequireMode` 已解析但不生效**；只有按钮级 `UI.Require*` 会过滤。
 14. **`UI.Scope` 与 `UI.Anchor=Parent` 已移除**：写了不会报错，但没有任何效果（Anchor 只认 Screen/Unit）。

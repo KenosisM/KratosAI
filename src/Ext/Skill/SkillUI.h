@@ -231,7 +231,6 @@ enum class SkillUiEventType : uint8_t
 	SelectionChanged,
 	UnitOwnerChanged,
 	UnitLimboChanged,
-	UnitUnInit,
 	UnitAvailabilityChanged,
 	SkillReport,
 	HouseTechChanged,
@@ -243,6 +242,7 @@ struct SkillUiEvent
 	SkillUiEventType Type = SkillUiEventType::SelectionChanged;
 	UnitKey Key{};
 	TechnoClass* Unit = nullptr;
+	HouseClass* House = nullptr;
 	uint64_t SkillId = 0;
 	uint8_t Kind = 0;
 	int OldValue = 0;

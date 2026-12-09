@@ -522,8 +522,9 @@ void SkillStatus::ProcessNext()
 		}
 		if (nextTargetMode == SkillNextTarget::Retarget)
 		{
+			std::vector<TechnoClass*> casters{ this->pTechno };
 			SkillUIManager::Instance.BeginTargeting(
-				nextId, next->AllowGround ? 3 : 2);
+				nextId, next->AllowGround ? 3 : 2, false, &casters);
 			return;
 		}
 		if (targetKind == 0)
@@ -3477,11 +3478,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	{
 		this->CancelPendingCast();
 	}
-	if (!this->Pending.Active)
-	{
-		this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
-			0, 1, "execute-cast");
-	}
+	const bool announcePending = !this->Pending.Active;
 
 	if (data->Windup.Duration > 0)
 	{
@@ -3498,6 +3495,11 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			this->pTechno->Guard();
 		}
 		this->StartStageAnim(data->Windup, true);
+		if (announcePending)
+		{
+			this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
+				0, 1, "execute-cast");
+		}
 		return;
 	}
 
@@ -3517,11 +3519,16 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	}
 
 
-if (!this->Pay(data))
+	if (!this->Pay(data))
 	{
 		return;
 	}
 
+	if (announcePending)
+	{
+		this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
+			0, 1, "execute-cast");
+	}
 	this->StartChannel(data, targetKind, cell, target, autoCast);
 
 

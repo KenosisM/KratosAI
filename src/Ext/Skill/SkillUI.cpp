@@ -2356,6 +2356,19 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		return;
 	}
 	const UnitKey removalKey = MakeUnitKey(unit);
+	auto eraseCaster = [&](std::vector<TechnoClass*>& casters, bool& active)
+	{
+		casters.erase(
+			std::remove(casters.begin(), casters.end(), unit),
+			casters.end());
+		if (casters.empty())
+		{
+			active = false;
+		}
+	};
+	eraseCaster(this->CastAttempt.Casters, this->CastAttempt.Active);
+	eraseCaster(this->PlacementAttempt.Casters, this->PlacementAttempt.Active);
+	SkillStatus::OnObjectRemoved(unit);
 	const bool tracked =
 		this->Subscriptions.find(unit) != this->Subscriptions.end()
 		|| std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), unit)
@@ -2375,7 +2388,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		return;
 	}
 
-	SkillStatus::OnObjectRemoved(unit);
 	this->RemoveLocalUnit(unit);
 	auto removeUnit = [&](std::vector<TechnoClass*>& units)
 	{
@@ -4530,31 +4542,33 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 
 void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
 {
-	(void)house;
 	for (const SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
 	{
-		if (event.Type == SkillUiEventType::HouseTechChanged)
+		if (event.Type == SkillUiEventType::HouseTechChanged
+			&& event.House == house)
 		{
 			return;
 		}
 	}
 	SkillUiEvent event{};
 	event.Type = SkillUiEventType::HouseTechChanged;
+	event.House = house;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
 void SkillUIManager::NotifyHouseInventoryChanged(HouseClass* house)
 {
-	(void)house;
 	for (const SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
 	{
-		if (event.Type == SkillUiEventType::HouseInventoryChanged)
+		if (event.Type == SkillUiEventType::HouseInventoryChanged
+			&& event.House == house)
 		{
 			return;
 		}
 	}
 	SkillUiEvent event{};
 	event.Type = SkillUiEventType::HouseInventoryChanged;
+	event.House = house;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
@@ -4588,17 +4602,22 @@ void SkillUIManager::FlushSkillUiEvents()
 		case SkillUiEventType::SelectionChanged:
 			this->ApplySelectionFromEngine();
 			break;
-		case SkillUiEventType::UnitUnInit:
-			this->RemoveUnit(event.Unit);
-			break;
 		case SkillUiEventType::UnitOwnerChanged:
+			this->RefreshGlobalForUnit(event.Unit);
+			this->RefreshLocalForUnit(event.Unit);
+			break;
 		case SkillUiEventType::UnitLimboChanged:
+			this->MarkHouseConditionsDirty();
+			this->RefreshGlobalForUnit(event.Unit);
+			this->RefreshLocalForUnit(event.Unit);
+			break;
 		case SkillUiEventType::UnitAvailabilityChanged:
 			this->RefreshGlobalForUnit(event.Unit);
 			this->RefreshLocalForUnit(event.Unit);
 			break;
 		case SkillUiEventType::SkillReport:
-			if (event.Structural || ShouldReport(event.Unit, event.SkillId))
+			if (event.Structural || event.PendingStart
+				|| ShouldReport(event.Unit, event.SkillId))
 			{
 				OnSkillChanged(event.Unit, event.SkillId,
 					event.Structural, event.PendingStart);
@@ -4606,6 +4625,10 @@ void SkillUIManager::FlushSkillUiEvents()
 			break;
 		case SkillUiEventType::HouseTechChanged:
 		case SkillUiEventType::HouseInventoryChanged:
+			if (event.House && event.House != HouseClass::CurrentPlayer)
+			{
+				break;
+			}
 			this->MarkHouseConditionsDirty();
 			break;
 		}
