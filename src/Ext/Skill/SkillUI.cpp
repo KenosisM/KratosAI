@@ -2948,9 +2948,127 @@ TechnoClass* SkillUIManager::GroupFocus(const std::string& groupId) const
 	return nullptr;
 }
 
+TechnoClass* SkillUIManager::FirstSelectedGroupMember(
+	const std::string& groupId) const
+{
+	if (groupId.empty())
+	{
+		return nullptr;
+	}
+	auto group = this->Groups.find(groupId);
+	if (group == this->Groups.end())
+	{
+		return nullptr;
+	}
+	for (TechnoClass* unit : this->SelectedUnits)
+	{
+		if (!IsPanelUnit(unit))
+		{
+			continue;
+		}
+		const UnitKey key = MakeUnitKey(unit);
+		if (group->second.Members.find(key) != group->second.Members.end())
+		{
+			return unit;
+		}
+	}
+	return nullptr;
+}
+
 TechnoClass* SkillUIManager::ActivePanelFocus() const
 {
 	return this->GroupFocus(this->DisplayedGroup);
+}
+
+void SkillUIManager::UpdateUnitAnchoredPanels()
+{
+	if (!TacticalClass::Instance || this->Panels.empty())
+	{
+		return;
+	}
+	const RectangleStruct& view = DSurface::ViewBounds.get();
+	constexpr int margin = 4;
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (!panel.Set || panel.Global
+			|| panel.Set->Anchor != CommandAnchor::Unit
+			|| !panel.Bar)
+		{
+			continue;
+		}
+		TechnoClass* anchor = this->FirstSelectedGroupMember(panel.Group);
+		if (!anchor)
+		{
+			continue;
+		}
+		Point2D screen{};
+		if (!TacticalClass::Instance->CoordsToClient(
+			anchor->GetCoords(), &screen))
+		{
+			continue;
+		}
+		LayoutPanel(panel, screen.X + panel.Set->X,
+			screen.Y + panel.Set->Y, 0);
+
+		bool haveBounds = false;
+		int minX = 0;
+		int minY = 0;
+		int maxX = 0;
+		int maxY = 0;
+		auto include = [&](int x, int y, int w, int h)
+		{
+			if (!haveBounds)
+			{
+				haveBounds = true;
+				minX = x;
+				minY = y;
+				maxX = x + w;
+				maxY = y + h;
+				return;
+			}
+			minX = std::min(minX, x);
+			minY = std::min(minY, y);
+			maxX = std::max(maxX, x + w);
+			maxY = std::max(maxY, y + h);
+		};
+		include(panel.Bar->X, panel.Bar->Y,
+			panel.Bar->Width, panel.Bar->Height);
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (button && button->Button)
+			{
+				include(button->X, button->Y,
+					button->Width, button->Height);
+			}
+		}
+		if (!haveBounds)
+		{
+			continue;
+		}
+		int dx = 0;
+		int dy = 0;
+		if (minX < view.X + margin)
+		{
+			dx = view.X + margin - minX;
+		}
+		else if (maxX > view.X + view.Width - margin)
+		{
+			dx = view.X + view.Width - margin - maxX;
+		}
+		if (minY < view.Y + margin)
+		{
+			dy = view.Y + margin - minY;
+		}
+		else if (maxY > view.Y + view.Height - margin)
+		{
+			dy = view.Y + view.Height - margin - maxY;
+		}
+		if (dx || dy)
+		{
+			LayoutPanel(panel, screen.X + panel.Set->X + dx,
+				screen.Y + panel.Set->Y + dy, 0);
+		}
+	}
 }
 
 std::vector<TechnoClass*> SkillUIManager::PanelUnitsForRebuild() const
@@ -3315,12 +3433,17 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel,
 		return false;
 	}
 
-	if (baseSet->Anchor == CommandAnchor::Unit && anchorUnit && TacticalClass::Instance)
+	if (baseSet->Anchor == CommandAnchor::Unit && !panel.Global
+		&& TacticalClass::Instance)
 	{
+		TechnoClass* followUnit = this->FirstSelectedGroupMember(panel.Group);
 		Point2D screen{};
-		if (TacticalClass::Instance->CoordsToClient(anchorUnit->GetCoords(), &screen))
+		if (followUnit
+			&& TacticalClass::Instance->CoordsToClient(
+				followUnit->GetCoords(), &screen))
 		{
-			LayoutPanel(panel, screen.X + baseSet->X, screen.Y + baseSet->Y, count);
+			LayoutPanel(panel, screen.X + baseSet->X,
+				screen.Y + baseSet->Y, count);
 			return true;
 		}
 	}
@@ -4732,6 +4855,7 @@ void SkillUIManager::Update()
 	++SkillPerf::UIRenderTicks;
 	this->FlushSkillUiEvents();
 	this->RefreshDirtyButtons();
+	this->UpdateUnitAnchoredPanels();
 	if (this->CastAttempt.Active && this->UpdateCastAttempt())
 	{
 		return;
@@ -4914,6 +5038,7 @@ void SkillUIManager::Update()
 
 	this->ApplyGroups(fullGlobalRefresh);
 	this->RefreshDirtyButtons();
+	this->UpdateUnitAnchoredPanels();
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
