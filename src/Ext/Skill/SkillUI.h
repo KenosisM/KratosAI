@@ -322,7 +322,6 @@ public:
 	int Slot = -1;
 	CommandButtonData* Button = nullptr;
 	CommandSetData* Set = nullptr;
-	bool IsHovering = false;
 	bool CastDisabled = false;
 	bool GlobalPanel = false;
 	bool InGScreen = false;
@@ -340,10 +339,7 @@ public:
 
 	virtual bool Draw(bool forced) override;
 	virtual bool Clicked(DWORD* pKey, GadgetFlag flags, int x, int y, KeyModifier modifier) override;
-	virtual void OnMouseEnter() override;
-	virtual void OnMouseLeave() override;
 
-	bool IsHovering = false;
 	bool GlobalPanel = false;
 	bool InGScreen = false;
 	SkillPanel* Panel = nullptr;

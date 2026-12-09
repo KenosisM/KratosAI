@@ -1673,7 +1673,7 @@ bool SkillButton::Draw(bool forced)
 	}
 	surface->DrawRect(&rect, (noCharges || castBlocked)
 		? Drawing::RGB_To_Int(90, 90, 90)
-		: (this->IsHovering
+		: (SkillUIManager::Instance.CurrentButton == this
 			? Drawing::RGB_To_Int(240, 220, 120)
 			: Drawing::RGB_To_Int(180, 180, 180)));
 
@@ -1787,7 +1787,6 @@ const wchar_t* SkillButton::GetTooltipText()
 
 void SkillButton::OnMouseEnter()
 {
-	this->IsHovering = true;
 	SkillUIManager::Instance.CurrentButton = this;
 	if (CCToolTip* toolTip = CCToolTip::Instance)
 	{
@@ -1802,7 +1801,6 @@ void SkillButton::OnMouseEnter()
 
 void SkillButton::OnMouseLeave()
 {
-	this->IsHovering = false;
 	if (SkillUIManager::Instance.CurrentButton == this)
 	{
 		SkillUIManager::Instance.CurrentButton = nullptr;
@@ -1990,16 +1988,6 @@ bool SkillBar::Draw(bool forced)
 bool SkillBar::Clicked(DWORD* pKey, GadgetFlag flags, int x, int y, KeyModifier modifier)
 {
 	return false;
-}
-
-void SkillBar::OnMouseEnter()
-{
-	this->IsHovering = true;
-}
-
-void SkillBar::OnMouseLeave()
-{
-	this->IsHovering = false;
 }
 
 void SkillUIManager::ResetTargetingState()
@@ -2370,23 +2358,6 @@ void SkillUIManager::RefreshHoverButton()
 		}
 	}
 
-	auto syncHover = [&](const std::vector<SkillButton*>& buttons)
-	{
-		for (SkillButton* button : buttons)
-		{
-			if (button)
-			{
-				button->IsHovering = button == this->CurrentButton;
-			}
-		}
-	};
-	for (const SkillPanel* panel : this->ActivePanels)
-	{
-		if (panel)
-		{
-			syncHover(panel->Buttons);
-		}
-	}
 }
 
 void SkillUIManager::OnGadgetDestroyed(GadgetClass* gadget)
@@ -4872,6 +4843,7 @@ void SkillUIManager::Update()
 	this->ApplyGroups(fullGlobalRefresh);
 	this->RefreshDirtyButtons();
 	this->UpdateUnitAnchoredPanels();
+	this->RefreshHoverButton();
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)
@@ -6359,8 +6331,7 @@ void SkillUIManager::DrawRangeCircles()
 		skill = SkillTypeRegistry::Get(this->TargetingSkill);
 		units = this->TargetingPool;
 	}
-	else if (this->CurrentButton && this->CurrentButton->IsHovering
-		&& this->CurrentButton->Button
+	else if (this->CurrentButton && this->CurrentButton->Button
 		&& this->CurrentButton->Button->Action == CommandAction::CastSkill)
 	{
 		skill = SkillTypeRegistry::Get(this->CurrentButton->Button->SkillId);
