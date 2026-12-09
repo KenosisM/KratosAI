@@ -4642,7 +4642,6 @@ void SkillUIManager::ApplySelectionFromEngine()
 	}
 	else
 	{
-		this->DisplayedGroup.clear();
 		this->ActiveOverrides.clear();
 		if (this->Targeting || this->PlacementMode)
 		{
