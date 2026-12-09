@@ -1151,6 +1151,28 @@ int SkillStatus::GetProductionDuration(uint64_t skillId) const
 	return data ? std::max(0, data->ProductionDuration) : 0;
 }
 
+void SkillStatus::PlayFailFeedback(const SkillTypeData* data)
+{
+	if (!data)
+	{
+		return;
+	}
+	if (!data->FailEva.empty())
+	{
+		VoxClass::Play(data->FailEva.c_str());
+		return;
+	}
+	if (data->FailSound.empty())
+	{
+		return;
+	}
+	const int index = VocClass::FindIndex(data->FailSound.c_str());
+	if (index >= 0)
+	{
+		VocClass::PlayGlobal(index, 0x2000, 1.0f);
+	}
+}
+
 void SkillStatus::PlayEVA(const char* name)
 {
 	if (this->pTechno && this->pTechno->Owner
@@ -1843,13 +1865,9 @@ bool SkillStatus::HasAnySkill() const
 void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 	int oldValue, int newValue, const char* source, bool structural)
 {
-	const bool pendingStart =
-		kind == SkillUiChangeKind::PendingStart;
 	const bool subscribed =
 		SkillUIManager::ShouldReport(this->pTechno, skillId);
-	if (!structural && !subscribed
-		&& !(pendingStart
-			&& SkillUIManager::ShouldAcceptPendingStart(this->pTechno, skillId)))
+	if (!structural && !subscribed)
 	{
 		return;
 	}
@@ -3464,12 +3482,12 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		&& (targetKind != 2
 			|| !abstract_cast<BuildingClass*>(target.As_Object())))
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 	if (data->HasOwnerTransfer() && targetKind != 2)
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 	const bool kindOk =
@@ -3480,13 +3498,13 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 				|| (data->UseOnSelf && targetKind == 0)));
 	if (!kindOk)
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 
 	if (data->Type == SkillType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 
@@ -3560,7 +3578,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	if (!this->CanSpawnAt(data, cell))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 
@@ -3568,14 +3586,14 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		&& this->IsReadyNextBlocked(data->Id))
 	{
 		this->PlayEVA("EVA_CannotDeployHere");
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 
 
 	if (!this->Pay(data))
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 
@@ -3608,12 +3626,12 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		&& (targetKind != 2
 			|| !abstract_cast<BuildingClass*>(target.As_Object())))
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 	if (data->HasOwnerTransfer() && targetKind != 2)
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 
@@ -3630,13 +3648,13 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 				|| (data->UseOnSelf && targetKind == 0)));
 	if (!kindOk)
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 
 	if (data->Type == SkillType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
 	{
-		SkillUIManager::NotifyCastRejected(this->pTechno, skillId);
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 

@@ -132,6 +132,7 @@ public:
 	virtual void OnPut(CoordStruct* pCoords, DirType faceDir) override;
 	virtual void OnRemove() override;
 
+	static void PlayFailFeedback(const SkillTypeData* data);
 	bool HasSkill(uint64_t skillId) const;
 	bool HasAnySkill() const;
 	void ReportUiChange(uint64_t skillId, SkillUiChangeKind kind, int oldValue, int newValue, const char* source, bool structural = false);

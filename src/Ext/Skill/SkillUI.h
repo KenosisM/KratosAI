@@ -34,17 +34,6 @@ struct SkillClockState
 	bool Production = false;
 };
 
-struct SkillCastAttempt
-{
-	bool Active = false;
-	bool Rejected = false;
-	uint64_t SkillId = 0;
-	std::vector<TechnoClass*> Casters{};
-	TargetClass Target{};
-	CellStruct Cell{};
-	uint8_t Kind = 0;
-};
-
 struct SkillPlacementAttempt
 {
 	bool Active = false;
@@ -475,8 +464,6 @@ public:
 	void RemoveUnit(TechnoClass* unit);
 	static bool IsUnitReported(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
-	static bool ShouldAcceptPendingStart(TechnoClass* unit, uint64_t skillId);
-	static void NotifyCastRejected(TechnoClass* unit, uint64_t skillId);
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
@@ -494,9 +481,6 @@ public:
 	void CancelTargeting();
 	void CancelTargetingAndPending();
 	void EndTargeting();
-	void BeginCastAttempt(uint64_t skillId, uint8_t kind, CellStruct cell,
-		TargetClass target, const std::vector<TechnoClass*>& casters);
-	bool UpdateCastAttempt();
 	void BeginPlacementAttempt(uint64_t skillId, const std::vector<TechnoClass*>& casters,
 		const std::vector<int>& readyBefore);
 	bool UpdatePlacementAttempt();
@@ -544,7 +528,6 @@ public:
 	uint8_t TargetingKind = 0;
 	int RepeatRemaining = 0;
 	std::vector<TechnoClass*> TargetingPool{};
-	SkillCastAttempt CastAttempt{};
 	SkillPlacementAttempt PlacementAttempt{};
 	bool TargetingSingle = false;
 	bool TargetingWaitRelease = true;

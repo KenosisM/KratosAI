@@ -195,31 +195,6 @@ namespace
 		}
 		return false;
 	}
-	void PlaySkillFailSound(const SkillTypeData* data)
-	{
-		if (!data)
-		{
-
-			return;
-		}
-		if (!data->FailEva.empty())
-		{
-
-			VoxClass::Play(data->FailEva.c_str());
-			return;
-		}
-		if (data->FailSound.empty())
-		{
-
-			return;
-		}
-		const int index = VocClass::FindIndex(data->FailSound.c_str());
-
-		if (index >= 0)
-		{
-			VocClass::PlayGlobal(index, 0x2000, 1.0f);
-		}
-	}
 	int ClampInt(int value, int minValue, int maxValue)
 	{
 		return std::max(minValue, std::min(value, maxValue));
@@ -825,42 +800,6 @@ bool SkillUIManager::ShouldReport(TechnoClass* unit, uint64_t skillId)
 	return skillIt != unitIt->second.end() && !skillIt->second.empty();
 }
 
-bool SkillUIManager::ShouldAcceptPendingStart(TechnoClass* unit, uint64_t skillId)
-{
-	if (!unit || !skillId)
-	{
-		return false;
-	}
-	const SkillCastAttempt& attempt = SkillUIManager::Instance.CastAttempt;
-	return attempt.Active
-		&& attempt.SkillId == skillId
-		&& std::find(attempt.Casters.begin(), attempt.Casters.end(), unit)
-			!= attempt.Casters.end();
-}
-
-void SkillUIManager::NotifyCastRejected(TechnoClass* unit, uint64_t skillId)
-{
-	if (!ShouldAcceptPendingStart(unit, skillId))
-	{
-		return;
-	}
-	SkillUIManager::Instance.CastAttempt.Rejected = true;
-	if (!SkillUIManager::Instance.Targeting)
-	{
-		// Repeat=No already closed the targeting session; there is no UI
-		// left to keep the pending attempt for.
-		SkillUIManager::Instance.CastAttempt.Active = false;
-	}
-	static int lastFeedbackFrame = -1;
-	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
-	if (frame == lastFeedbackFrame)
-	{
-		return;
-	}
-	lastFeedbackFrame = frame;
-	PlaySkillFailSound(SkillTypeRegistry::Get(skillId));
-}
-
 void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 	int oldValue, int newValue, bool structural, const char* source)
 {
@@ -945,26 +884,6 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	if (!unit)
 	{
 		return;
-	}
-	if (pendingStart
-		&& SkillUIManager::Instance.CastAttempt.Active
-		&& skillId == SkillUIManager::Instance.CastAttempt.SkillId
-		&& std::find(SkillUIManager::Instance.CastAttempt.Casters.begin(),
-			SkillUIManager::Instance.CastAttempt.Casters.end(), unit)
-			!= SkillUIManager::Instance.CastAttempt.Casters.end())
-	{
-		SkillUIManager::Instance.CastAttempt.Active = false;
-		const bool keepTargeting = SkillUIManager::Instance.Targeting
-			&& SkillUIManager::Instance.TargetingRepeat;
-		if (keepTargeting)
-		{
-			SkillUIManager::Instance.TargetingWaitRelease = true;
-			SkillUIManager::Instance.SuppressNextClick = true;
-		}
-		else
-		{
-			SkillUIManager::Instance.EndTargeting();
-		}
 	}
 	if (!skillId)
 	{
@@ -2094,51 +2013,6 @@ void SkillBar::OnMouseLeave()
 	this->IsHovering = false;
 }
 
-void SkillUIManager::BeginCastAttempt(uint64_t skillId, uint8_t kind, CellStruct cell,
-	TargetClass target, const std::vector<TechnoClass*>& casters)
-{
-	this->CastAttempt = {};
-	this->CastAttempt.Active = !casters.empty();
-	this->CastAttempt.SkillId = skillId;
-	this->CastAttempt.Kind = kind;
-	this->CastAttempt.Cell = cell;
-	this->CastAttempt.Target = target;
-	this->CastAttempt.Casters = casters;
-	this->TargetingWaitRelease = true;
-	this->SuppressNextClick = true;
-
-}
-
-bool SkillUIManager::UpdateCastAttempt()
-{
-	if (!this->CastAttempt.Active)
-	{
-		return false;
-	}
-	bool anyPending = false;
-	for (TechnoClass* caster : this->CastAttempt.Casters)
-	{
-		TechnoExt::ExtData* ext = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status || !caster->IsAlive || caster->InLimbo)
-		{
-			continue;
-		}
-		if (status->HasPendingCast())
-		{
-			anyPending = true;
-			break;
-		}
-	}
-	if (anyPending)
-	{
-		this->CastAttempt.Active = false;
-		this->EndTargeting();
-		return true;
-	}
-	return false;
-}
-
 void SkillUIManager::BeginPlacementAttempt(uint64_t skillId,
 	const std::vector<TechnoClass*>& casters, const std::vector<int>& readyBefore)
 {
@@ -2194,7 +2068,7 @@ bool SkillUIManager::UpdatePlacementAttempt()
 		- this->PlacementAttempt.EnqueuedAt;
 	if (!anyEligible || elapsed > 180)
 	{
-		PlaySkillFailSound(SkillTypeRegistry::Get(this->PlacementAttempt.SkillId));
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(this->PlacementAttempt.SkillId));
 		this->PlacementAttempt.Active = false;
 		this->EndPlacement(false);
 		return true;
@@ -2204,7 +2078,6 @@ bool SkillUIManager::UpdatePlacementAttempt()
 
 void SkillUIManager::ResetTargetingState()
 {
-	this->CastAttempt = {};
 	this->PlacementAttempt = {};
 	this->Targeting = false;
 	this->TargetingRepeat = false;
@@ -2380,28 +2253,14 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 	const UnitKey removalKey = MakeUnitKey(unit);
 	this->RetiredUnits.insert(removalKey);
-	auto eraseCaster = [&](std::vector<TechnoClass*>& casters,
-		bool& active, bool* rejected)
+	this->PlacementAttempt.Casters.erase(
+		std::remove(this->PlacementAttempt.Casters.begin(),
+			this->PlacementAttempt.Casters.end(), unit),
+		this->PlacementAttempt.Casters.end());
+	if (this->PlacementAttempt.Casters.empty())
 	{
-		casters.erase(
-			std::remove(casters.begin(), casters.end(), unit),
-			casters.end());
-		if (casters.empty())
-		{
-			if (rejected)
-			{
-				*rejected = true;
-			}
-			else
-			{
-				active = false;
-			}
-		}
-	};
-	eraseCaster(this->CastAttempt.Casters, this->CastAttempt.Active,
-		&this->CastAttempt.Rejected);
-	eraseCaster(this->PlacementAttempt.Casters, this->PlacementAttempt.Active,
-		nullptr);
+		this->PlacementAttempt.Active = false;
+	}
 	SkillStatus::OnObjectRemoved(unit);
 	this->SkillUiEvents.erase(
 		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
@@ -2456,8 +2315,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	removeUnit(this->SelectedUnits);
 	const bool hadTargetState = this->Targeting || this->PlacementMode;
 	removeUnit(this->TargetingPool);
-	if (hadTargetState && this->TargetingPool.empty()
-		&& !this->CastAttempt.Active)
+	if (hadTargetState && this->TargetingPool.empty())
 	{
 		this->CancelTargetingAndPending();
 	}
@@ -4893,10 +4751,6 @@ void SkillUIManager::Update()
 	this->FlushSkillUiEvents();
 	this->RefreshDirtyButtons();
 	this->UpdateUnitAnchoredPanels();
-	if (this->CastAttempt.Active && this->UpdateCastAttempt())
-	{
-		return;
-	}
 	if (this->PlacementAttempt.Active && this->UpdatePlacementAttempt())
 	{
 		return;
@@ -5756,30 +5610,7 @@ void SkillUIManager::ProcessTargetingInput()
 	static bool rightDragging = false;
 	static Point2D rightStart{};
 
-	if (this->CastAttempt.Active && this->Targeting)
-	{
-		const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-		const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-		if (!this->TargetingRepeat && escDown)
-		{
-			rightWasDown = false;
-			this->CancelTargetingAndPending();
-			return;
-		}
-		if (rmbDown && !rightWasDown)
-		{
-			rightWasDown = true;
-			this->CancelTargeting();
-			return;
-		}
-		if (!rmbDown)
-		{
-			rightWasDown = false;
-		}
-	}
-
-	if ((this->CastAttempt.Active && !this->CastAttempt.Rejected)
-		|| this->PlacementAttempt.Active)
+	if (this->PlacementAttempt.Active)
 	{
 		return;
 	}
@@ -5850,7 +5681,7 @@ void SkillUIManager::ProcessTargetingInput()
 				// placement result is observed from the production state below.
 				if (casters.empty())
 				{
-					PlaySkillFailSound(placementSkill);
+					SkillStatus::PlayFailFeedback(placementSkill);
 					this->EndPlacement();
 					return;
 				}
@@ -6023,7 +5854,7 @@ void SkillUIManager::ProcessTargetingInput()
 				{
 					if (!data->UseOnSelf)
 					{
-						PlaySkillFailSound(data);
+						SkillStatus::PlayFailFeedback(data);
 						this->TargetingWaitRelease = true;
 						this->SuppressNextClick = true;
 						leftWasDown = leftDown;
@@ -6080,7 +5911,7 @@ void SkillUIManager::ProcessTargetingInput()
 					this->SuppressNextClick = true;
 					return;
 				}
-				PlaySkillFailSound(data);
+				SkillStatus::PlayFailFeedback(data);
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
 				return;
@@ -6104,7 +5935,7 @@ void SkillUIManager::ProcessTargetingInput()
 					this->SuppressNextClick = true;
 					return;
 				}
-				PlaySkillFailSound(data);
+				SkillStatus::PlayFailFeedback(data);
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
 				return;
@@ -6127,7 +5958,7 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		if (!anyUsableCaster)
 		{
-			PlaySkillFailSound(data);
+			SkillStatus::PlayFailFeedback(data);
 			this->TargetingWaitRelease = true;
 			this->SuppressNextClick = true;
 			leftWasDown = leftDown;
@@ -6171,17 +6002,12 @@ void SkillUIManager::ProcessTargetingInput()
 				this->SuppressNextClick = true;
 				return;
 			}
-			PlaySkillFailSound(data);
+			SkillStatus::PlayFailFeedback(data);
 			this->TargetingWaitRelease = true;
 			this->SuppressNextClick = true;
 			return;
 		}
 		this->SuppressNextClick = true;
-		if (raised && !commonCasters.empty())
-		{
-			this->BeginCastAttempt(this->TargetingSkill, kind, cell,
-				TargetClass(commonTarget), commonCasters);
-		}
 		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 		const bool repeatMode = shiftHeld || (data && data->Repeat);
 		this->TargetingRepeat = repeatMode;
