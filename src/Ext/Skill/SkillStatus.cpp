@@ -1761,8 +1761,18 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 {
 	const bool subscribed =
 		SkillUIManager::ShouldReport(this->pTechno, skillId);
-	if (!structural && !subscribed)
+	const bool selected =
+		std::find(SkillUIManager::Instance.SelectedUnits.begin(),
+			SkillUIManager::Instance.SelectedUnits.end(), this->pTechno)
+			!= SkillUIManager::Instance.SelectedUnits.end();
+	if (!subscribed && !selected)
 	{
+		// No local panel and no global subscription: nothing to report.
+		// Structural events may still need to rebuild the global carrier index.
+		if (structural)
+		{
+			SkillUIManager::Instance.RefreshGlobalForUnit(this->pTechno);
+		}
 		return;
 	}
 	if (structural)

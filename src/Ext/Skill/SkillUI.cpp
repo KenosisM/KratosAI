@@ -874,6 +874,25 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	return contribution;
 }
 
+static bool UnitBelongsToButtonPanel(SkillButton* button, TechnoClass* unit)
+{
+	if (!button || !button->Panel || !unit)
+	{
+		return false;
+	}
+	if (!button->Panel->Global
+		&& std::find(SkillUIManager::Instance.SelectedUnits.begin(),
+			SkillUIManager::Instance.SelectedUnits.end(), unit)
+			== SkillUIManager::Instance.SelectedUnits.end())
+	{
+		return false;
+	}
+	auto group = SkillUIManager::Instance.Groups.find(button->Panel->Group);
+	return group != SkillUIManager::Instance.Groups.end()
+		&& group->second.Members.find(SkillUIManager::MakeUnitKey(unit))
+			!= group->second.Members.end();
+}
+
 void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural)
 {
 	if (!unit)
@@ -1004,6 +1023,13 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 			}
 		}
 	}
+	buttons.erase(
+		std::remove_if(buttons.begin(), buttons.end(),
+			[&](SkillButton* button)
+			{
+				return !UnitBelongsToButtonPanel(button, unit);
+			}),
+		buttons.end());
 	if (buttons.empty())
 	{
 		return;
@@ -1831,7 +1857,9 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 
 	if (static_cast<int>(flags) & static_cast<int>(GadgetFlag::LeftPress))
 	{
-		if (!this->CastDisabled)
+		const bool castButton = this->Button
+			&& this->Button->Action == CommandAction::CastSkill;
+		if (!castButton || !this->CastDisabled)
 		{
 			SkillUIManager::Instance.OnButtonClick(this);
 		}
@@ -2944,39 +2972,11 @@ void SkillUIManager::RecomputeGroupFocus(GroupRuntime& group)
 
 void SkillUIManager::SortGroupSets(GroupRuntime& group)
 {
-	if (!group.Preset)
-	{
-		return;
-	}
-	std::vector<CommandSetData*> sorted{};
-	sorted.reserve(group.Sets.size());
-	auto append = [&](const CommandSetData* set)
-	{
-		if (!set)
+	std::stable_sort(group.Sets.begin(), group.Sets.end(),
+		[](const CommandSetData* a, const CommandSetData* b)
 		{
-			return;
-		}
-		CommandSetData* mutableSet = const_cast<CommandSetData*>(set);
-		if (std::find(group.Sets.begin(), group.Sets.end(), mutableSet)
-			!= group.Sets.end()
-			&& std::find(sorted.begin(), sorted.end(), mutableSet) == sorted.end())
-		{
-			sorted.push_back(mutableSet);
-		}
-	};
-	append(group.Preset->BaseSet);
-	for (const CommandSetData* set : group.Preset->AddSets)
-	{
-		append(set);
-	}
-	for (CommandSetData* set : group.Sets)
-	{
-		if (std::find(sorted.begin(), sorted.end(), set) == sorted.end())
-		{
-			sorted.push_back(set);
-		}
-	}
-	group.Sets = std::move(sorted);
+			return a && b && a->Priority > b->Priority;
+		});
 }
 
 static void AddGroupPresetButton(GroupPreset& group, const CommandSetData* set,
@@ -3072,6 +3072,26 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	{
 		return false;
 	}
+	std::vector<TechnoClass*> scopedUnits{};
+	scopedUnits.reserve(units.size());
+	for (TechnoClass* unit : units)
+	{
+		if (!IsPanelUnit(unit))
+		{
+			continue;
+		}
+		if (!panel.Global
+			&& std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), unit)
+				== this->SelectedUnits.end())
+		{
+			continue;
+		}
+		scopedUnits.push_back(unit);
+	}
+	if (scopedUnits.empty())
+	{
+		return false;
+	}
 	EnsurePanelAssets(sets);
 	const GroupPreset* preset = nullptr;
 	auto presetIt = this->GroupPresets.find(panel.Group);
@@ -3080,11 +3100,35 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 		preset = &presetIt->second;
 	}
 	CommandSetData* base = sets.front();
-	if (preset && preset->BaseSet)
+	for (CommandSetData* candidate : sets)
 	{
-		base = const_cast<CommandSetData*>(preset->BaseSet);
+		if (!candidate)
+		{
+			continue;
+		}
+		if (candidate->Priority > base->Priority
+			|| (candidate->Priority == base->Priority
+				&& candidate->StackMode == CommandStackMode::Add
+				&& base->StackMode != CommandStackMode::Add))
+		{
+			base = candidate;
+		}
 	}
-	const std::vector<TechnoClass*>& sourceUnits = units;
+	std::vector<CommandSetData*> activeSets{ base };
+	if (base->StackMode == CommandStackMode::Add)
+	{
+		for (CommandSetData* candidate : sets)
+		{
+			if (candidate && candidate != base
+				&& candidate->Priority <= base->Priority
+				&& std::find(activeSets.begin(), activeSets.end(), candidate)
+					== activeSets.end())
+			{
+				activeSets.push_back(candidate);
+			}
+		}
+	}
+	const std::vector<TechnoClass*>& sourceUnits = scopedUnits;
 	std::vector<PanelSlotEntry> entries{};
 	int slot = 0;
 	std::vector<SkillStatus*> ownerStatuses{};
@@ -3130,6 +3174,12 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			{
 				continue;
 			}
+			if (entry.Set
+				&& std::find(activeSets.begin(), activeSets.end(), entry.Set)
+					== activeSets.end())
+			{
+				continue;
+			}
 			bool visible = false;
 			for (SkillStatus* ownerStatus : ownerStatuses)
 			{
@@ -3142,14 +3192,14 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			if (visible && slot < this->MaxSlots)
 			{
 				CommandSetData* set = const_cast<CommandSetData*>(
-					entry.Set ? entry.Set : preset->BaseSet);
+					entry.Set ? entry.Set : base);
 				entries.push_back(PanelSlotEntry{ button, set, entry.Slot });
 			}
 		}
 	}
 	else
 	{
-		for (CommandSetData* set : sets)
+		for (CommandSetData* set : activeSets)
 		{
 			if (!set)
 			{
@@ -3191,7 +3241,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			}
 		}
 	}
-	return BuildPanelEntries(panel, base, sets, entries, units);
+	return BuildPanelEntries(panel, base, activeSets, entries, scopedUnits);
 }
 
 bool SkillUIManager::RefreshPanel(SkillPanel& panel,
@@ -3203,10 +3253,15 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel,
 		ClearPanel(panel);
 		return false;
 	}
-	CommandSetData* baseSet = sets.front();
 	TechnoClass* anchorUnit = units.front();
 	if (!BuildPanel(panel, sets, anchorUnit, units))
 	{
+		return false;
+	}
+	CommandSetData* baseSet = panel.Set;
+	if (!baseSet)
+	{
+		ClearPanel(panel);
 		return false;
 	}
 
@@ -4850,7 +4905,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 	switch (button->Button->Action)
 	{
 	case CommandAction::OpenSet:
-		this->OpenSet(button->Button->CommandSet, buttonUnits);
+		this->OpenSet(button->Button->CommandSet, this->PanelUnitsForRebuild());
 		return;
 
 	case CommandAction::Back:
