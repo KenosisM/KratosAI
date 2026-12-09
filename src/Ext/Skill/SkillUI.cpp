@@ -841,6 +841,8 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 			event.Kind = kind;
 			event.NewValue = newValue;
 			event.Structural = event.Structural || structural;
+			event.PendingStart = event.PendingStart
+				|| kind == static_cast<uint8_t>(SkillUiChangeKind::PendingStart);
 			event.Source = source;
 			return;
 		}
@@ -854,6 +856,8 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 	event.OldValue = oldValue;
 	event.NewValue = newValue;
 	event.Structural = structural;
+	event.PendingStart =
+		kind == static_cast<uint8_t>(SkillUiChangeKind::PendingStart);
 	event.Source = source;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
@@ -899,23 +903,21 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 }
 
 void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural,
-	uint8_t kind)
+	bool pendingStart)
 {
 	if (!unit)
 	{
 		return;
 	}
-	if (kind == static_cast<uint8_t>(SkillUiChangeKind::PendingStart)
+	if (pendingStart
 		&& SkillUIManager::Instance.CastAttempt.Active
 		&& skillId == SkillUIManager::Instance.CastAttempt.SkillId
 		&& std::find(SkillUIManager::Instance.CastAttempt.Casters.begin(),
 			SkillUIManager::Instance.CastAttempt.Casters.end(), unit)
 			!= SkillUIManager::Instance.CastAttempt.Casters.end())
 	{
-
 		SkillUIManager::Instance.CastAttempt.Active = false;
 		SkillUIManager::Instance.EndTargeting();
-		return;
 	}
 	if (!skillId)
 	{
@@ -4556,7 +4558,7 @@ void SkillUIManager::FlushSkillUiEvents()
 			if (event.Structural || ShouldReport(event.Unit, event.SkillId))
 			{
 				OnSkillChanged(event.Unit, event.SkillId,
-					event.Structural, event.Kind);
+					event.Structural, event.PendingStart);
 			}
 			break;
 		case SkillUiEventType::HouseTechChanged:

@@ -251,6 +251,7 @@ struct SkillUiEvent
 	int OldValue = 0;
 	int NewValue = 0;
 	bool Structural = false;
+	bool PendingStart = false;
 	const char* Source = nullptr;
 };
 
@@ -463,7 +464,7 @@ public:
 	bool RefreshPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		const std::vector<TechnoClass*>& units);
 	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false,
-		uint8_t kind = 0);
+		bool pendingStart = false);
 	static void NotifySelectionChanged();
 	static void NotifyUnitRemoved(TechnoClass* unit);
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
