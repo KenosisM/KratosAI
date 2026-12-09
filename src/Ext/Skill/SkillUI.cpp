@@ -5487,12 +5487,8 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 	}
 }
 
-void SkillUIManager::EndPlacement(bool cancelPending)
+void SkillUIManager::EndPlacement()
 {
-	if (cancelPending)
-	{
-		this->CancelPendingForUnits();
-	}
 	this->PlacementMode = false;
 	this->PlacementSkill = 0;
 	this->EndTargeting();
@@ -5546,7 +5542,7 @@ void SkillUIManager::ProcessTargetingInput()
 		if (rmbDown && !rightWasDown)
 		{
 			rightWasDown = true;
-			this->EndPlacement(false);
+			this->EndPlacement();
 			return;
 		}
 		rightWasDown = rmbDown;
@@ -5598,7 +5594,7 @@ void SkillUIManager::ProcessTargetingInput()
 				}
 				SkillCommandEvent::EnqueueBatch(casters,
 					this->PlacementSkill, SkillCommandEvent::Command::PlaceProduction, cell);
-				this->EndPlacement(false);
+				this->EndPlacement();
 				leftWasDown = lmbDown;
 				return;
 			}

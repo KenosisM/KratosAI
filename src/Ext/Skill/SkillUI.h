@@ -468,7 +468,7 @@ public:
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster = false,
 		const std::vector<TechnoClass*>* casters = nullptr);
 	void BeginPlacement(uint64_t skillId, TechnoClass* exclude = nullptr);
-	void EndPlacement(bool cancelPending = false);
+	void EndPlacement();
 	void CancelTargeting();
 	void EndTargeting();
 	void DrawRangeCircles();
