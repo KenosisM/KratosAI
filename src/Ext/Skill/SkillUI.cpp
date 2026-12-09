@@ -2528,6 +2528,18 @@ void SkillUIManager::ReleasePanelButtons(SkillPanel& panel)
 		{
 			continue;
 		}
+		if (auto group = this->Groups.find(panel.Group);
+			group != this->Groups.end() && button->Button)
+		{
+			auto& runtimes = group->second.Buttons;
+			runtimes.erase(
+				std::remove_if(runtimes.begin(), runtimes.end(),
+					[&](const ButtonRuntime& runtime)
+					{
+						return runtime.Button == button->Button;
+					}),
+				runtimes.end());
+		}
 		this->UnregisterButton(button);
 		ClearGadgetReferences(button);
 		if (button->InGScreen)
@@ -2765,9 +2777,19 @@ TechnoClass* SkillUIManager::FirstSelectedGroupMember(
 	return nullptr;
 }
 
+TechnoClass* SkillUIManager::PanelRepresentative(
+	const std::string& groupId) const
+{
+	if (TechnoClass* selected = this->FirstSelectedGroupMember(groupId))
+	{
+		return selected;
+	}
+	return this->GroupFocus(groupId);
+}
+
 TechnoClass* SkillUIManager::ActivePanelFocus() const
 {
-	return this->GroupFocus(this->DisplayedGroup);
+	return this->PanelRepresentative(this->DisplayedGroup);
 }
 
 void SkillUIManager::UpdateUnitAnchoredPanels()
@@ -2786,7 +2808,7 @@ void SkillUIManager::UpdateUnitAnchoredPanels()
 		{
 			continue;
 		}
-		TechnoClass* anchor = this->FirstSelectedGroupMember(panel.Group);
+		TechnoClass* anchor = this->PanelRepresentative(panel.Group);
 		if (!anchor)
 		{
 			continue;
@@ -3232,7 +3254,7 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel,
 	if (baseSet->Anchor == CommandAnchor::Unit && !panel.Global
 		&& TacticalClass::Instance)
 	{
-		TechnoClass* followUnit = this->FirstSelectedGroupMember(panel.Group);
+		TechnoClass* followUnit = this->PanelRepresentative(panel.Group);
 		Point2D screen{};
 		if (followUnit
 			&& TacticalClass::Instance->CoordsToClient(

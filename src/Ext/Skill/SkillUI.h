@@ -389,6 +389,7 @@ public:
 		CommandSetData* seedSet = nullptr);
 	TechnoClass* GroupFocus(const std::string& groupId) const;
 	TechnoClass* FirstSelectedGroupMember(const std::string& groupId) const;
+	TechnoClass* PanelRepresentative(const std::string& groupId) const;
 	TechnoClass* ActivePanelFocus() const;
 	void UpdateUnitAnchoredPanels();
 	std::vector<TechnoClass*> ActivePanelUnits() const;
