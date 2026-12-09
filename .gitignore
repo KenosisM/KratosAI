@@ -71,3 +71,6 @@ __pycache__/
 *.lastbuildstate
 *.ilk
 *.exp
+
+# 文档只在本地保留，不进入 Git
+/docs/
