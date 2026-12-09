@@ -2073,7 +2073,6 @@ void SkillUIManager::InitClear()
 	this->NextUnitCreationOrder = 0;
 	this->GlobalCarrierIndex.clear();
 	this->DirtyGlobalGroups.clear();
-	this->PlacedBuildingOwners.clear();
 	this->GlobalIndexReady = false;
 	this->LocalApplyRequested = false;
 	this->GlobalSetsReady = false;
@@ -2182,7 +2181,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 			!= this->TargetingPool.end()
 		|| this->GlobalCarrierIndex.find(removalKey) != this->GlobalCarrierIndex.end()
 		|| !this->ButtonsForUnit(unit).empty()
-		|| this->PlacedBuildingOwners.find(unit) != this->PlacedBuildingOwners.end()
 		|| std::any_of(this->Groups.begin(), this->Groups.end(),
 			[&](const auto& entry)
 			{
@@ -3568,22 +3566,6 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 		SkillUIManager::Instance.GlobalCarrierIndex.erase(key);
 	}
 	SkillUIManager::Instance.UnitCreationOrder.erase(key);
-}
-
-void SkillUIManager::RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner)
-{
-	if (building && owner)
-	{
-		SkillUIManager::Instance.PlacedBuildingOwners[building] = owner;
-	}
-}
-
-void SkillUIManager::UnregisterPlacedBuilding(TechnoClass* building)
-{
-	if (building)
-	{
-		SkillUIManager::Instance.PlacedBuildingOwners.erase(building);
-	}
 }
 
 void SkillUIManager::RebuildGlobalIndexForUnit(const UnitKey& key)
@@ -6683,7 +6665,6 @@ void SkillUIManager::OnLoadGame(EventSystem* sender, Event e, void* args)
 	}
 	else if (load->IsEnd())
 	{
-		SkillStatus::RebindAllPlacedBuildings();
 		SkillUIManager::NotifySelectionChanged();
 	}
 }

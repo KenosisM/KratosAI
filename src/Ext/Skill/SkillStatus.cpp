@@ -799,14 +799,6 @@ void SkillStatus::Clean()
 	this->Runtimes.clear();
 	this->RuntimesInitialized = false;
 	this->GrantedCommandSets.clear();
-	for (const auto& [skillId, prod] : this->Productions)
-	{
-		(void)skillId;
-		for (BuildingClass* building : prod.PlacedBuildings)
-		{
-			SkillUIManager::UnregisterPlacedBuilding(building);
-		}
-	}
 	this->Productions.clear();
 	this->ProductionQueues.clear();
 	this->Pending = {};
@@ -886,59 +878,6 @@ void SkillStatus::RebuildRuntimes()
 	this->UpdateCostWatchers();
 }
 
-static TechnoClass* FindTechnoByUniqueId(int uniqueId)
-{
-	if (uniqueId < 0 || !TechnoClass::Array)
-	{
-		return nullptr;
-	}
-	for (TechnoClass* techno : *TechnoClass::Array)
-	{
-		if (techno && techno->IsAlive
-			&& static_cast<int>(techno->UniqueID) == uniqueId)
-		{
-			return techno;
-		}
-	}
-	return nullptr;
-}
-
-void SkillStatus::RebindPlacedBuildings()
-{
-	for (auto& [skillId, prod] : this->Productions)
-	{
-		(void)skillId;
-		prod.PlacedBuildings.clear();
-		for (int uniqueId : prod.PlacedBuildingUniqueIds)
-		{
-			if (BuildingClass* building = abstract_cast<BuildingClass*>(
-				FindTechnoByUniqueId(uniqueId)))
-			{
-				prod.PlacedBuildings.push_back(building);
-				SkillUIManager::RegisterPlacedBuilding(building, this->pTechno);
-			}
-		}
-	}
-}
-
-void SkillStatus::RebindAllPlacedBuildings()
-{
-	SkillUIManager::Instance.PlacedBuildingOwners.clear();
-	if (!TechnoClass::Array)
-	{
-		return;
-	}
-	for (TechnoClass* techno : *TechnoClass::Array)
-	{
-		TechnoExt::ExtData* ext = techno ? TechnoExt::ExtMap.Find(techno) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
-		{
-			status->RebindPlacedBuildings();
-		}
-	}
-}
-
 void SkillStatus::RebindAfterLoad()
 {
 	this->RuntimesInitialized = !this->Runtimes.empty();
@@ -951,7 +890,6 @@ void SkillStatus::RebindAfterLoad()
 			++this->AutoCastEnabledCount;
 		}
 	}
-	this->RebindPlacedBuildings();
 	this->UpdateCostWatchers();
 }
 
@@ -1669,8 +1607,6 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		return false;
 	}
 
-	it->second.PlacedBuildings.push_back(building);
-	SkillUIManager::RegisterPlacedBuilding(building, this->pTechno);
 	if (!data->ProductionAttachEffects.empty())
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
@@ -1730,23 +1666,6 @@ void SkillStatus::UpdateProductions()
 		}
 
 
-		for (auto it = prod.PlacedBuildings.begin(); it != prod.PlacedBuildings.end();)
-		{
-			BuildingClass* building = *it;
-			if (!building || !building->IsAlive || building->InLimbo
-				|| building->IsReadyToCommence)
-			{
-				if (building && building->IsAlive)
-				{
-					building->EnableStuff();
-				}
-				it = prod.PlacedBuildings.erase(it);
-			}
-			else
-			{
-				++it;
-			}
-		}
 		if (prod.State == SkillProductionState::OnHoldNoFunds
 			&& prod.Payment == SkillProductionPayment::PerStep
 			&& prod.TotalSteps > 0)
@@ -1985,45 +1904,6 @@ void SkillStatus::OnObjectRemoved(TechnoClass* unit)
 		SkillUIManager::NotifyHouseInventoryChanged(unit->Owner);
 	}
 	SkillUiReport::MoneyWatchers.erase(unit);
-	auto owner = SkillUIManager::Instance.PlacedBuildingOwners.find(unit);
-	if (owner != SkillUIManager::Instance.PlacedBuildingOwners.end())
-	{
-		TechnoClass* ownerUnit = owner->second;
-		TechnoExt::ExtData* ext = ownerUnit ? TechnoExt::ExtMap.Find(ownerUnit) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
-		{
-			status->ForgetPlacedBuilding(unit);
-		}
-		else
-		{
-			SkillUIManager::Instance.PlacedBuildingOwners.erase(owner);
-		}
-	}
-}
-
-void SkillStatus::ForgetPlacedBuilding(TechnoClass* building)
-{
-	if (!building)
-	{
-		return;
-	}
-	for (auto& [skillId, prod] : this->Productions)
-	{
-		prod.PlacedBuildings.erase(
-			std::remove_if(prod.PlacedBuildings.begin(), prod.PlacedBuildings.end(),
-				[&](BuildingClass* placed)
-				{
-					return static_cast<TechnoClass*>(placed) == building;
-				}),
-			prod.PlacedBuildings.end());
-		const int uniqueId = static_cast<int>(building->UniqueID);
-		prod.PlacedBuildingUniqueIds.erase(
-			std::remove(prod.PlacedBuildingUniqueIds.begin(),
-				prod.PlacedBuildingUniqueIds.end(), uniqueId),
-			prod.PlacedBuildingUniqueIds.end());
-	}
-	SkillUIManager::UnregisterPlacedBuilding(building);
 }
 
 void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)

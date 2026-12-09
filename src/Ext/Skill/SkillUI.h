@@ -400,8 +400,6 @@ public:
 	void RefreshGlobalForUnit(TechnoClass* unit, bool collect = true);
 	static void RegisterGlobalUnit(TechnoClass* unit);
 	static void UnregisterGlobalUnit(TechnoClass* unit);
-	static void RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner);
-	static void UnregisterPlacedBuilding(TechnoClass* building);
 	void RebuildGlobalIndex();
 	void RebuildGlobalIndexForUnit(const UnitKey& key);
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global,
@@ -500,7 +498,6 @@ public:
 	std::set<UnitKey> RetiredUnits{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
 	std::set<std::string> DirtyGlobalGroups{};
-	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};
 	std::vector<SkillSetOverride> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsReady = false;

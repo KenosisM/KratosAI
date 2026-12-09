@@ -144,8 +144,6 @@ public:
 	static void OnCounterChanged(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
 	static void OnObjectRemoved(TechnoClass* unit);
 	static void ClearReportCaches();
-	void RebindPlacedBuildings();
-	static void RebindAllPlacedBuildings();
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillAvailability EvaluateAvailabilityRaw(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
@@ -199,7 +197,6 @@ public:
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
 	void SetPendingReadyProduction(uint64_t productionSkillId);
 	void MarkReadyNextConsumed(uint64_t nextSkillId);
-	void ForgetPlacedBuilding(TechnoClass* building);
 	SkillProductionState GetProductionState(uint64_t skillId) const;
 	int GetProductionProgress(uint64_t skillId) const;
 	int GetProductionDuration(uint64_t skillId) const;
@@ -230,8 +227,6 @@ public:
 		int Paid = 0;
 		int Balance = 0;
 		bool NonMoneyPaid = false;
-		std::vector<BuildingClass*> PlacedBuildings{};
-		std::vector<int> PlacedBuildingUniqueIds{};
 		CellStruct PendingPlaceCell{};
 		bool PendingPlace = false;
 		uint64_t ReadyNextSkill = 0;
@@ -241,15 +236,6 @@ public:
 		template <typename T>
 		bool Serialize(T& stream)
 		{
-			this->PlacedBuildingUniqueIds.clear();
-			for (BuildingClass* building : this->PlacedBuildings)
-			{
-				if (building)
-				{
-					this->PlacedBuildingUniqueIds.push_back(
-						static_cast<int>(building->UniqueID));
-				}
-			}
 			return stream
 				.Process(this->State)
 				.Process(this->Mode)
@@ -260,7 +246,6 @@ public:
 				.Process(this->Paid)
 				.Process(this->Balance)
 				.Process(this->NonMoneyPaid)
-				.Process(this->PlacedBuildingUniqueIds)
 				.Process(this->PendingPlaceCell)
 				.Process(this->PendingPlace)
 				.Process(this->ReadyNextSkill)
