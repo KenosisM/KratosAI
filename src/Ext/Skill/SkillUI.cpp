@@ -845,6 +845,12 @@ void SkillUIManager::NotifyCastRejected(TechnoClass* unit, uint64_t skillId)
 		return;
 	}
 	SkillUIManager::Instance.CastAttempt.Rejected = true;
+	if (!SkillUIManager::Instance.Targeting)
+	{
+		// Repeat=No already closed the targeting session; there is no UI
+		// left to keep the pending attempt for.
+		SkillUIManager::Instance.CastAttempt.Active = false;
+	}
 	static int lastFeedbackFrame = -1;
 	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
 	if (frame == lastFeedbackFrame)
@@ -948,12 +954,8 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 			!= SkillUIManager::Instance.CastAttempt.Casters.end())
 	{
 		SkillUIManager::Instance.CastAttempt.Active = false;
-		const SkillTypeData* targeting =
-			SkillTypeRegistry::Get(SkillUIManager::Instance.TargetingSkill);
-		const bool shiftHeld =
-			(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 		const bool keepTargeting = SkillUIManager::Instance.Targeting
-			&& (shiftHeld || (targeting && targeting->Repeat));
+			&& SkillUIManager::Instance.TargetingRepeat;
 		if (keepTargeting)
 		{
 			SkillUIManager::Instance.TargetingWaitRelease = true;
@@ -2205,6 +2207,7 @@ void SkillUIManager::ResetTargetingState()
 	this->CastAttempt = {};
 	this->PlacementAttempt = {};
 	this->Targeting = false;
+	this->TargetingRepeat = false;
 	this->PlacementMode = false;
 	this->PlacementSkill = 0;
 	this->TargetingSkill = 0;
@@ -5597,6 +5600,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 
 	this->TargetingSingle = singleCaster;
 	this->Targeting = true;
+	this->TargetingRepeat = false;
 	this->TargetingSkill = skillId;
 	this->RepeatRemaining = 0;
 	if (!data->SpawnType.empty())
@@ -5756,7 +5760,7 @@ void SkillUIManager::ProcessTargetingInput()
 	{
 		const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
 		const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-		if (escDown)
+		if (!this->TargetingRepeat && escDown)
 		{
 			rightWasDown = false;
 			this->CancelTargetingAndPending();
@@ -5872,7 +5876,8 @@ void SkillUIManager::ProcessTargetingInput()
 		return;
 	}
 
-	if (GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+	if (!this->TargetingRepeat
+		&& (GetAsyncKeyState(VK_ESCAPE) & 0x8000))
 	{
 		this->CancelTargetingAndPending();
 		return;
@@ -6178,18 +6183,21 @@ void SkillUIManager::ProcessTargetingInput()
 				TargetClass(commonTarget), commonCasters);
 		}
 		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-		bool keepTargeting = shiftHeld || (data && data->Repeat) || this->CastAttempt.Active;
-		if (!keepTargeting)
+		const bool repeatMode = shiftHeld || (data && data->Repeat);
+		this->TargetingRepeat = repeatMode;
+		if (!repeatMode)
 		{
+			// Repeat=No: target choice is complete; the cast result is
+			// processed independently and must not keep targeting open.
 			this->EndTargeting();
 		}
 		else
 		{
 			this->TargetingWaitRelease = true;
 			if (MouseClass* mouse = MouseClass::Instance)
-	{
-		mouse->UpdateCursor(MouseCursorType::Attack, false);
-	}
+			{
+				mouse->UpdateCursor(MouseCursorType::Attack, false);
+			}
 		}
 	}
 

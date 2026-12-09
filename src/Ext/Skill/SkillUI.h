@@ -537,6 +537,7 @@ public:
 	bool Visible = false;
 	std::vector<TechnoClass*> SelectedUnits{};
 	bool Targeting = false;
+	bool TargetingRepeat = false;
 	bool PlacementMode = false;
 	uint64_t PlacementSkill = 0;
 	uint64_t TargetingSkill = 0;
