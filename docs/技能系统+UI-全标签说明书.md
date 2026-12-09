@@ -139,7 +139,7 @@ Skill.ChargeTime=0        ; 每回 1 点充能所需帧数；0=永不自动回�
 ```ini
 Skill.Cost.Money=0        ; 资金；普通技能在 Windup 结束时扣，Production 按 Payment 规则 | 执行
 Skill.Cost.Health=0       ; 生命；要求当前生命大于该值（不会把自己扣死） | 执行
-Skill.Cost.Ammo=0         ; 弹药；扣完触发装填 | 执行
+Skill.Cost.Ammo=0         ; 弹药；支付时扣 N 发并显式启动引擎装填（装填过程本身由引擎完成；不要求扣到 0） | 执行
 Skill.Cost.Counter=       ; AE Counter 名；仅在没写 CounterMark 时作为唯一门槛 | 执行
 Skill.Cost.CounterMark=   ; AE Counter 名列表；与 Counter 同时写时列表优先 | 执行
 Skill.Cost.CounterGate=AND ; AND 全部够才扣 / OR 任一够即可（只扣满足的第一个） | 执行
