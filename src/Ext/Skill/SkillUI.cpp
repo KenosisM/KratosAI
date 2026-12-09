@@ -844,7 +844,15 @@ void SkillUIManager::NotifyCastRejected(TechnoClass* unit, uint64_t skillId)
 	{
 		return;
 	}
-	SkillUIManager::Instance.FailCastAttempt("rejected");
+	SkillUIManager::Instance.CastAttempt.Rejected = true;
+	static int lastFeedbackFrame = -1;
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	if (frame == lastFeedbackFrame)
+	{
+		return;
+	}
+	lastFeedbackFrame = frame;
+	PlaySkillFailSound(SkillTypeRegistry::Get(skillId));
 }
 
 void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
@@ -2080,7 +2088,6 @@ void SkillUIManager::BeginCastAttempt(uint64_t skillId, uint8_t kind, CellStruct
 	this->CastAttempt.Cell = cell;
 	this->CastAttempt.Target = target;
 	this->CastAttempt.Casters = casters;
-	this->CastAttempt.EnqueuedAt = static_cast<int>(Unsorted::CurrentFrame.get());
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = true;
 
@@ -2093,7 +2100,6 @@ bool SkillUIManager::UpdateCastAttempt()
 		return false;
 	}
 	bool anyPending = false;
-	bool anyEligible = false;
 	for (TechnoClass* caster : this->CastAttempt.Casters)
 	{
 		TechnoExt::ExtData* ext = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
@@ -2107,35 +2113,14 @@ bool SkillUIManager::UpdateCastAttempt()
 			anyPending = true;
 			break;
 		}
-		if (IsEligibleCaster(status, this->CastAttempt.SkillId))
-		{
-			anyEligible = true;
-		}
 	}
 	if (anyPending)
 	{
-
 		this->CastAttempt.Active = false;
 		this->EndTargeting();
 		return true;
 	}
-	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
-	const int elapsed = frame - this->CastAttempt.EnqueuedAt;
-	if (!anyEligible || elapsed > 180)
-	{
-		this->FailCastAttempt(!anyEligible ? "no-eligible-caster" : "timeout");
-		return true;
-	}
 	return false;
-}
-
-void SkillUIManager::FailCastAttempt(const char* reason)
-{
-
-	const SkillTypeData* data = SkillTypeRegistry::Get(this->CastAttempt.SkillId);
-	PlaySkillFailSound(data);
-	this->CastAttempt.Active = false;
-	this->EndTargeting();
 }
 
 void SkillUIManager::BeginPlacementAttempt(uint64_t skillId,
@@ -5736,7 +5721,8 @@ void SkillUIManager::ProcessTargetingInput()
 	{
 		return;
 	}
-	if (this->CastAttempt.Active || this->PlacementAttempt.Active)
+	if ((this->CastAttempt.Active && !this->CastAttempt.Rejected)
+		|| this->PlacementAttempt.Active)
 	{
 		return;
 	}

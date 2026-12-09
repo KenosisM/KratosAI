@@ -37,12 +37,12 @@ struct SkillClockState
 struct SkillCastAttempt
 {
 	bool Active = false;
+	bool Rejected = false;
 	uint64_t SkillId = 0;
 	std::vector<TechnoClass*> Casters{};
 	TargetClass Target{};
 	CellStruct Cell{};
 	uint8_t Kind = 0;
-	int EnqueuedAt = 0;
 };
 
 struct SkillPlacementAttempt
@@ -497,7 +497,6 @@ public:
 	void BeginCastAttempt(uint64_t skillId, uint8_t kind, CellStruct cell,
 		TargetClass target, const std::vector<TechnoClass*>& casters);
 	bool UpdateCastAttempt();
-	void FailCastAttempt(const char* reason);
 	void BeginPlacementAttempt(uint64_t skillId, const std::vector<TechnoClass*>& casters,
 		const std::vector<int>& readyBefore);
 	bool UpdatePlacementAttempt();
