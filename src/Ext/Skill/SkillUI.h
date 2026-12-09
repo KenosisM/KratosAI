@@ -305,7 +305,6 @@ struct ButtonRuntime
 struct UnitRuntime
 {
 	UnitKey Unit{};
-	std::map<uint64_t, UnitContribution> Contributions{};
 };
 
 struct GroupRuntime
@@ -428,7 +427,7 @@ public:
 	void MarkHouseConditionsDirty();
 	void RefreshDirtyButtons();
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
-		const UnitContribution* value, bool markDirty = true);
+		bool markDirty = true);
 	ButtonRuntime* EnsureButtonRuntime(const std::string& groupId,
 		CommandButtonData* button);
 	const ButtonRuntime* FindButtonRuntime(const std::string& groupId,

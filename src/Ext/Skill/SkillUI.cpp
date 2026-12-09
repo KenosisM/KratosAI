@@ -984,7 +984,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 		return;
 	}
 	SkillContribution contribution = BuildContribution(unit, status, skillId, runtime, data);
-	SkillUIManager::Instance.SyncRuntimeContribution(unit, skillId, &contribution);
+	SkillUIManager::Instance.SyncRuntimeContribution(unit, skillId);
 
 	const UnitKey unitKey = MakeUnitKey(unit);
 	const int deadline = static_cast<int>(Unsorted::CurrentFrame.get())
@@ -1129,7 +1129,7 @@ static SkillAggregate BuildButtonAggregate(
 }
 
 void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
-	const UnitContribution* value, bool markDirty)
+	bool markDirty)
 {
 	if (!unit || !skillId)
 	{
@@ -1143,14 +1143,6 @@ void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId
 		if (member == group.Members.end())
 		{
 			continue;
-		}
-		if (value)
-		{
-			member->second.Contributions[skillId] = *value;
-		}
-		else
-		{
-			member->second.Contributions.erase(skillId);
 		}
 		if (markDirty)
 		{
@@ -1330,15 +1322,16 @@ void SkillButton::RefreshAvailability(const std::vector<TechnoClass*>& units)
 			&& key.Ptr && !this->HasOtherButtonContribution(key.Ptr))
 		{
 			SkillUIManager::Instance.SyncRuntimeContribution(key.Ptr,
-				this->Button->SkillId, nullptr, false);
+				this->Button->SkillId, false);
 		}
 	}
 	for (const auto& [key, contribution] : runtime->Contributions)
 	{
+		(void)contribution;
 		if (key.Ptr)
 		{
 			SkillUIManager::Instance.SyncRuntimeContribution(key.Ptr,
-				this->Button->SkillId, &contribution, false);
+				this->Button->SkillId, false);
 		}
 	}
 }
@@ -1488,15 +1481,10 @@ void SkillButton::ApplyContribution(TechnoClass* unit,
 	}
 	runtime->Dirty = true;
 
-	if (newValue)
+	if (newValue || !this->HasOtherButtonContribution(unit))
 	{
 		SkillUIManager::Instance.SyncRuntimeContribution(unit,
-			this->Button->SkillId, &runtime->Contributions[key]);
-	}
-	else if (!this->HasOtherButtonContribution(unit))
-	{
-		SkillUIManager::Instance.SyncRuntimeContribution(unit,
-			this->Button->SkillId, nullptr);
+			this->Button->SkillId);
 	}
 }
 
@@ -1516,7 +1504,7 @@ void SkillButton::RemoveContribution(TechnoClass* unit)
 	if (this->Button && !this->HasOtherButtonContribution(unit))
 	{
 		SkillUIManager::Instance.SyncRuntimeContribution(unit,
-			this->Button->SkillId, nullptr);
+			this->Button->SkillId);
 	}
 }
 
@@ -2823,6 +2811,14 @@ GroupRuntime* SkillUIManager::FindOrCreateGroup(const std::string& groupId,
 		if (runtime->second.Global != global)
 		{
 			++this->GroupInvariantFailures;
+			static std::set<std::string> reported{};
+			const std::string reportKey = normalized
+				+ (global ? "|global" : "|local");
+			if (reported.insert(reportKey).second)
+			{
+				Debug::Log("[SkillUI] group scope conflict group=%s requested=%s\n",
+					normalized.c_str(), global ? "global" : "local");
+			}
 			return nullptr;
 		}
 		if (seedSet)
@@ -3775,21 +3771,6 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 		this->RebuildGlobalIndex();
 		this->GlobalIndexReady = true;
 	}
-	else
-	{
-		for (auto it = this->GlobalCarrierIndex.begin();
-			it != this->GlobalCarrierIndex.end();)
-		{
-			if (!IsPanelUnit(it->first.Ptr))
-			{
-				it = this->GlobalCarrierIndex.erase(it);
-			}
-			else
-			{
-				++it;
-			}
-		}
-	}
 }
 
 static int PanelGroupPriority(const SkillPanel* panel)
@@ -4300,6 +4281,14 @@ void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 	if (!this->ValidateGroups())
 	{
 		++this->GroupInvariantFailures;
+		static bool reported = false;
+		if (!reported)
+		{
+			reported = true;
+			Debug::Log("[SkillUI] group invariant failed groups=%d failures=%llu\n",
+				static_cast<int>(this->Groups.size()),
+				static_cast<unsigned long long>(this->GroupInvariantFailures));
+		}
 	}
 	this->EnsureDisplayedGroup();
 	this->RebuildActivePanels();
@@ -4373,13 +4362,6 @@ bool SkillUIManager::ValidateGroups() const
 			if (!key.Ptr || runtime.Unit != key)
 			{
 				return false;
-			}
-			for (const auto& [skillId, contribution] : runtime.Contributions)
-			{
-				if (contribution.Unit != key || contribution.SkillId != skillId)
-				{
-					return false;
-				}
 			}
 		}
 		for (const ButtonRuntime& button : group.Buttons)
