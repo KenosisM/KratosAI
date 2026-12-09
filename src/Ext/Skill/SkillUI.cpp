@@ -862,7 +862,10 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	SkillContribution contribution{};
 	contribution.Unit = unit;
 	contribution.SkillId = skillId;
-	contribution.Visible = status->IsVisible(skillId);
+	const SkillTypeData* skillData = SkillTypeRegistry::Get(skillId);
+	contribution.Visible = status->IsVisible(skillId)
+		&& (!skillData
+			|| status->EvaluateAvailabilityRaw(skillData) != SkillAvailability::Hide);
 	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
 	contribution.AutoCast = status->IsAutoCastEnabled(skillId);
 	contribution.Charges = runtime->ChargeCount;
@@ -2826,12 +2829,23 @@ UnitKey SkillUIManager::MakeUnitKey(TechnoClass* unit)
 	return UnitKey{ unit, unit ? unit->UniqueID : 0 };
 }
 
-GroupRuntime* SkillUIManager::FindOrCreateGroup(const std::string& groupId)
+static void AddGroupPresetFromSet(GroupPreset& group, const CommandSetData* set);
+
+GroupRuntime* SkillUIManager::FindOrCreateGroup(const std::string& groupId,
+	CommandSetData* seedSet)
 {
 	const std::string normalized = NormalizeGroupId(groupId);
 	auto runtime = this->Groups.find(normalized);
 	if (runtime != this->Groups.end())
 	{
+		if (seedSet)
+		{
+			auto preset = this->GroupPresets.find(normalized);
+			if (preset != this->GroupPresets.end())
+			{
+				AddGroupPresetFromSet(preset->second, seedSet);
+			}
+		}
 		return &runtime->second;
 	}
 
@@ -2841,6 +2855,10 @@ GroupRuntime* SkillUIManager::FindOrCreateGroup(const std::string& groupId)
 		GroupPreset created{};
 		created.GroupId = normalized;
 		preset = this->GroupPresets.emplace(normalized, std::move(created)).first;
+	}
+	if (seedSet)
+	{
+		AddGroupPresetFromSet(preset->second, seedSet);
 	}
 	if (std::find(this->GroupCreationOrder.begin(), this->GroupCreationOrder.end(), normalized)
 		== this->GroupCreationOrder.end())
@@ -2989,28 +3007,74 @@ void SkillUIManager::SortGroupSets(GroupRuntime& group)
 	group.Sets = std::move(sorted);
 }
 
+static void AddGroupPresetButton(GroupPreset& group, const CommandSetData* set,
+	const std::string& buttonId, int slot)
+{
+	CommandButtonData* button = CommandSetRegistry::GetButton(buttonId);
+	if (!button)
+	{
+		return;
+	}
+	const bool exists = std::any_of(group.Buttons.begin(), group.Buttons.end(),
+		[&](const ButtonPreset& entry) { return entry.Button == button; });
+	if (!exists)
+	{
+		group.Buttons.push_back(ButtonPreset{
+			button->SkillId, button, set, {}, slot });
+	}
+}
+
+static void AddGroupPresetFromSet(GroupPreset& group, const CommandSetData* set)
+{
+	if (!set)
+	{
+		return;
+	}
+	if (!group.BaseSet)
+	{
+		group.BaseSet = set;
+	}
+	else if (set != group.BaseSet
+		&& std::find(group.AddSets.begin(), group.AddSets.end(), set)
+			== group.AddSets.end())
+	{
+		group.AddSets.push_back(set);
+	}
+	group.Priority = std::max(group.Priority, set->Priority);
+
+	for (size_t index = 0; index < set->Buttons.size(); ++index)
+	{
+		AddGroupPresetButton(group, set, set->Buttons[index],
+			static_cast<int>(index));
+	}
+	for (const auto& [slot, ids] : set->SlotButtons)
+	{
+		if (ids.empty())
+		{
+			continue;
+		}
+		const bool exists = std::any_of(group.Buttons.begin(), group.Buttons.end(),
+			[&](const ButtonPreset& entry)
+			{
+				return entry.Set == set && entry.Slot == slot
+					&& !entry.ChoiceIds.empty();
+			});
+		if (!exists)
+		{
+			ButtonPreset preset{};
+			preset.Set = set;
+			preset.ChoiceIds = ids;
+			preset.Slot = slot;
+			group.Buttons.push_back(std::move(preset));
+		}
+	}
+}
+
 void SkillUIManager::RebuildGroupPresets()
 {
 	this->GroupPresets.clear();
 	this->GroupCreationOrder.clear();
 	this->Groups.clear();
-
-	auto addButton = [&](GroupPreset& group, const CommandSetData* set,
-		const std::string& buttonId, int slot)
-	{
-		CommandButtonData* button = CommandSetRegistry::GetButton(buttonId);
-		if (!button)
-		{
-			return;
-		}
-		const bool exists = std::any_of(group.Buttons.begin(), group.Buttons.end(),
-			[&](const ButtonPreset& entry) { return entry.Button == button; });
-		if (!exists)
-		{
-			group.Buttons.push_back(ButtonPreset{
-				button->SkillId, button, set, {}, slot });
-		}
-	};
 
 	for (const auto& [id, setValue] : CommandSetRegistry::GetAllSets())
 	{
@@ -3022,42 +3086,9 @@ void SkillUIManager::RebuildGroupPresets()
 		if (inserted)
 		{
 			group.GroupId = groupId;
-			group.BaseSet = set;
 			this->GroupCreationOrder.push_back(groupId);
 		}
-		else if (set != group.BaseSet
-			&& std::find(group.AddSets.begin(), group.AddSets.end(), set)
-				== group.AddSets.end())
-		{
-			group.AddSets.push_back(set);
-		}
-		group.Priority = std::max(group.Priority, set->Priority);
-
-		for (size_t index = 0; index < set->Buttons.size(); ++index)
-		{
-			addButton(group, set, set->Buttons[index], static_cast<int>(index));
-		}
-		for (const auto& [slot, ids] : set->SlotButtons)
-		{
-			if (ids.empty())
-			{
-				continue;
-			}
-			const bool exists = std::any_of(group.Buttons.begin(), group.Buttons.end(),
-				[&](const ButtonPreset& entry)
-				{
-					return entry.Set == set && entry.Slot == slot
-						&& !entry.ChoiceIds.empty();
-				});
-			if (!exists)
-			{
-				ButtonPreset preset{};
-				preset.Set = set;
-				preset.ChoiceIds = ids;
-				preset.Slot = slot;
-				group.Buttons.push_back(std::move(preset));
-			}
-		}
+		AddGroupPresetFromSet(group, set);
 	}
 }
 
@@ -3977,7 +4008,7 @@ bool SkillUIManager::CollectGroupsForUnits(
 				{
 					continue;
 				}
-				GroupRuntime* group = this->FindOrCreateGroup(set->Group);
+				GroupRuntime* group = this->FindOrCreateGroup(set->Group, set);
 				if (!group)
 				{
 					continue;
@@ -4009,7 +4040,7 @@ bool SkillUIManager::CollectGroupsForUnits(
 			{
 				continue;
 			}
-			GroupRuntime* group = this->FindOrCreateGroup(set->Group);
+			GroupRuntime* group = this->FindOrCreateGroup(set->Group, set);
 			if (!group)
 			{
 				continue;
@@ -4061,7 +4092,7 @@ void SkillUIManager::RebuildGroupsForUnits(
 			{
 				continue;
 			}
-			GroupRuntime* group = this->FindOrCreateGroup(set->Group);
+			GroupRuntime* group = this->FindOrCreateGroup(set->Group, set);
 			if (!group)
 			{
 				continue;

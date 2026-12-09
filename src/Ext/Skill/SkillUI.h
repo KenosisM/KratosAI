@@ -394,7 +394,8 @@ public:
 	void InitIO();
 	void Update();
 	void RebuildGroupPresets();
-	GroupRuntime* FindOrCreateGroup(const std::string& groupId);
+	GroupRuntime* FindOrCreateGroup(const std::string& groupId,
+		CommandSetData* seedSet = nullptr);
 	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
 	void RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
