@@ -1404,12 +1404,19 @@ SkillClockState SkillButton::ComputeClock(
 		auto group = SkillUIManager::Instance.Groups.find(this->Panel->Group);
 		if (group != SkillUIManager::Instance.Groups.end())
 		{
-			const CooldownEntry* top =
-				group->second.Cooldowns.TopForSkill(this->Button->SkillId);
-			if (top)
+			const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+			for (const auto& [unit, contribution] : contributions)
 			{
-				maxCooldown = std::max(0,
-					top->Deadline - static_cast<int>(Unsorted::CurrentFrame.get()));
+				if (!contribution.Visible)
+				{
+					continue;
+				}
+				int deadline = 0;
+				if (group->second.Cooldowns.TryGetDeadline(
+					this->Button->SkillId, unit, deadline))
+				{
+					maxCooldown = std::max(maxCooldown, std::max(0, deadline - frame));
+				}
 			}
 		}
 	}
@@ -2266,7 +2273,6 @@ void SkillUIManager::InitClear()
 	this->DirtyGlobalGroups.clear();
 	this->PlacedBuildingOwners.clear();
 	this->GlobalIndexReady = false;
-	this->LocalRefreshRequested = false;
 	this->LocalApplyRequested = false;
 	this->GlobalSetsReady = false;
 	this->DisplayedGroup.clear();
@@ -3878,9 +3884,15 @@ void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit)
 }
 
 bool SkillUIManager::CollectGroupsForUnits(
-	const std::vector<TechnoClass*>& units, bool global)
+	const std::vector<TechnoClass*>& units, bool global,
+	const std::set<std::string>* onlyGroups)
 {
 	bool any = false;
+	auto acceptGroup = [&](const CommandSetData* set)
+	{
+		return set && (!onlyGroups
+			|| onlyGroups->find(NormalizeGroupId(set->Group)) != onlyGroups->end());
+	};
 	for (TechnoClass* unit : units)
 	{
 		if (!IsPanelUnit(unit))
@@ -3894,7 +3906,7 @@ bool SkillUIManager::CollectGroupsForUnits(
 			for (const std::string& id : typeData->CommandSets)
 			{
 				CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-				if (!set || set->IsGlobal != global)
+				if (!set || set->IsGlobal != global || !acceptGroup(set))
 				{
 					continue;
 				}
@@ -3926,7 +3938,7 @@ bool SkillUIManager::CollectGroupsForUnits(
 		for (const std::string& id : status->GetGrantedCommandSets())
 		{
 			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-			if (!set || set->IsGlobal != global)
+			if (!set || set->IsGlobal != global || !acceptGroup(set))
 			{
 				continue;
 			}
@@ -3953,12 +3965,17 @@ bool SkillUIManager::CollectGroupsForUnits(
 }
 
 void SkillUIManager::RebuildGroupsForUnits(
-	const std::vector<TechnoClass*>& units, bool global)
+	const std::vector<TechnoClass*>& units, bool global,
+	const std::set<std::string>* onlyGroups)
 {
+	auto acceptGroup = [&](const std::string& groupId)
+	{
+		return !onlyGroups || onlyGroups->find(groupId) != onlyGroups->end();
+	};
 	std::map<std::string, UnitKey> previousFocus{};
 	for (const auto& [groupId, group] : this->Groups)
 	{
-		if (group.Global == global && group.Focus.IsValid())
+		if (group.Global == global && acceptGroup(groupId) && group.Focus.IsValid())
 		{
 			previousFocus[groupId] = group.Focus;
 		}
@@ -3966,7 +3983,7 @@ void SkillUIManager::RebuildGroupsForUnits(
 
 	for (auto it = this->Groups.begin(); it != this->Groups.end();)
 	{
-		if (it->second.Global == global)
+		if (it->second.Global == global && acceptGroup(it->first))
 		{
 			it = this->Groups.erase(it);
 		}
@@ -3976,13 +3993,14 @@ void SkillUIManager::RebuildGroupsForUnits(
 		}
 	}
 
-	this->CollectGroupsForUnits(units, global);
+	this->CollectGroupsForUnits(units, global, onlyGroups);
 	if (!global)
 	{
 		for (const std::string& id : this->ActiveOverrides)
 		{
 			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-			if (!set || set->IsGlobal)
+			if (!set || set->IsGlobal
+				|| !acceptGroup(NormalizeGroupId(set->Group)))
 			{
 				continue;
 			}
@@ -4006,13 +4024,17 @@ void SkillUIManager::RebuildGroupsForUnits(
 
 	for (auto& [groupId, group] : this->Groups)
 	{
-		if (group.Global == global)
+		if (group.Global == global && acceptGroup(groupId))
 		{
 			this->SortGroupSets(group);
 		}
 	}
 	for (auto& [groupId, group] : this->Groups)
 	{
+		if (!acceptGroup(groupId))
+		{
+			continue;
+		}
 		auto previous = previousFocus.find(groupId);
 		if (previous != previousFocus.end()
 			&& group.Members.find(previous->second) != group.Members.end())
@@ -4753,15 +4775,13 @@ void SkillUIManager::Update()
 	}
 	focusWasDown = focusDown;
 
-	const bool localRefresh = this->LocalRefreshRequested;
-	this->LocalRefreshRequested = false;
 	const bool localApply = this->LocalApplyRequested;
 	this->LocalApplyRequested = false;
-	if (!localRefresh && !localApply && !globalRefresh && !this->DisplayCycleRequested)
+	if (!localApply && !globalRefresh && !this->DisplayCycleRequested)
 	{
 		return;
 	}
-	if (this->DisplayCycleRequested && !localRefresh && !globalRefresh)
+	if (this->DisplayCycleRequested)
 	{
 		this->CycleDisplayedGroup();
 		this->DisplayCycleRequested = false;
@@ -4774,32 +4794,10 @@ void SkillUIManager::Update()
 				break;
 			}
 		}
-		return;
-	}
-	if (localRefresh)
-	{
-		std::vector<TechnoClass*> panelUnits{};
-		for (TechnoClass* unit : this->SelectedUnits)
+		if (!localApply && !globalRefresh)
 		{
-			if (!unit)
-			{
-				continue;
-			}
-			if (!IsPanelUnit(unit))
-			{
-				continue;
-			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (status && status->HasAnySkill())
-			{
-				panelUnits.push_back(unit);
-			}
+			return;
 		}
-		this->Subject = panelUnits.empty()
-			? (this->SelectedUnits.empty() ? nullptr : this->SelectedUnits.front())
-			: panelUnits.front();
-		this->RebuildGroupsForUnits(panelUnits, false);
 	}
 
 	this->ApplyGroups(fullGlobalRefresh);
@@ -5247,7 +5245,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 void SkillUIManager::OpenSet(const std::string& id)
 {
 	CommandSetData* next = CommandSetRegistry::GetOrRegister(id);
-	if (!next)
+	if (!next || next->IsGlobal)
 	{
 		return;
 	}
@@ -5257,14 +5255,44 @@ void SkillUIManager::OpenSet(const std::string& id)
 		this->ActiveOverrides.push_back(id);
 	}
 
-	this->LocalRefreshRequested = true;
+	std::vector<TechnoClass*> units{};
+	for (TechnoClass* unit : this->SelectedUnits)
+	{
+		if (IsPanelUnit(unit))
+		{
+			units.push_back(unit);
+		}
+	}
+	const std::set<std::string> groups{ NormalizeGroupId(next->Group) };
+	this->RebuildGroupsForUnits(units, false, &groups);
+	this->LocalApplyRequested = true;
 }
 
 void SkillUIManager::Cancel()
 {
 	this->CancelPendingForUnits();
+	std::set<std::string> groups{};
+	for (const std::string& id : this->ActiveOverrides)
+	{
+		if (CommandSetData* set = CommandSetRegistry::GetOrRegister(id))
+		{
+			groups.insert(NormalizeGroupId(set->Group));
+		}
+	}
 	this->ActiveOverrides.clear();
-	this->LocalRefreshRequested = true;
+	if (!groups.empty())
+	{
+		std::vector<TechnoClass*> units{};
+		for (TechnoClass* unit : this->SelectedUnits)
+		{
+			if (IsPanelUnit(unit))
+			{
+				units.push_back(unit);
+			}
+		}
+		this->RebuildGroupsForUnits(units, false, &groups);
+		this->LocalApplyRequested = true;
+	}
 }
 
 void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster)
@@ -5901,12 +5929,37 @@ void SkillUIManager::Back()
 {
 	if (this->ActiveOverrides.empty())
 	{
-		this->LocalRefreshRequested = true;
+		for (auto& [groupId, group] : this->Groups)
+		{
+			(void)groupId;
+			if (!group.Global)
+			{
+				group.Dirty = true;
+			}
+		}
+		this->LocalApplyRequested = true;
 		return;
 	}
 
+	const std::string id = this->ActiveOverrides.back();
 	this->ActiveOverrides.pop_back();
-	this->LocalRefreshRequested = true;
+	CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+	if (!set || set->IsGlobal)
+	{
+		this->LocalApplyRequested = true;
+		return;
+	}
+	std::vector<TechnoClass*> units{};
+	for (TechnoClass* unit : this->SelectedUnits)
+	{
+		if (IsPanelUnit(unit))
+		{
+			units.push_back(unit);
+		}
+	}
+	const std::set<std::string> groups{ NormalizeGroupId(set->Group) };
+	this->RebuildGroupsForUnits(units, false, &groups);
+	this->LocalApplyRequested = true;
 }
 
 bool SkillUIManager::IsMouseOver() const

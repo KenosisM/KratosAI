@@ -171,6 +171,17 @@ public:
 			? nullptr : &*skill->second.begin();
 	}
 
+	bool TryGetDeadline(uint64_t skillId, const UnitKey& unit, int& deadline) const
+	{
+		auto known = Deadlines.find({ unit, skillId });
+		if (known == Deadlines.end())
+		{
+			return false;
+		}
+		deadline = known->second;
+		return true;
+	}
+
 	void EraseUnit(const UnitKey& unit)
 	{
 		for (auto it = Deadlines.begin(); it != Deadlines.end();)
@@ -410,8 +421,10 @@ public:
 	static void UnregisterPlacedBuilding(TechnoClass* building);
 	void RebuildGlobalIndex();
 	void RebuildGlobalIndexForUnit(const UnitKey& key);
-	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
-	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
+	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global,
+		const std::set<std::string>* onlyGroups);
+	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global,
+		const std::set<std::string>* onlyGroups = nullptr);
 	void ApplyGroups(bool fullGlobalRefresh);
 	void RefreshDirtyButtons();
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
@@ -511,7 +524,6 @@ public:
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsReady = false;
 	bool GlobalIndexReady = false;
-	bool LocalRefreshRequested = false;
 	bool LocalApplyRequested = false;
 	bool DisplayCycleRequested = false;
 	std::string DisplayedGroup{};
