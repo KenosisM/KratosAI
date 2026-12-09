@@ -1686,6 +1686,8 @@ void SkillStatus::UpdateProductions()
 			{
 				prod.State = SkillProductionState::Producing;
 				prod.ProducingActive = true;
+				this->ReportUiChange(skillId, SkillUiChangeKind::ProductionResume,
+					0, 1, "auto-resume");
 			}
 			continue;
 		}
@@ -1706,6 +1708,8 @@ void SkillStatus::UpdateProductions()
 					|| !this->pTechno->Owner->CanTransactMoney(-step))
 				{
 					prod.State = SkillProductionState::OnHoldNoFunds;
+					this->ReportUiChange(skillId, SkillUiChangeKind::ProductionSuspend,
+						1, 0, "no-funds");
 					continue;
 				}
 				this->pTechno->Owner->TransactMoney(-step);
@@ -1754,9 +1758,12 @@ void SkillStatus::UpdateProductions()
 		{
 			prod.ProducingActive = false;
 			prod.State = SkillProductionState::Ready;
+			const int oldReady = prod.ReadyCount;
+			++prod.ReadyCount;
+			this->ReportUiChange(skillId, SkillUiChangeKind::ProductionReady,
+				oldReady, prod.ReadyCount, "building-ready");
 			this->PlayEVA("EVA_ConstructionComplete");
-
-					this->StartNextInQueue(data->QueueName);
+			this->StartNextInQueue(data->QueueName);
 		}
 		else
 		{

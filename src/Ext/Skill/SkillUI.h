@@ -268,6 +268,7 @@ struct UnitContribution
 	bool AutoCast = false;
 	int Charges = 0;
 	int ChargeRemain = -1;
+	int ChargeDeadline = 0;
 	bool Production = false;
 	int Orders = 0;
 	int Active = 0;
@@ -276,6 +277,7 @@ struct UnitContribution
 	int Ready = 0;
 	int Progress = 0;
 	int ProductionDuration = 0;
+	int ProductionDeadline = 0;
 };
 
 using SkillContribution = UnitContribution;

@@ -867,6 +867,12 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	contribution.AutoCast = status->IsAutoCastEnabled(skillId);
 	contribution.Charges = runtime->ChargeCount;
 	contribution.ChargeRemain = std::max(0, runtime->RechargeTimer);
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	if (runtime->RechargeTimer > 0
+		&& (data->MaxCharges <= 0 || runtime->ChargeCount < data->MaxCharges))
+	{
+		contribution.ChargeDeadline = frame + runtime->RechargeTimer;
+	}
 	contribution.Production = data->Type == SkillType::Production;
 	if (contribution.Production)
 	{
@@ -877,6 +883,12 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 		contribution.Ready = status->GetProductionReadyCount(skillId);
 		contribution.Progress = status->GetProductionProgress(skillId);
 		contribution.ProductionDuration = status->GetProductionDuration(skillId);
+		if (contribution.Active > 0
+			&& contribution.ProductionDuration > contribution.Progress)
+		{
+			contribution.ProductionDeadline = frame
+				+ contribution.ProductionDuration - contribution.Progress;
+		}
 	}
 	return contribution;
 }
@@ -1378,7 +1390,10 @@ SkillClockState SkillButton::ComputeClock(
 			const int unitDuration = std::max(1, contribution.ProductionDuration);
 			const int progress = std::clamp(
 				contribution.Progress, 0, unitDuration);
-			const int unitRemain = std::clamp(unitDuration - progress, 0, unitDuration);
+			const int unitRemain = contribution.ProductionDeadline > 0
+				? std::max(0, contribution.ProductionDeadline
+					- static_cast<int>(Unsorted::CurrentFrame.get()))
+				: std::clamp(unitDuration - progress, 0, unitDuration);
 			if (liveRemain < 0 || unitRemain < liveRemain)
 			{
 				liveRemain = unitRemain;
@@ -1416,7 +1431,11 @@ SkillClockState SkillButton::ComputeClock(
 		if (skill->MaxCharges > 0 && skill->ChargeTime > 0
 			&& contribution.Charges < skill->MaxCharges)
 		{
-			maxCharge = std::max(maxCharge, std::max(0, contribution.ChargeRemain));
+			const int remain = contribution.ChargeDeadline > 0
+				? std::max(0, contribution.ChargeDeadline
+					- static_cast<int>(Unsorted::CurrentFrame.get()))
+				: std::max(0, contribution.ChargeRemain);
+			maxCharge = std::max(maxCharge, remain);
 		}
 	}
 	if (maxCharge > 0 && maxCooldown > 0)
