@@ -367,6 +367,12 @@ struct SkillPanel
 	std::vector<SkillButton*> Buttons{};
 };
 
+struct SkillSetOverride
+{
+	std::string Id{};
+	std::vector<TechnoClass*> Units{};
+};
+
 // Panel identity is Group only. Global is a candidate attribute,
 // not part of the identity key; one active panel exists per Group.
 class SkillUIManager
@@ -387,6 +393,8 @@ public:
 	void UpdateUnitAnchoredPanels();
 	std::vector<TechnoClass*> ActivePanelUnits() const;
 	std::vector<TechnoClass*> PanelUnitsForRebuild() const;
+	std::vector<TechnoClass*> PanelUnitsForScope(
+		const std::vector<TechnoClass*>& scope) const;
 	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
 	void SortGroupSets(GroupRuntime& group);
@@ -462,7 +470,8 @@ public:
 
 	void OnButtonClick(SkillButton* button);
 	void OnButtonRightClick(SkillButton* button);
-	void OpenSet(const std::string& id);
+	void OpenSet(const std::string& id,
+		const std::vector<TechnoClass*>& scope);
 	void Back();
 	void Cancel();
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster = false,
@@ -495,7 +504,7 @@ public:
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
 	std::set<std::string> DirtyGlobalGroups{};
 	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};
-	std::vector<std::string> ActiveOverrides{};
+	std::vector<SkillSetOverride> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsReady = false;
 	bool GlobalIndexReady = false;

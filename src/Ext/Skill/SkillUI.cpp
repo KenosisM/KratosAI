@@ -973,16 +973,10 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 	{
 		auto& pool = SkillUIManager::Instance.TargetingPool;
 		auto it = std::find(pool.begin(), pool.end(), unit);
-		const bool usable = IsEligibleCaster(status, skillId);
 		const bool stillHasSkill = status && status->HasSkill(skillId);
 		if (!stillHasSkill && it != pool.end())
 		{
-
 			pool.erase(it);
-		}
-		else if (usable && it == pool.end())
-		{
-			pool.push_back(unit);
 		}
 	}
 
@@ -2867,10 +2861,11 @@ void SkillUIManager::UpdateUnitAnchoredPanels()
 	}
 }
 
-std::vector<TechnoClass*> SkillUIManager::PanelUnitsForRebuild() const
+std::vector<TechnoClass*> SkillUIManager::PanelUnitsForScope(
+	const std::vector<TechnoClass*>& scope) const
 {
 	std::vector<TechnoClass*> units{};
-	for (TechnoClass* unit : this->SelectedUnits)
+	for (TechnoClass* unit : scope)
 	{
 		if (!IsPanelUnit(unit))
 		{
@@ -2884,6 +2879,11 @@ std::vector<TechnoClass*> SkillUIManager::PanelUnitsForRebuild() const
 		}
 	}
 	return units;
+}
+
+std::vector<TechnoClass*> SkillUIManager::PanelUnitsForRebuild() const
+{
+	return this->PanelUnitsForScope(this->SelectedUnits);
 }
 
 void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
@@ -4008,9 +4008,9 @@ void SkillUIManager::RebuildGroupsForUnits(
 	this->CollectGroupsForUnits(units, global, onlyGroups);
 	if (!global)
 	{
-		for (const std::string& id : this->ActiveOverrides)
+		for (const SkillSetOverride& entry : this->ActiveOverrides)
 		{
-			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+			CommandSetData* set = CommandSetRegistry::GetOrRegister(entry.Id);
 			if (!set || set->IsGlobal
 				|| !acceptGroup(NormalizeGroupId(set->Group)))
 			{
@@ -4027,9 +4027,12 @@ void SkillUIManager::RebuildGroupsForUnits(
 			{
 				group->Sets.push_back(set);
 			}
-			for (TechnoClass* unit : units)
+			for (TechnoClass* unit : entry.Units)
 			{
-				this->AddUnitToGroup(*group, unit);
+				if (IsPanelUnit(unit))
+				{
+					this->AddUnitToGroup(*group, unit);
+				}
 			}
 		}
 	}
@@ -4868,30 +4871,10 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		this->CancelTargeting();
 	}
 
-	const bool overrideUnits = button->GlobalPanel || !buttonUnits.empty();
-	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
-	if (overrideUnits)
-	{
-		this->SelectedUnits = buttonUnits;
-	}
-	struct UnitRestore
-	{
-		SkillUIManager* Manager;
-		bool Active;
-		std::vector<TechnoClass*> Selected;
-		~UnitRestore()
-		{
-			if (Active)
-			{
-				Manager->SelectedUnits = Selected;
-				}
-		}
-	} restore{ this, overrideUnits, savedSelected };
-
 	switch (button->Button->Action)
 	{
 	case CommandAction::OpenSet:
-		this->OpenSet(button->Button->CommandSet);
+		this->OpenSet(button->Button->CommandSet, buttonUnits);
 		return;
 
 	case CommandAction::Back:
@@ -4917,8 +4900,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
 	if (skill && skill->Type == SkillType::Production)
 	{
-		const std::vector<TechnoClass*>& prodUnits =
-			this->SelectedUnits;
+		const std::vector<TechnoClass*>& prodUnits = buttonUnits;
 		std::vector<SkillStatus*> statuses{};
 		for (TechnoClass* unit : prodUnits)
 		{
@@ -4976,11 +4958,8 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
 				if (next)
 				{
-					const std::vector<TechnoClass*> prodSavedSelected = this->SelectedUnits;
-					this->SelectedUnits = prodUnits;
 					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2, true,
 						&prodUnits);
-					this->SelectedUnits = prodSavedSelected;
 					return;
 				}
 			}
@@ -5048,8 +5027,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		return;
 	}
 
-	const std::vector<TechnoClass*>& castUnits =
-		this->SelectedUnits;
+	const std::vector<TechnoClass*>& castUnits = buttonUnits;
 	std::vector<TechnoClass*> selfCasters{};
 	for (TechnoClass* unit : castUnits)
 	{
@@ -5088,26 +5066,6 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	{
 		return;
 	}
-	const bool overrideUnits = button->GlobalPanel || !buttonUnits.empty();
-	const std::vector<TechnoClass*> savedSelected = this->SelectedUnits;
-	if (overrideUnits)
-	{
-		this->SelectedUnits = buttonUnits;
-	}
-	struct UnitRestore
-	{
-		SkillUIManager* Manager;
-		bool Active;
-		std::vector<TechnoClass*> Selected;
-		~UnitRestore()
-		{
-			if (Active)
-			{
-				Manager->SelectedUnits = Selected;
-				}
-		}
-	} restore{ this, overrideUnits, savedSelected };
-
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
 	if (skill && skill->Type == SkillType::Production)
 	{
@@ -5126,21 +5084,9 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			}
 		};
 
-		const std::vector<TechnoClass*>& units =
-			this->SelectedUnits;
-		if (units.empty())
+		for (TechnoClass* unit : buttonUnits)
 		{
-			for (TechnoClass* unit : this->ButtonUnits(button))
-			{
-				collect(unit);
-			}
-		}
-		else
-		{
-			for (TechnoClass* unit : units)
-			{
-				collect(unit);
-			}
+			collect(unit);
 		}
 
 		if (statuses.empty())
@@ -5268,21 +5214,9 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		}
 	};
 
-	const std::vector<TechnoClass*>& autoUnits =
-		this->SelectedUnits;
-	if (autoUnits.empty())
+	for (TechnoClass* unit : buttonUnits)
 	{
-		for (TechnoClass* unit : this->ButtonUnits(button))
-		{
-			collect(unit);
-		}
-	}
-	else
-	{
-		for (TechnoClass* unit : autoUnits)
-		{
-			collect(unit);
-		}
+		collect(unit);
 	}
 
 	if (statuses.empty())
@@ -5294,20 +5228,23 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	SkillCommandEvent::EnqueueBatch(autoCasters, button->Button->SkillId,
 		SkillCommandEvent::Command::AutoCastToggle, CellStruct{}, desired);
 }
-void SkillUIManager::OpenSet(const std::string& id)
+void SkillUIManager::OpenSet(const std::string& id,
+	const std::vector<TechnoClass*>& scope)
 {
 	CommandSetData* next = CommandSetRegistry::GetOrRegister(id);
 	if (!next || next->IsGlobal)
 	{
 		return;
 	}
-	if (std::find(this->ActiveOverrides.begin(), this->ActiveOverrides.end(), id)
-		== this->ActiveOverrides.end())
+	const bool alreadyOpen = std::any_of(
+		this->ActiveOverrides.begin(), this->ActiveOverrides.end(),
+		[&](const SkillSetOverride& entry) { return entry.Id == id; });
+	if (!alreadyOpen)
 	{
-		this->ActiveOverrides.push_back(id);
+		this->ActiveOverrides.push_back({ id, scope });
 	}
 
-	std::vector<TechnoClass*> units = this->PanelUnitsForRebuild();
+	std::vector<TechnoClass*> units = this->PanelUnitsForScope(scope);
 	const std::set<std::string> groups{ NormalizeGroupId(next->Group) };
 	this->RebuildGroupsForUnits(units, false, &groups);
 	this->LocalApplyRequested = true;
@@ -5317,9 +5254,9 @@ void SkillUIManager::Cancel()
 {
 	this->CancelPendingForUnits();
 	std::set<std::string> groups{};
-	for (const std::string& id : this->ActiveOverrides)
+	for (const SkillSetOverride& entry : this->ActiveOverrides)
 	{
-		if (CommandSetData* set = CommandSetRegistry::GetOrRegister(id))
+		if (CommandSetData* set = CommandSetRegistry::GetOrRegister(entry.Id))
 		{
 			groups.insert(NormalizeGroupId(set->Group));
 		}
@@ -5945,15 +5882,17 @@ void SkillUIManager::Back()
 		return;
 	}
 
-	const std::string id = this->ActiveOverrides.back();
+	const SkillSetOverride entry = this->ActiveOverrides.back();
 	this->ActiveOverrides.pop_back();
-	CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+	CommandSetData* set = CommandSetRegistry::GetOrRegister(entry.Id);
 	if (!set || set->IsGlobal)
 	{
 		this->LocalApplyRequested = true;
 		return;
 	}
-	std::vector<TechnoClass*> units = this->PanelUnitsForRebuild();
+	const std::vector<TechnoClass*>& scope = !this->ActiveOverrides.empty()
+		? this->ActiveOverrides.back().Units : this->SelectedUnits;
+	std::vector<TechnoClass*> units = this->PanelUnitsForScope(scope);
 	const std::set<std::string> groups{ NormalizeGroupId(set->Group) };
 	this->RebuildGroupsForUnits(units, false, &groups);
 	this->LocalApplyRequested = true;
