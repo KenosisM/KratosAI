@@ -357,6 +357,7 @@ struct SkillPanel
 	uint64_t Id = 0;
 	std::string Group{};
 	bool Global = false;
+	bool Combine = false;
 	CommandSetData* Set = nullptr;
 	std::vector<CommandSetData*> Sets{};
 	SkillBar* Bar = nullptr;

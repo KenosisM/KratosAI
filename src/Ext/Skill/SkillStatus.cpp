@@ -2752,6 +2752,13 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 	{
 		return;
 	}
+	if (TechnoClass* targetTechno = abstract_cast<TechnoClass*>(pTarget);
+		targetTechno && targetTechno != this->pTechno
+		&& data->Type == SkillType::Target
+		&& !this->IsValidTarget(data->Id, targetTechno))
+	{
+		return;
+	}
 
 	if (AttachFire* fire = FindOrAttachScript<TechnoExt, AttachFire>(this->pTechno))
 	{
@@ -2975,18 +2982,41 @@ void SkillStatus::ApplyRemoveEffectsEnd(const SkillStageData& stage)
 	}
 }
 
+bool SkillStatus::GrantTech(const std::string& tech)
+{
+	if (!this->pTechno || !this->pTechno->Owner || tech.empty())
+	{
+		return false;
+	}
+	HouseTech* houseTech = HouseTech::Get(this->pTechno->Owner);
+	if (!houseTech || houseTech->HasTech(tech))
+	{
+		return false;
+	}
+	houseTech->Grant(tech);
+	return true;
+}
+
+bool SkillStatus::RevokeTech(const std::string& tech)
+{
+	if (!this->pTechno || !this->pTechno->Owner || tech.empty())
+	{
+		return false;
+	}
+	HouseTech* houseTech = HouseTech::Get(this->pTechno->Owner);
+	if (!houseTech || !houseTech->HasTech(tech))
+	{
+		return false;
+	}
+	houseTech->Revoke(tech);
+	return true;
+}
+
 void SkillStatus::ApplyGrantTechs(const SkillStageData& stage)
 {
-	if (!this->pTechno || !this->pTechno->Owner || stage.GrantTechs.empty())
+	for (const std::string& id : stage.GrantTechs)
 	{
-		return;
-	}
-	if (HouseTech* tech = HouseTech::Get(this->pTechno->Owner))
-	{
-		for (const std::string& id : stage.GrantTechs)
-		{
-			tech->Grant(id);
-		}
+		this->GrantTech(id);
 	}
 }
 void SkillStatus::ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
@@ -3021,7 +3051,8 @@ void SkillStatus::ApplyBuildingEffect(const SkillTypeData* data, const SkillStag
 			building = abstract_cast<BuildingClass*>(pCell->GetContent());
 		}
 	}
-	if (!building || !building->Type || !building->Owner)
+	if (!building || !building->Type || !building->Owner
+		|| !this->IsValidTarget(data->Id, building))
 	{
 
 		return;
@@ -3197,7 +3228,8 @@ void SkillStatus::ApplyOwnerTransfer(const SkillTypeData* data, const SkillStage
 		}
 	}
 	TechnoClass* targetTechno = abstract_cast<TechnoClass*>(targetObject);
-	if (!targetTechno || !targetTechno->Owner || targetTechno == this->pTechno)
+	if (!targetTechno || !targetTechno->Owner || targetTechno == this->pTechno
+		|| !this->IsValidTarget(data->Id, targetTechno))
 	{
 
 		return;
@@ -3331,6 +3363,11 @@ void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector
 		}
 	}
 
+	if (aeTarget && aeTarget != this->pTechno && data->Type == SkillType::Target
+		&& !this->IsValidTarget(data->Id, aeTarget))
+	{
+		return;
+	}
 	if (aeTarget)
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(aeTarget))
@@ -3670,9 +3707,32 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 
 	if (data->HasBuildingEffect())
 	{
-		// BuildingEffect is an architecture-level target constraint: only
-		// BuildingClass is legal, regardless of Skill.Target.*.
-		return abstract_cast<BuildingClass*>(target) != nullptr;
+		// BuildingEffect is architecture-level: only BuildingClass is legal.
+		// Ownership is still controlled by the normal Affects* switches.
+		BuildingClass* building = abstract_cast<BuildingClass*>(target);
+		if (!building || !building->Owner || !this->pTechno || !this->pTechno->Owner)
+		{
+			return false;
+		}
+		if (!data->TargetFilter.CanAffectHouse(
+			this->pTechno->Owner, building->Owner)
+			|| !data->TargetFilter.CanAffectType(building))
+		{
+			return false;
+		}
+		if (data->TargetFilter.HasMarks())
+		{
+			std::vector<std::string> marks{};
+			if (AttachEffect* targetAE = GetAEManager<TechnoExt>(building))
+			{
+				targetAE->GetMarks(marks);
+			}
+			if (!data->TargetFilter.OnMark(marks))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	const bool airborne = techno->IsInAir();

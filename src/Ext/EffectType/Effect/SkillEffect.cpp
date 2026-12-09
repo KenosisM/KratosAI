@@ -127,6 +127,21 @@ void SkillEffect::OnStart()
 		}
 	}
 
+	for (const std::string& tech : Data->GrantTechs)
+	{
+		if (status->GrantTech(tech))
+		{
+			AddedTechs.push_back(tech);
+		}
+	}
+	for (const std::string& tech : Data->RemoveTechs)
+	{
+		if (status->RevokeTech(tech))
+		{
+			RemovedTechs.push_back(tech);
+		}
+	}
+
 	if (Data->KillAll || !Data->KillAffectTypes.empty() || !Data->KillNotAffectTypes.empty()
 		|| !Data->KillAffectMarks.empty() || !Data->KillNotAffectMarks.empty()
 		|| !Data->KillChannelingSkills.empty() || !Data->KillChannelingMarks.empty())
@@ -207,12 +222,13 @@ void SkillEffect::Revert()
 	{
 		status->RevokeCommandSet(commandSet);
 	}
-	TechnoClass* techno = abstract_cast<TechnoClass*, true>(pObject);
-	HouseTech* houseTech = techno && techno->Owner ? HouseTech::Get(techno->Owner) : nullptr;
-	if (houseTech)
+	for (const std::string& tech : AddedTechs)
 	{
-		for (const std::string& tech : AddedTechs) houseTech->Revoke(tech);
-		for (const std::string& tech : RemovedTechs) houseTech->Grant(tech);
+		status->RevokeTech(tech);
+	}
+	for (const std::string& tech : RemovedTechs)
+	{
+		status->GrantTech(tech);
 	}
 	for (const GrantSnapshot& snapshot : RemoveSnapshots)
 	{

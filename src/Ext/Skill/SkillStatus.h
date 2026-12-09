@@ -195,6 +195,8 @@ public:
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
 	void FinalizePlacedProduction(uint64_t skillId);
 	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
+	bool GrantTech(const std::string& tech);
+	bool RevokeTech(const std::string& tech);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
 	void SetPendingReadyProduction(uint64_t productionSkillId);

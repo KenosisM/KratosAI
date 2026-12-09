@@ -3115,7 +3115,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 		}
 	}
 	std::vector<CommandSetData*> activeSets{ base };
-	if (base->StackMode == CommandStackMode::Add)
+	if (base->StackMode == CommandStackMode::Add || base->Combine)
 	{
 		for (CommandSetData* candidate : sets)
 		{
@@ -3372,6 +3372,41 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 
 	panel.Set = baseSet;
 	panel.Sets = sets;
+	panel.Combine = baseSet && baseSet->Combine;
+	std::vector<PanelSlotEntry> effectiveEntries = entries;
+	if (panel.Combine)
+	{
+		std::set<int> occupied{};
+		for (const auto& [slot, ids] : baseSet->SlotButtons)
+		{
+			if (!ids.empty())
+			{
+				occupied.insert(slot);
+			}
+		}
+		for (const PanelSlotEntry& entry : effectiveEntries)
+		{
+			if (entry.Set == baseSet && entry.Slot > 0)
+			{
+				occupied.insert(entry.Slot);
+			}
+		}
+		int nextSlot = 1;
+		for (PanelSlotEntry& entry : effectiveEntries)
+		{
+			if (entry.Set == baseSet)
+			{
+				continue;
+			}
+			while (occupied.find(nextSlot) != occupied.end())
+			{
+				++nextSlot;
+			}
+			entry.Slot = nextSlot;
+			occupied.insert(nextSlot);
+			++nextSlot;
+		}
+	}
 	const std::vector<TechnoClass*>& castUnits = units;
 
 	auto releaseButton = [&](SkillButton* button)
@@ -3482,6 +3517,38 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 	}
 
 	std::vector<CommandSetData*> sets = panel.Sets;
+	if (panel.Combine && panel.Set)
+	{
+		CommandSetData* base = panel.Set;
+		const int width = ClampInt(base->ButtonWidth, 16, 128);
+		const int height = ClampInt(base->ButtonHeight, 16, 128);
+		const int spacing = ClampInt(base->Spacing, 0, 32);
+		const int count = static_cast<int>(panel.Buttons.size());
+		int columns = base->Columns > 0 ? base->Columns : std::max(1, count);
+		columns = std::max(1, std::min(columns, 32));
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (!button)
+			{
+				continue;
+			}
+			const int slot = std::max(0, button->Slot - 1);
+			const int col = slot % columns;
+			const int row = slot / columns;
+			button->SetPosition(x + col * (width + spacing),
+				y + row * (height + spacing));
+			button->SetDimension(width, height);
+		}
+		if (panel.Bar)
+		{
+			const int rows = std::max(1, (count + columns - 1) / columns);
+			panel.Bar->SetPosition(x, y);
+			panel.Bar->SetDimension(columns * (width + spacing) - spacing,
+				rows * (height + spacing) - spacing);
+			panel.Bar->Disabled = false;
+		}
+		return;
+	}
 	if (sets.empty() && panel.Set)
 	{
 		sets.push_back(panel.Set);
