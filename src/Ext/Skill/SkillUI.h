@@ -34,15 +34,6 @@ struct SkillClockState
 	bool Production = false;
 };
 
-struct SkillPlacementAttempt
-{
-	bool Active = false;
-	uint64_t SkillId = 0;
-	std::vector<TechnoClass*> Casters{};
-	std::vector<int> ReadyBefore{};
-	int EnqueuedAt = 0;
-};
-
 struct SkillAggregate
 {
 	bool Visible = false;
@@ -481,9 +472,6 @@ public:
 	void CancelTargeting();
 	void CancelTargetingAndPending();
 	void EndTargeting();
-	void BeginPlacementAttempt(uint64_t skillId, const std::vector<TechnoClass*>& casters,
-		const std::vector<int>& readyBefore);
-	bool UpdatePlacementAttempt();
 	void DrawRangeCircles();
 	void DrawPlacementPreview();
 	void ProcessTargetingInput();
@@ -528,7 +516,6 @@ public:
 	uint8_t TargetingKind = 0;
 	int RepeatRemaining = 0;
 	std::vector<TechnoClass*> TargetingPool{};
-	SkillPlacementAttempt PlacementAttempt{};
 	bool TargetingSingle = false;
 	bool TargetingWaitRelease = true;
 	bool SuppressNextClick = false;

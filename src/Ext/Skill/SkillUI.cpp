@@ -2013,72 +2013,8 @@ void SkillBar::OnMouseLeave()
 	this->IsHovering = false;
 }
 
-void SkillUIManager::BeginPlacementAttempt(uint64_t skillId,
-	const std::vector<TechnoClass*>& casters, const std::vector<int>& readyBefore)
-{
-	this->PlacementAttempt = {};
-	this->PlacementAttempt.Active = !casters.empty();
-	this->PlacementAttempt.SkillId = skillId;
-	this->PlacementAttempt.Casters = casters;
-	this->PlacementAttempt.ReadyBefore = readyBefore;
-	this->PlacementAttempt.EnqueuedAt = static_cast<int>(Unsorted::CurrentFrame.get());
-	this->TargetingWaitRelease = true;
-	this->SuppressNextClick = true;
-
-}
-
-bool SkillUIManager::UpdatePlacementAttempt()
-{
-	if (!this->PlacementAttempt.Active)
-	{
-		return false;
-	}
-	bool anyPending = false;
-	bool anyEligible = false;
-	for (size_t i = 0; i < this->PlacementAttempt.Casters.size(); ++i)
-	{
-		TechnoClass* caster = this->PlacementAttempt.Casters[i];
-		TechnoExt::ExtData* ext = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status || !caster->IsAlive || caster->InLimbo)
-		{
-			continue;
-		}
-		const int ready = status->GetProductionReadyCount(this->PlacementAttempt.SkillId);
-		const int before = i < this->PlacementAttempt.ReadyBefore.size()
-			? this->PlacementAttempt.ReadyBefore[i] : ready;
-		if (ready < before)
-		{
-			anyPending = true;
-			break;
-		}
-		if (status->CanCast(this->PlacementAttempt.SkillId)
-			|| status->GetProductionReadyCount(this->PlacementAttempt.SkillId) > 0)
-		{
-			anyEligible = true;
-		}
-	}
-	if (anyPending)
-	{
-		this->PlacementAttempt.Active = false;
-		this->EndPlacement(false);
-		return true;
-	}
-	const int elapsed = static_cast<int>(Unsorted::CurrentFrame.get())
-		- this->PlacementAttempt.EnqueuedAt;
-	if (!anyEligible || elapsed > 180)
-	{
-		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(this->PlacementAttempt.SkillId));
-		this->PlacementAttempt.Active = false;
-		this->EndPlacement(false);
-		return true;
-	}
-	return false;
-}
-
 void SkillUIManager::ResetTargetingState()
 {
-	this->PlacementAttempt = {};
 	this->Targeting = false;
 	this->TargetingRepeat = false;
 	this->PlacementMode = false;
@@ -2253,14 +2189,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 	const UnitKey removalKey = MakeUnitKey(unit);
 	this->RetiredUnits.insert(removalKey);
-	this->PlacementAttempt.Casters.erase(
-		std::remove(this->PlacementAttempt.Casters.begin(),
-			this->PlacementAttempt.Casters.end(), unit),
-		this->PlacementAttempt.Casters.end());
-	if (this->PlacementAttempt.Casters.empty())
-	{
-		this->PlacementAttempt.Active = false;
-	}
 	SkillStatus::OnObjectRemoved(unit);
 	this->SkillUiEvents.erase(
 		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
@@ -4751,10 +4679,6 @@ void SkillUIManager::Update()
 	this->FlushSkillUiEvents();
 	this->RefreshDirtyButtons();
 	this->UpdateUnitAnchoredPanels();
-	if (this->PlacementAttempt.Active && this->UpdatePlacementAttempt())
-	{
-		return;
-	}
 	const bool fullGlobalRefresh = !this->GlobalIndexReady;
 	if (fullGlobalRefresh)
 	{
@@ -5610,11 +5534,6 @@ void SkillUIManager::ProcessTargetingInput()
 	static bool rightDragging = false;
 	static Point2D rightStart{};
 
-	if (this->PlacementAttempt.Active)
-	{
-		return;
-	}
-
 	if (this->PlacementMode)
 	{
 		const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
@@ -5669,16 +5588,9 @@ void SkillUIManager::ProcessTargetingInput()
 					SkillTypeRegistry::Get(this->PlacementSkill);
 				std::vector<TechnoClass*> casters = this->TargetingPool;
 				FilterCasterUnits(placementSkill, casters, cell);
-				std::vector<int> readyBefore{};
-				for (TechnoClass* unit : casters)
-				{
-					TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-					SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-					readyBefore.push_back(status
-						? status->GetProductionReadyCount(this->PlacementSkill) : 0);
-				}
-				// EnqueueBatch only tells us the event entered the tunnel. The
-				// placement result is observed from the production state below.
+				// EnqueueBatch only tells us the event entered the tunnel.
+				// Placement result is reported by the production state; the
+				// aiming layer does not wait for it.
 				if (casters.empty())
 				{
 					SkillStatus::PlayFailFeedback(placementSkill);
@@ -5687,9 +5599,7 @@ void SkillUIManager::ProcessTargetingInput()
 				}
 				SkillCommandEvent::EnqueueBatch(casters,
 					this->PlacementSkill, SkillCommandEvent::Command::PlaceProduction, cell);
-				this->BeginPlacementAttempt(this->PlacementSkill, casters, readyBefore);
-				this->TargetingWaitRelease = true;
-				this->SuppressNextClick = true;
+				this->EndPlacement(false);
 				leftWasDown = lmbDown;
 				return;
 			}
