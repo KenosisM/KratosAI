@@ -2848,8 +2848,9 @@ GroupRuntime* SkillUIManager::FindOrCreateGroup(const std::string& groupId,
 				+ (global ? "|global" : "|local");
 			if (reported.insert(reportKey).second)
 			{
-				Debug::Log("[SkillUI] group scope conflict group=%s requested=%s\n",
-					normalized.c_str(), global ? "global" : "local");
+				Debug::Log("[SkillUI] group scope conflict group=%s set=%s requested=%s\n",
+					normalized.c_str(), seedSet ? seedSet->ID.c_str() : "",
+					global ? "global" : "local");
 			}
 			return nullptr;
 		}
