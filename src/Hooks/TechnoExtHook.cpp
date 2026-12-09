@@ -1456,6 +1456,19 @@ DEFINE_HOOK(0x43FE69, BuildingClass_AI_ConstructionAnims, 0xA)
 	return 0;
 }
 
+DEFINE_HOOK(0x6FA145, TechnoClass_Update_RankChanged, 0x6)
+{
+	GET(TechnoClass*, pThis, ESI);
+	GET(int, newRank, EAX);
+	const int oldRank = static_cast<int>(pThis->CurrentRanking);
+	pThis->CurrentRanking = static_cast<Rank>(newRank);
+	if (oldRank != static_cast<int>(Rank::Invalid) && oldRank != newRank)
+	{
+		SkillUIManager::NotifyUnitAvailabilityChanged(pThis);
+	}
+	return 0x6FA14B;
+}
+
 DEFINE_HOOK(0x6FA751, TechnoClass_Update_SelfHeal_Report, 0x5)
 {
 	GET(TechnoClass*, pThis, ESI);

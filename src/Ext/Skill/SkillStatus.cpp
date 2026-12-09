@@ -746,10 +746,25 @@ void SkillStatus::ProcessAutoCast()
 		}
 	}
 }
+void SkillStatus::OnPut(CoordStruct* pCoords, DirType faceDir)
+{
+	if (this->pTechno)
+	{
+		SkillUIManager::RegisterGlobalUnit(this->pTechno);
+		SkillUIManager::EnqueueSkillUiEvent(
+			SkillUiEventType::UnitLimboChanged, this->pTechno);
+	}
+	TechnoScript::OnPut(pCoords, faceDir);
+}
+
 void SkillStatus::OnRemove()
 {
 	SkillUiReport::MoneyWatchers.erase(this->pTechno);
-	SkillUIManager::NotifyUnitRemoved(this->pTechno);
+	if (this->pTechno)
+	{
+		SkillUIManager::EnqueueSkillUiEvent(
+			SkillUiEventType::UnitLimboChanged, this->pTechno);
+	}
 	TechnoScript::OnRemove();
 }
 

@@ -128,6 +128,7 @@ public:
 	virtual void Awake() override;
 	virtual void OnUpdate() override;
 	virtual void Clean() override;
+	virtual void OnPut(CoordStruct* pCoords, DirType faceDir) override;
 	virtual void OnRemove() override;
 
 	bool HasSkill(uint64_t skillId) const;
