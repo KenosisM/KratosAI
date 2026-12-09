@@ -2411,8 +2411,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
 			[&](const SkillUiEvent& event)
 			{
-				return event.Type == SkillUiEventType::SkillReport
-					&& event.Unit == unit;
+				return event.Key == removalKey;
 			}),
 		this->SkillUiEvents.end());
 	SkillUIManager::UnregisterGlobalUnit(unit);
@@ -3683,6 +3682,8 @@ void SkillUIManager::RefreshGlobalForUnit(TechnoClass* unit, bool collect)
 		!= this->GlobalCarrierIndex.end();
 	if (!indexed && !IsPanelUnit(unit))
 	{
+		this->RemoveUnitFromGroupScope(unit, true);
+		this->RebuildGlobalIndexForUnit(key);
 		return;
 	}
 	for (const auto& [groupId, group] : this->Groups)
@@ -3936,10 +3937,15 @@ void SkillUIManager::ApplyLocalSelectionDelta(
 
 void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit)
 {
-	if (!IsPanelUnit(unit)
-		|| std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), unit)
-			== this->SelectedUnits.end())
+	if (std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), unit)
+		== this->SelectedUnits.end())
 	{
+		return;
+	}
+	if (!IsPanelUnit(unit))
+	{
+		this->RemoveLocalUnit(unit);
+		this->LocalApplyRequested = true;
 		return;
 	}
 	this->RemoveLocalUnit(unit);

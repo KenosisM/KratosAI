@@ -1772,6 +1772,8 @@ void SkillStatus::UpdateProductions()
 		{
 			prod.ProducingActive = false;
 			prod.State = SkillProductionState::Idle;
+			this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange,
+				1, 0, "effect-complete");
 			this->PlayEVA("EVA_ConstructionComplete");
 			this->StartCast(data, 0, this->Pending.Cell,
 				TargetClass(this->pTechno), false);
