@@ -299,6 +299,15 @@ bool SkillStatus::HasPendingWork() const
 	return false;
 }
 
+void SkillStatus::OnUnInit()
+{
+	if (this->pTechno)
+	{
+		SkillUIManager::NotifyUnitRemoved(this->pTechno);
+	}
+	TechnoScript::OnUnInit();
+}
+
 void SkillStatus::OnUpdate()
 {
 	++SkillPerf::StatusUpdateCalls;
@@ -750,6 +759,7 @@ void SkillStatus::OnPut(CoordStruct* pCoords, DirType faceDir)
 {
 	if (this->pTechno)
 	{
+		this->LastLimbo = false;
 		SkillUIManager::RegisterGlobalUnit(this->pTechno);
 		SkillUIManager::EnqueueSkillUiEvent(
 			SkillUiEventType::UnitLimboChanged, this->pTechno);
@@ -762,6 +772,7 @@ void SkillStatus::OnRemove()
 	SkillUiReport::MoneyWatchers.erase(this->pTechno);
 	if (this->pTechno)
 	{
+		this->LastLimbo = true;
 		SkillUIManager::EnqueueSkillUiEvent(
 			SkillUiEventType::UnitLimboChanged, this->pTechno);
 	}

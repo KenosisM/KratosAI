@@ -521,6 +521,7 @@ public:
 	uint64_t NextUnitCreationOrder = 0;
 	uint64_t GroupInvariantFailures = 0;
 	std::deque<SkillUiEvent> SkillUiEvents{};
+	std::set<UnitKey> RetiredUnits{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
 	std::set<std::string> DirtyGlobalGroups{};
 	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};

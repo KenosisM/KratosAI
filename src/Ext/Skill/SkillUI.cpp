@@ -2254,6 +2254,7 @@ void SkillUIManager::DetachReferences()
 
 void SkillUIManager::InitClear()
 {
+	this->RetiredUnits.clear();
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
 	this->CurrentButton = nullptr;
@@ -2340,7 +2341,7 @@ void SkillUIManager::PruneDeadUnits()
 {
 	auto alive = [](TechnoClass* unit)
 	{
-		return unit && unit->IsAlive && !unit->InLimbo;
+		return unit && unit->IsAlive;
 	};
 	std::vector<TechnoClass*> dead{};
 	auto addDead = [&](TechnoClass* unit)
@@ -2376,6 +2377,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		return;
 	}
 	const UnitKey removalKey = MakeUnitKey(unit);
+	this->RetiredUnits.insert(removalKey);
 	auto eraseCaster = [&](std::vector<TechnoClass*>& casters, bool& active)
 	{
 		casters.erase(
@@ -4677,9 +4679,25 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 	{
 		return;
 	}
+	const UnitKey key = MakeUnitKey(unit);
+	if (SkillUIManager::Instance.RetiredUnits.find(key)
+		!= SkillUIManager::Instance.RetiredUnits.end())
+	{
+		return;
+	}
+	if (type == SkillUiEventType::UnitLimboChanged)
+	{
+		for (const SkillUiEvent& queued : SkillUIManager::Instance.SkillUiEvents)
+		{
+			if (queued.Type == type && queued.Key == key)
+			{
+				return;
+			}
+		}
+	}
 	SkillUiEvent event{};
 	event.Type = type;
-	event.Key = MakeUnitKey(unit);
+	event.Key = key;
 	event.Unit = unit;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
@@ -4741,6 +4759,12 @@ void SkillUIManager::FlushSkillUiEvents()
 	{
 		const SkillUiEvent event = this->SkillUiEvents.front();
 		this->SkillUiEvents.pop_front();
+		if (event.Type != SkillUiEventType::SelectionChanged
+			&& event.Key.Ptr
+			&& this->RetiredUnits.find(event.Key) != this->RetiredUnits.end())
+		{
+			continue;
+		}
 		switch (event.Type)
 		{
 		case SkillUiEventType::SelectionChanged:
