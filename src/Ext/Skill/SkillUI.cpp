@@ -2377,18 +2377,28 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 	const UnitKey removalKey = MakeUnitKey(unit);
 	this->RetiredUnits.insert(removalKey);
-	auto eraseCaster = [&](std::vector<TechnoClass*>& casters, bool& active)
+	auto eraseCaster = [&](std::vector<TechnoClass*>& casters,
+		bool& active, bool* rejected)
 	{
 		casters.erase(
 			std::remove(casters.begin(), casters.end(), unit),
 			casters.end());
 		if (casters.empty())
 		{
-			active = false;
+			if (rejected)
+			{
+				*rejected = true;
+			}
+			else
+			{
+				active = false;
+			}
 		}
 	};
-	eraseCaster(this->CastAttempt.Casters, this->CastAttempt.Active);
-	eraseCaster(this->PlacementAttempt.Casters, this->PlacementAttempt.Active);
+	eraseCaster(this->CastAttempt.Casters, this->CastAttempt.Active,
+		&this->CastAttempt.Rejected);
+	eraseCaster(this->PlacementAttempt.Casters, this->PlacementAttempt.Active,
+		nullptr);
 	SkillStatus::OnObjectRemoved(unit);
 	this->SkillUiEvents.erase(
 		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
@@ -2443,7 +2453,8 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	removeUnit(this->SelectedUnits);
 	const bool hadTargetState = this->Targeting || this->PlacementMode;
 	removeUnit(this->TargetingPool);
-	if (hadTargetState && this->TargetingPool.empty())
+	if (hadTargetState && this->TargetingPool.empty()
+		&& !this->CastAttempt.Active)
 	{
 		this->CancelTargetingAndPending();
 	}
