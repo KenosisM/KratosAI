@@ -406,7 +406,7 @@ public:
 	void InitIO();
 	void Update();
 	void RebuildGroupPresets();
-	GroupRuntime* FindOrCreateGroup(const std::string& groupId,
+	GroupRuntime* FindOrCreateGroup(const std::string& groupId, bool global,
 		CommandSetData* seedSet = nullptr);
 	TechnoClass* ActivePanelFocus() const;
 	std::vector<TechnoClass*> ActivePanelUnits() const;

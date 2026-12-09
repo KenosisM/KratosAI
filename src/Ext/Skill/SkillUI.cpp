@@ -2812,12 +2812,17 @@ UnitKey SkillUIManager::MakeUnitKey(TechnoClass* unit)
 static void AddGroupPresetFromSet(GroupPreset& group, const CommandSetData* set);
 
 GroupRuntime* SkillUIManager::FindOrCreateGroup(const std::string& groupId,
-	CommandSetData* seedSet)
+	bool global, CommandSetData* seedSet)
 {
 	const std::string normalized = NormalizeGroupId(groupId);
 	auto runtime = this->Groups.find(normalized);
 	if (runtime != this->Groups.end())
 	{
+		if (runtime->second.Global != global)
+		{
+			++this->GroupInvariantFailures;
+			return nullptr;
+		}
 		if (seedSet)
 		{
 			auto preset = this->GroupPresets.find(normalized);
@@ -2847,6 +2852,7 @@ GroupRuntime* SkillUIManager::FindOrCreateGroup(const std::string& groupId,
 	}
 
 	GroupRuntime created{};
+	created.Global = global;
 	created.Preset = &preset->second;
 	for (const ButtonPreset& button : preset->second.Buttons)
 	{
@@ -3973,7 +3979,7 @@ bool SkillUIManager::CollectGroupsForUnits(
 				{
 					continue;
 				}
-				GroupRuntime* group = this->FindOrCreateGroup(set->Group, set);
+				GroupRuntime* group = this->FindOrCreateGroup(set->Group, global, set);
 				if (!group)
 				{
 					continue;
@@ -4005,7 +4011,7 @@ bool SkillUIManager::CollectGroupsForUnits(
 			{
 				continue;
 			}
-			GroupRuntime* group = this->FindOrCreateGroup(set->Group, set);
+			GroupRuntime* group = this->FindOrCreateGroup(set->Group, global, set);
 			if (!group)
 			{
 				continue;
@@ -4063,7 +4069,7 @@ void SkillUIManager::RebuildGroupsForUnits(
 			{
 				continue;
 			}
-			GroupRuntime* group = this->FindOrCreateGroup(set->Group, set);
+			GroupRuntime* group = this->FindOrCreateGroup(set->Group, false, set);
 			if (!group)
 			{
 				continue;
