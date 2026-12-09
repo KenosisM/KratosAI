@@ -825,6 +825,28 @@ bool SkillUIManager::ShouldReport(TechnoClass* unit, uint64_t skillId)
 	return skillIt != unitIt->second.end() && !skillIt->second.empty();
 }
 
+bool SkillUIManager::ShouldAcceptPendingStart(TechnoClass* unit, uint64_t skillId)
+{
+	if (!unit || !skillId)
+	{
+		return false;
+	}
+	const SkillCastAttempt& attempt = SkillUIManager::Instance.CastAttempt;
+	return attempt.Active
+		&& attempt.SkillId == skillId
+		&& std::find(attempt.Casters.begin(), attempt.Casters.end(), unit)
+			!= attempt.Casters.end();
+}
+
+void SkillUIManager::NotifyCastRejected(TechnoClass* unit, uint64_t skillId)
+{
+	if (!ShouldAcceptPendingStart(unit, skillId))
+	{
+		return;
+	}
+	SkillUIManager::Instance.FailCastAttempt("rejected");
+}
+
 void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 	int oldValue, int newValue, bool structural, const char* source)
 {
@@ -838,7 +860,6 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 		if (event.Type == SkillUiEventType::SkillReport
 			&& event.Key == key && event.SkillId == skillId)
 		{
-			event.Kind = kind;
 			event.NewValue = newValue;
 			event.Structural = event.Structural || structural;
 			event.PendingStart = event.PendingStart
@@ -852,7 +873,6 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t 
 	event.Key = key;
 	event.Unit = unit;
 	event.SkillId = skillId;
-	event.Kind = kind;
 	event.OldValue = oldValue;
 	event.NewValue = newValue;
 	event.Structural = structural;
@@ -2369,6 +2389,13 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	eraseCaster(this->CastAttempt.Casters, this->CastAttempt.Active);
 	eraseCaster(this->PlacementAttempt.Casters, this->PlacementAttempt.Active);
 	SkillStatus::OnObjectRemoved(unit);
+	this->SkillUiEvents.erase(
+		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
+			[&](const SkillUiEvent& event)
+			{
+				return event.Key == removalKey;
+			}),
+		this->SkillUiEvents.end());
 	const bool tracked =
 		this->Subscriptions.find(unit) != this->Subscriptions.end()
 		|| std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), unit)
@@ -2410,13 +2437,6 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 
 	this->Subscriptions.erase(unit);
-	this->SkillUiEvents.erase(
-		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
-			[&](const SkillUiEvent& event)
-			{
-				return event.Key == removalKey;
-			}),
-		this->SkillUiEvents.end());
 	SkillUIManager::UnregisterGlobalUnit(unit);
 	this->LocalApplyRequested = true;
 	removeUnit(this->SelectedUnits);
@@ -4607,7 +4627,10 @@ void SkillUIManager::FlushSkillUiEvents()
 			this->RefreshLocalForUnit(event.Unit);
 			break;
 		case SkillUiEventType::UnitLimboChanged:
-			this->MarkHouseConditionsDirty();
+			if (event.Unit && event.Unit->Owner == HouseClass::CurrentPlayer)
+			{
+				this->MarkHouseConditionsDirty();
+			}
 			this->RefreshGlobalForUnit(event.Unit);
 			this->RefreshLocalForUnit(event.Unit);
 			break;

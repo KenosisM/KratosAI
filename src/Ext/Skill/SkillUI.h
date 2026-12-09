@@ -244,7 +244,6 @@ struct SkillUiEvent
 	TechnoClass* Unit = nullptr;
 	HouseClass* House = nullptr;
 	uint64_t SkillId = 0;
-	uint8_t Kind = 0;
 	int OldValue = 0;
 	int NewValue = 0;
 	bool Structural = false;
@@ -474,6 +473,8 @@ public:
 	void RemoveUnit(TechnoClass* unit);
 	static bool IsUnitReported(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
+	static bool ShouldAcceptPendingStart(TechnoClass* unit, uint64_t skillId);
+	static void NotifyCastRejected(TechnoClass* unit, uint64_t skillId);
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId, uint8_t kind,
 		int oldValue, int newValue, bool structural, const char* source);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
