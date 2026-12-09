@@ -869,10 +869,13 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	contribution.Unit = unit;
 	contribution.SkillId = skillId;
 	const SkillTypeData* skillData = SkillTypeRegistry::Get(skillId);
+	const SkillAvailability availability = skillData
+		? status->EvaluateAvailabilityRaw(skillData)
+		: SkillAvailability::Available;
 	contribution.Visible = status->IsVisible(skillId)
-		&& (!skillData
-			|| status->EvaluateAvailabilityRaw(skillData) != SkillAvailability::Hide);
-	contribution.CanCast = contribution.Visible && status->CanCast(skillId);
+		&& availability != SkillAvailability::Hide;
+	contribution.CanCast = contribution.Visible
+		&& status->CanCast(skillId, availability);
 	contribution.AutoCast = status->IsAutoCastEnabled(skillId);
 	contribution.Charges = runtime->ChargeCount;
 	contribution.ChargeRemain = std::max(0, runtime->RechargeTimer);

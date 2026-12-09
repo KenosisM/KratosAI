@@ -158,6 +158,7 @@ public:
 
 	/// <summary>UI/执行共用的可用性判定（冷却、充能、前置条件、当前可付代价）。</summary>
 	bool CanCast(uint64_t skillId);
+	bool CanCast(uint64_t skillId, SkillAvailability availability);
 
 	/// <summary>按钮/Set 级 RequireAE/Mark 检查，不涉及技能本身。</summary>
 	bool CheckRequirements(const std::vector<std::string>& requireAE, const std::vector<std::string>& requireMark, SkillRequireMode mode);

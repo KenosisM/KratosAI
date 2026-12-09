@@ -2666,6 +2666,16 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 
 bool SkillStatus::CanCast(uint64_t skillId)
 {
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data)
+	{
+		return false;
+	}
+	return this->CanCast(skillId, this->EvaluateAvailabilityRaw(data));
+}
+
+bool SkillStatus::CanCast(uint64_t skillId, SkillAvailability availability)
+{
 	if (!this->pTechno || !this->pTechno->IsAlive || this->pTechno->InLimbo)
 	{
 		return false;
@@ -2681,7 +2691,7 @@ bool SkillStatus::CanCast(uint64_t skillId)
 	{
 		return true;
 	}
-	if (this->EvaluateAvailabilityRaw(data) != SkillAvailability::Available)
+	if (availability != SkillAvailability::Available)
 	{
 		return false;
 	}
