@@ -4130,6 +4130,22 @@ void SkillUIManager::RefreshDirtyButtons()
 	}
 }
 
+void SkillUIManager::MarkHouseConditionsDirty()
+{
+	for (auto& [groupId, group] : this->Groups)
+	{
+		if (group.Global)
+		{
+			this->DirtyGlobalGroups.insert(groupId);
+		}
+		else
+		{
+			group.Dirty = true;
+			this->LocalApplyRequested = true;
+		}
+	}
+}
+
 void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 {
 	std::unordered_set<std::string> active{};
@@ -4510,8 +4526,30 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
 {
 	(void)house;
+	for (const SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
+	{
+		if (event.Type == SkillUiEventType::HouseTechChanged)
+		{
+			return;
+		}
+	}
 	SkillUiEvent event{};
 	event.Type = SkillUiEventType::HouseTechChanged;
+	SkillUIManager::Instance.SkillUiEvents.push_back(event);
+}
+
+void SkillUIManager::NotifyHouseInventoryChanged(HouseClass* house)
+{
+	(void)house;
+	for (const SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
+	{
+		if (event.Type == SkillUiEventType::HouseInventoryChanged)
+		{
+			return;
+		}
+	}
+	SkillUiEvent event{};
+	event.Type = SkillUiEventType::HouseInventoryChanged;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
@@ -4562,21 +4600,8 @@ void SkillUIManager::FlushSkillUiEvents()
 			}
 			break;
 		case SkillUiEventType::HouseTechChanged:
-			for (auto& [groupId, group] : this->Groups)
-			{
-				(void)groupId;
-				if (!group.Global)
-				{
-					group.Dirty = true;
-				}
-			}
-			for (const auto& [groupId, group] : this->Groups)
-			{
-				if (group.Global)
-				{
-					this->DirtyGlobalGroups.insert(groupId);
-				}
-			}
+		case SkillUiEventType::HouseInventoryChanged:
+			this->MarkHouseConditionsDirty();
 			break;
 		}
 	}

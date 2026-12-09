@@ -43,6 +43,8 @@ namespace
 		const bool result = original->second(unit, newOwner, announce);
 		if (result && unit->Owner != oldOwner)
 		{
+			SkillUIManager::NotifyHouseInventoryChanged(oldOwner);
+			SkillUIManager::NotifyHouseInventoryChanged(unit->Owner);
 			SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitOwnerChanged, unit);
 			SkillUIManager::Instance.FlushSkillUiEvents();
 		}

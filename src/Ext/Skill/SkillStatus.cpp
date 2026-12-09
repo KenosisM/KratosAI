@@ -202,7 +202,10 @@ void SkillStatus::Awake()
 	this->EnsureAmmoInitialized();
 	this->LastLimbo = this->pTechno ? this->pTechno->InLimbo : false;
 	SkillUIManager::RegisterGlobalUnit(this->pTechno);
-
+	if (this->pTechno && this->pTechno->Owner)
+	{
+		SkillUIManager::NotifyHouseInventoryChanged(this->pTechno->Owner);
+	}
 
 	RebuildRuntimes();
 }
@@ -1900,6 +1903,10 @@ void SkillStatus::OnObjectRemoved(TechnoClass* unit)
 	if (!unit)
 	{
 		return;
+	}
+	if (unit->Owner)
+	{
+		SkillUIManager::NotifyHouseInventoryChanged(unit->Owner);
 	}
 	SkillUiReport::MoneyWatchers.erase(unit);
 	auto owner = SkillUIManager::Instance.PlacedBuildingOwners.find(unit);

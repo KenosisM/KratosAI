@@ -238,7 +238,8 @@ enum class SkillUiEventType : uint8_t
 	UnitUnInit,
 	UnitAvailabilityChanged,
 	SkillReport,
-	HouseTechChanged
+	HouseTechChanged,
+	HouseInventoryChanged
 };
 
 struct SkillUiEvent
@@ -427,6 +428,7 @@ public:
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global,
 		const std::set<std::string>* onlyGroups = nullptr);
 	void ApplyGroups(bool fullGlobalRefresh);
+	void MarkHouseConditionsDirty();
 	void RefreshDirtyButtons();
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
 		const UnitContribution* value, bool markDirty = true);
@@ -469,6 +471,7 @@ public:
 	static void NotifyUnitRemoved(TechnoClass* unit);
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
 	static void NotifyHouseTechChanged(HouseClass* house);
+	static void NotifyHouseInventoryChanged(HouseClass* house);
 	static void NotifyUnitAvailabilityChanged(TechnoClass* unit);
 	void FlushSkillUiEvents();
 	void ApplySelectionFromEngine();
