@@ -412,6 +412,7 @@ Skill.Disable.BelowElite=No        ; 同上（当前实现永不命中） | UI
 - 本地面板只在"焦点组"显示，`[SkillUI] UI.FocusKey` 循环切换焦点；全局面板（`UI.IsGlobal=Yes`）始终显示。
 - 组内 `UI.StackMode=Replace`（默认）只取 Priority 最高的一套；`=Add` 则把组内所有 Set 依次堆叠（后一套从上一套最后一个按钮 + `UI.StackOffset` 继续）。
 - 本地只绘制 `DisplayedGroup` 一个 Group；其他本地 Group 保留状态但不绘制。多个 Global Group 同时存在时，各自按 `UI.ScreenAnchor/UI.X/UI.Y` 布局，重叠由配置错开。
+- `UI.Anchor=Unit` 只用于本地 Group：每帧取本 Group 内按 `SelectedUnits` 顺序的第一个成员，`UI.X/UI.Y` 为屏幕偏移，整个面板 clamp 到视口并留 4px；首个成员失效时退到下一个本 Group 选中成员。Global 写 Unit 会回退到 `ScreenAnchor + UI.X/UI.Y`。
 - 面板总数上限 32（不再是 8）。
 
 ```ini
@@ -419,7 +420,7 @@ UI.Scope=                    ; 【已移除】旧值 Unit/Global/Inherit 已无�
 UI.Group=                    ; [新] 面板分组键。空=默认哨兵组 THISPANELISBLESSEDBYKENOSIS（所有没写 Group 的 Set 并进同一面板）；同组=同一面板；不同组=不同面板（本地只显示焦点组）。Global 必须使用独立 UI.Group；同一 Group 同时出现 Local/Global 时后注册作用域会被拒绝（fail-closed），不会翻转 | UI
 UI.IsGlobal=No               ; Yes=全局面板；字段在 CommandSetData 上，不是 GroupPreset。从"当前玩家所有己方单位"收集绑定该 Set 的单位，有匹配单位就显示，且始终 active、不参与焦点切换 | UI
 UI.Priority=0                ; 组内选基准 Set（大者优先，平手时 Combine=Yes 优先）；多组时也按它排焦点顺序 | UI
-UI.Anchor=Screen             ; Screen 屏幕锚点 / Unit 重建时按 Group.Focus 对齐（每帧跟随为待定设计；不再支持 Parent） | UI
+UI.Anchor=Screen             ; Screen 屏幕锚点 / Unit 每帧跟随本 Group 中 SelectedUnits 顺序的第一个成员（不跟 Group.Focus；整体 clamp 到视口 4px；Global 忽略 Unit 回退 ScreenAnchor；不再支持 Parent） | UI
 UI.ScreenAnchor=BottomRight  ; 实际支持 TopLeft/TopRight/BottomLeft/BottomRight/TopCenter/BottomCenter/MiddleLeft(LeftMiddle)；其它值返回 false，面板不显示 | UI
 UI.X=-8                      ; 水平偏移（像素） | UI
 UI.Y=-8                      ; 垂直偏移（像素） | UI
