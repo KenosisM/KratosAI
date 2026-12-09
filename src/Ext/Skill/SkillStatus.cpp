@@ -1565,18 +1565,15 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 
 	// Actual placement is GiftBox PutBuilding; units are moved by ClearFoundation.
 	CellStruct previewAnchor = pCell->MapCoords;
+	bool deferred = false;
 	TechnoClass* created = CreateAndPutTechno(
 		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell,
-		false, killOccupying, nullptr, nullptr, &previewAnchor);
+		false, killOccupying, nullptr, &deferred, &previewAnchor,
+		false, data->Cast.PlacementWaitFrames);
 
 	BuildingClass* building = abstract_cast<BuildingClass*>(created);
-	if (building)
-	{
-
-	}
 	if (!building)
 	{
-
 		return false;
 	}
 
@@ -1588,10 +1585,45 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 				this->pTechno, this->pTechno->Owner);
 		}
 	}
-	if (it->second.ReadyCount > 0)
+
+	if (deferred)
 	{
-		--it->second.ReadyCount;
+		const bool callbackReady = PlacementManager::SetCallbacks(building,
+			[this, skillId](BuildingClass*)
+			{
+				this->FinalizePlacedProduction(skillId);
+			},
+			[skillId](BuildingClass* failed)
+			{
+				if (failed && failed->InLimbo)
+				{
+					failed->UnInit();
+				}
+			});
+		if (!callbackReady)
+		{
+			return false;
+		}
+		return true;
 	}
+
+	this->FinalizePlacedProduction(skillId);
+	return true;
+}
+
+void SkillStatus::FinalizePlacedProduction(uint64_t skillId)
+{
+	auto it = this->Productions.find(skillId);
+	if (it == this->Productions.end() || it->second.ReadyCount <= 0)
+	{
+		return;
+	}
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data)
+	{
+		return;
+	}
+	--it->second.ReadyCount;
 	if (data->MaxCharges > 0)
 	{
 		this->ConsumeCharge(data, "place-production");
@@ -1609,10 +1641,9 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	it->second.Paid = 0;
 	it->second.Balance = it->second.TotalCost;
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionPlace,
-		1, 0, "place");
-
-	return true;
+		it->second.ReadyCount + 1, it->second.ReadyCount, "place");
 }
+
 void SkillStatus::UpdateProductions()
 {
 	if (!this->pTechno)

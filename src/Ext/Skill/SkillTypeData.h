@@ -199,6 +199,7 @@ struct SkillStageData
 	SkillBuildingEffect BuildingEffect = SkillBuildingEffect::None;
 	SkillOwnerTransfer OwnerTransfer = SkillOwnerTransfer::None;
 	bool KillOccupying = false;
+	int PlacementWaitFrames = 0;
 	FoundationTerrainMode SpawnOnTerrains = FoundationTerrainMode::Default;
 	SkillEffectSettings Settings{};
 };

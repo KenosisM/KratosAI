@@ -151,6 +151,8 @@ namespace
 		}
 		out.KillOccupying = reader->Get(
 			(prefix + "KillOccupying").c_str(), out.KillOccupying);
+		out.PlacementWaitFrames = std::max(0, reader->Get(
+			(prefix + "PlacementWaitFrames").c_str(), out.PlacementWaitFrames));
 		const std::string spawnOnTerrains = uppercase(reader->Get<std::string>(
 			(prefix + "SpawnOnTerrains").c_str(), "DEFAULT"));
 		if (spawnOnTerrains == "NAVY")

@@ -81,7 +81,7 @@ public:
 	// 放置建筑，含延迟放置，返回是否成功放置
 	static bool PutBuilding(BuildingClass* pBuilding, const CoordStruct& location, CellClass* pCell,
 		bool forceCreate, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool& deferred,
-		const CellStruct* pAnchor = nullptr);
+		const CellStruct* pAnchor = nullptr, int waitFrames = 0);
 	// 放置单位，返回是否成功放置，虚拟建筑也走这条逻辑（虚拟单位不占用格子）
 	static bool PutMobile(TechnoClass* pTechno, CellClass* pCell,
 		bool virtualUnit, bool forceCreate, CoordStruct& outCoords);
@@ -121,7 +121,7 @@ private:
 		const std::set<FootClass*>& foots,
 		std::vector<FootClass*>& unassigned);
 
-	static bool QueueBuildingPlacement(BuildingClass* pBuilding, const CoordStruct& location, DirType facing, bool noBuildup, bool boomBuilding);
+	static bool QueueBuildingPlacement(BuildingClass* pBuilding, const CoordStruct& location, DirType facing, bool noBuildup, bool boomBuilding, int waitFrames = 0);
 
 	static void Tick();
 	static void Flush();

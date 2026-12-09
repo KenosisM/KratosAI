@@ -459,7 +459,7 @@ bool PlacementManager::IsFoundationClear(BuildingClass* pBuilding, const CoordSt
 	return true;
 }
 
-bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const CoordStruct& location, DirType facing, bool noBuildup, bool boomBuilding)
+bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const CoordStruct& location, DirType facing, bool noBuildup, bool boomBuilding, int waitFrames)
 {
 	int cellCount = 0;
 	for (const CellStruct* p = pBuilding->Type->FoundationData; p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
@@ -469,7 +469,7 @@ bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const Co
 
 	PendingBuildingPlacement item;
 	item.Building = pBuilding;
-	item.MaxWaitFrames = 30 + cellCount * 3;
+	item.MaxWaitFrames = waitFrames > 0 ? waitFrames : (120 + cellCount * 3);
 	item.IsReady = [pBuilding, location]()
 		{
 			return IsFoundationClear(pBuilding, location);
@@ -540,7 +540,7 @@ bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const Co
 	return true;
 }
 
-bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& location, CellClass* pCell, bool forceCreate, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool& deferred, const CellStruct* pAnchor)
+bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& location, CellClass* pCell, bool forceCreate, bool noBuildup, bool boomBuilding, BuildingClass* pExclude, bool& deferred, const CellStruct* pAnchor, int waitFrames)
 {
 	deferred = false;
 
@@ -559,7 +559,7 @@ bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& 
 			return false;
 		}
 		// 清完地基后不立即放下：先让单位离开，再延迟放置
-		deferred = QueueBuildingPlacement(pBuilding, xyz, DirType::North, noBuildup, boomBuilding);
+		deferred = QueueBuildingPlacement(pBuilding, xyz, DirType::North, noBuildup, boomBuilding, waitFrames);
 		Debug::Log("[PlacementTrace] put-deferred type=%s deferred=%d\n",
 			pBuilding->Type->ID, deferred ? 1 : 0);
 		return deferred;
@@ -946,11 +946,26 @@ void PlacementManager::Tick()
 
 		++item.WaitedFrames;
 
-		// 先等地面清空；超时则强制执行 Place（内部会再 ClearFoundation）
-		if (item.WaitedFrames < item.MaxWaitFrames
-			&& item.IsReady && !item.IsReady())
+		// 先等地面清空；超时则取消本次放置，不能把仍被占用的地基强行盖上去。
+		const bool foundationReady = !item.IsReady || item.IsReady();
+		if (!foundationReady)
 		{
-			_pendingPlacements.push_back(std::move(item));
+			if (item.WaitedFrames < item.MaxWaitFrames)
+			{
+				_pendingPlacements.push_back(std::move(item));
+				continue;
+			}
+
+			Debug::Log("[PlacementManager] placement timeout building=%p waited=%d max=%d\n",
+				item.Building, item.WaitedFrames, item.MaxWaitFrames);
+			if (item.OnFailed)
+			{
+				item.OnFailed(item.Building);
+			}
+			else if (item.Building && item.Building->InLimbo)
+			{
+				item.Building->UnInit();
+			}
 			continue;
 		}
 

@@ -193,6 +193,8 @@ public:
 	void CancelProductionOrder(uint64_t skillId);
 	void CancelProductionReady(uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
+	void FinalizePlacedProduction(uint64_t skillId);
+	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
 	void SetPendingReadyProduction(uint64_t productionSkillId);
@@ -430,7 +432,6 @@ private:
 	void ApplyGrantTechs(const SkillStageData& stage);
 	void ApplyRemoveEffect(const std::string& effect);
 	void ApplyRemoveEffectsEnd(const SkillStageData& stage);
-	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
 	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell,
 		TargetClass target);
 	SkillRuntime MakeRuntime(const SkillTypeData* data, int order) const;

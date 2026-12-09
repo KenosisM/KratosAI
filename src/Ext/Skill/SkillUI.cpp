@@ -5464,6 +5464,7 @@ void SkillUIManager::EndPlacement()
 	this->PlacementSkill = 0;
 	this->EndTargeting();
 }
+
 void SkillUIManager::CancelTargeting()
 {
 
@@ -5552,24 +5553,85 @@ void SkillUIManager::ProcessTargetingInput()
 
 				const SkillTypeData* placementSkill =
 					SkillTypeRegistry::Get(this->PlacementSkill);
+				bool accepted = placementSkill != nullptr;
+				if (accepted)
+				{
+					const std::string buildingType =
+						ResolveProductionBuildingType(placementSkill);
+					BuildingTypeClass* type = buildingType.empty()
+						? nullptr : BuildingTypeClass::Find(buildingType.c_str());
+					if (!type)
+					{
+						accepted = false;
+					}
+					else
+					{
+						const CellStruct anchor =
+							PlacementManager::GetBuildingAnchor(type, cell);
+						FoundationPreview preview{};
+						accepted = PlacementManager::PreviewFoundation(
+							type, CellClass::Cell2Coord(anchor), nullptr, preview,
+							placementSkill->Cast.SpawnOnTerrains);
+						if (accepted
+							&& (!preview.TerrainOrOverlayCells.empty()
+								|| (!placementSkill->Cast.KillOccupying
+									&& !preview.BuildingCells.empty())))
+						{
+							accepted = false;
+						}
+					}
+				}
+				if (accepted && placementSkill->Range > 0)
+				{
+					bool anyInRange = false;
+					for (TechnoClass* unit : this->TargetingPool)
+					{
+						TechnoExt::ExtData* ext =
+							unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+						SkillStatus* status =
+							ext ? ext->GetScript<SkillStatus>() : nullptr;
+						if (status && status->IsInRange(
+							cell, placementSkill->Range, placementSkill->MinRange))
+						{
+							anyInRange = true;
+							break;
+						}
+					}
+					accepted = anyInRange;
+				}
+				if (!accepted)
+				{
+					this->SuppressNextClick = true;
+					leftWasDown = lmbDown;
+					return;
+				}
 				std::vector<TechnoClass*> casters = this->TargetingPool;
 				FilterCasterUnits(placementSkill, casters, cell);
-				// EnqueueBatch only tells us the event entered the tunnel.
-				// Placement result is reported by the production state; the
-				// aiming layer does not wait for it.
 				if (casters.empty())
 				{
-					this->EndPlacement();
+					this->SuppressNextClick = true;
+					leftWasDown = lmbDown;
 					return;
 				}
 				SkillCommandEvent::EnqueueBatch(casters,
 					this->PlacementSkill, SkillCommandEvent::Command::PlaceProduction, cell);
-				this->EndPlacement();
+				const bool shiftHeld =
+					(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+				if (!shiftHeld && !placementSkill->Repeat)
+				{
+					this->EndPlacement();
+				}
+				else
+				{
+					this->TargetingWaitRelease = true;
+					this->SuppressNextClick = true;
+				}
 				leftWasDown = lmbDown;
 				return;
 			}
 			this->SuppressNextClick = true;
-			this->EndPlacement();
+			leftWasDown = lmbDown;
+			return;
 		}
 		leftWasDown = lmbDown;
 		return;
@@ -5836,6 +5898,29 @@ void SkillUIManager::ProcessTargetingInput()
 			return;
 		}
 
+		if (data && !data->SpawnType.empty())
+		{
+			bool spawnTargetValid = false;
+			for (TechnoClass* unit : casters)
+			{
+				TechnoExt::ExtData* ext =
+					unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+				SkillStatus* status =
+					ext ? ext->GetScript<SkillStatus>() : nullptr;
+				if (status && status->CanSpawnAt(data, cell))
+				{
+					spawnTargetValid = true;
+					break;
+				}
+			}
+			if (!spawnTargetValid)
+			{
+				this->TargetingWaitRelease = true;
+				this->SuppressNextClick = true;
+				leftWasDown = leftDown;
+				return;
+			}
+		}
 		bool raised = false;
 		std::vector<TechnoClass*> commonCasters{};
 		AbstractClass* commonTarget = kind == 2
