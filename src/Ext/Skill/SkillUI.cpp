@@ -1110,19 +1110,6 @@ static SkillAggregate BuildAggregateFromList(
 	return aggregate;
 }
 
-SkillAggregate SkillUIManager::BuildAggregateFromContributions(
-	const std::unordered_map<TechnoClass*, SkillContribution>& contributions,
-	uint64_t skillId) const
-{
-	std::vector<SkillContribution> selected{};
-	selected.reserve(contributions.size());
-	for (const auto& [unit, contribution] : contributions)
-	{
-		selected.push_back(contribution);
-	}
-	return BuildAggregateFromList(selected, skillId);
-}
-
 static SkillAggregate BuildButtonAggregate(
 	const ButtonRuntime& button, uint64_t skillId)
 {
@@ -2276,8 +2263,6 @@ void SkillUIManager::InitClear()
 	this->UnitCreationOrder.clear();
 	this->NextUnitCreationOrder = 0;
 	this->GlobalCarrierIndex.clear();
-	this->GlobalCarrierOrder.clear();
-	this->GlobalCarrierOrderDirty = true;
 	this->DirtyGlobalGroups.clear();
 	this->PlacedBuildingOwners.clear();
 	this->GlobalIndexReady = false;
@@ -2916,35 +2901,6 @@ void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
 		}
 	}
 	group.Dirty = true;
-}
-
-void SkillUIManager::RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& unit)
-{
-	group.Members.erase(unit);
-	for (ButtonRuntime& button : group.Buttons)
-	{
-		button.Contributions.erase(unit);
-		button.Aggregate = BuildButtonAggregate(button, button.SkillId);
-	}
-	group.Cooldowns.EraseUnit(unit);
-	group.MemberOrder.erase(
-		std::remove(group.MemberOrder.begin(), group.MemberOrder.end(), unit),
-		group.MemberOrder.end());
-	if (group.Focus == unit)
-	{
-		group.Focus = UnitKey{};
-	}
-	RecomputeGroupFocus(group);
-	group.Dirty = true;
-
-	if (group.Members.empty() && !this->GroupHasVisibleButton(group))
-	{
-		const std::string groupId = group.Preset ? group.Preset->GroupId : std::string{};
-		if (!groupId.empty())
-		{
-			this->Groups.erase(groupId);
-		}
-	}
 }
 
 void SkillUIManager::RecomputeGroupFocus(GroupRuntime& group)
@@ -3591,7 +3547,6 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 	else
 	{
 		SkillUIManager::Instance.GlobalCarrierIndex.erase(key);
-		SkillUIManager::Instance.InvalidateGlobalCarrierOrder();
 	}
 	SkillUIManager::Instance.UnitCreationOrder.erase(key);
 }
@@ -3612,59 +3567,8 @@ void SkillUIManager::UnregisterPlacedBuilding(TechnoClass* building)
 	}
 }
 
-std::vector<TechnoClass*> SkillUIManager::GetGlobalCarrierUnits() const
-{
-	if (!this->GlobalCarrierOrderDirty)
-	{
-		return this->GlobalCarrierOrder;
-	}
-	std::vector<UnitKey> keys{};
-	keys.reserve(this->GlobalCarrierIndex.size());
-	for (const auto& entry : this->GlobalCarrierIndex)
-	{
-		if (entry.first.Ptr)
-		{
-			keys.push_back(entry.first);
-		}
-	}
-	std::sort(keys.begin(), keys.end(), [this](const UnitKey& a, const UnitKey& b)
-	{
-		const auto aOrder = this->UnitCreationOrder.find(a);
-		const auto bOrder = this->UnitCreationOrder.find(b);
-		if (aOrder != this->UnitCreationOrder.end()
-			&& bOrder != this->UnitCreationOrder.end())
-		{
-			return aOrder->second < bOrder->second;
-		}
-		if (aOrder != this->UnitCreationOrder.end())
-		{
-			return true;
-		}
-		if (bOrder != this->UnitCreationOrder.end())
-		{
-			return false;
-		}
-		return a.UniqueID < b.UniqueID;
-	});
-	std::vector<TechnoClass*> units{};
-	units.reserve(keys.size());
-	for (const UnitKey& key : keys)
-	{
-		units.push_back(key.Ptr);
-	}
-	this->GlobalCarrierOrder = std::move(units);
-	this->GlobalCarrierOrderDirty = false;
-	return this->GlobalCarrierOrder;
-}
-
-void SkillUIManager::InvalidateGlobalCarrierOrder()
-{
-	this->GlobalCarrierOrderDirty = true;
-}
-
 void SkillUIManager::RebuildGlobalIndexForUnit(const UnitKey& key)
 {
-	this->InvalidateGlobalCarrierOrder();
 	this->GlobalCarrierIndex.erase(key);
 	std::vector<std::string> groups{};
 	for (const auto& [groupId, group] : this->Groups)
@@ -3682,7 +3586,6 @@ void SkillUIManager::RebuildGlobalIndexForUnit(const UnitKey& key)
 
 void SkillUIManager::RebuildGlobalIndex()
 {
-	this->InvalidateGlobalCarrierOrder();
 	this->GlobalCarrierIndex.clear();
 	for (const auto& [groupId, group] : this->Groups)
 	{
@@ -3719,7 +3622,6 @@ void SkillUIManager::RefreshGlobalForUnit(TechnoClass* unit, bool collect)
 		}
 	}
 	this->GlobalCarrierIndex.erase(key);
-	this->InvalidateGlobalCarrierOrder();
 
 	this->RemoveUnitFromGroupScope(unit, true);
 
@@ -3795,23 +3697,17 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 	}
 	else
 	{
-		bool pruned = false;
 		for (auto it = this->GlobalCarrierIndex.begin();
 			it != this->GlobalCarrierIndex.end();)
 		{
 			if (!IsPanelUnit(it->first.Ptr))
 			{
 				it = this->GlobalCarrierIndex.erase(it);
-				pruned = true;
 			}
 			else
 			{
 				++it;
 			}
-		}
-		if (pruned)
-		{
-			this->InvalidateGlobalCarrierOrder();
 		}
 	}
 }

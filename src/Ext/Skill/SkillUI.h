@@ -399,7 +399,6 @@ public:
 	GroupRuntime* FindOrCreateGroup(const std::string& groupId,
 		CommandSetData* seedSet = nullptr);
 	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
-	void RemoveUnitFromGroup(GroupRuntime& group, const UnitKey& unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
 	void SortGroupSets(GroupRuntime& group);
 	static UnitKey MakeUnitKey(TechnoClass* unit);
@@ -409,8 +408,6 @@ public:
 	static void UnregisterGlobalUnit(TechnoClass* unit);
 	static void RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner);
 	static void UnregisterPlacedBuilding(TechnoClass* building);
-	std::vector<TechnoClass*> GetGlobalCarrierUnits() const;
-	void InvalidateGlobalCarrierOrder();
 	void RebuildGlobalIndex();
 	void RebuildGlobalIndexForUnit(const UnitKey& key);
 	void RebuildGroupsForUnits(const std::vector<TechnoClass*>& units, bool global);
@@ -509,8 +506,6 @@ public:
 	std::deque<SkillUiEvent> SkillUiEvents{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
 	std::set<std::string> DirtyGlobalGroups{};
-	mutable std::vector<TechnoClass*> GlobalCarrierOrder{};
-	mutable bool GlobalCarrierOrderDirty = true;
 	std::unordered_map<TechnoClass*, TechnoClass*> PlacedBuildingOwners{};
 	std::vector<std::string> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
@@ -571,9 +566,6 @@ private:
 	void SyncButtonSubscriptions(SkillButton* button);
 	void RemoveButtonSubscriptions(SkillButton* button);
 	void RefreshCostWatchers(const std::vector<TechnoClass*>& units);
-	SkillAggregate BuildAggregateFromContributions(
-		const std::unordered_map<TechnoClass*, SkillContribution>& contributions,
-		uint64_t skillId) const;
 
 	std::unordered_map<TechnoClass*,
 		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
