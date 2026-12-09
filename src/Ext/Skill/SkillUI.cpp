@@ -1860,6 +1860,11 @@ void SkillButton::OnMouseLeave()
 
 bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 {
+	if (!SkillUIManager::Instance.Visible
+		&& !(this->Panel && this->Panel->Global))
+	{
+		return false;
+	}
 	if (this->Panel && !this->Panel->Global
 		&& !SkillUIManager::Instance.DisplayedGroup.empty()
 		&& this->Panel->Group != SkillUIManager::Instance.DisplayedGroup)
@@ -4353,8 +4358,10 @@ void SkillUIManager::EnsureDisplayedGroup()
 	if (active.empty())
 	{
 		this->DisplayedGroup.clear();
+		this->Visible = false;
 		return;
 	}
+	this->Visible = true;
 	for (SkillPanel* panel : active)
 	{
 		if (panel->Group == this->DisplayedGroup)
@@ -4449,6 +4456,7 @@ void SkillUIManager::RebuildActivePanels()
 		activate(panel);
 		this->ActivePanels.push_back(&panel);
 	}
+	this->Visible = !this->ActivePanels.empty();
 }
 
 void SkillUIManager::NotifySelectionChanged()
@@ -5450,7 +5458,6 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = false;
 	this->TargetClickCellValid = false;
-	this->Visible = true;
 
 	this->PlacementMode = true;
 	this->PlacementSkill = skillId;
