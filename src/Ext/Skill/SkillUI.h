@@ -347,7 +347,6 @@ public:
 	int Slot = -1;
 	CommandButtonData* Button = nullptr;
 	CommandSetData* Set = nullptr;
-	TechnoClass* Subject = nullptr;
 	bool IsHovering = false;
 	bool CastDisabled = false;
 	bool GlobalPanel = false;
@@ -380,7 +379,6 @@ struct PanelSlotEntry
 	CommandButtonData* Data = nullptr;
 	CommandSetData* Set = nullptr;
 	int Slot = 0;
-	TechnoClass* Subject = nullptr;
 };
 
 struct SkillPanel
@@ -392,7 +390,6 @@ struct SkillPanel
 	std::vector<CommandSetData*> Sets{};
 	SkillBar* Bar = nullptr;
 	std::vector<SkillButton*> Buttons{};
-	TechnoClass* Subject = nullptr;
 };
 
 // Panel identity is Group only. Global is a candidate attribute,
@@ -409,6 +406,9 @@ public:
 	void RebuildGroupPresets();
 	GroupRuntime* FindOrCreateGroup(const std::string& groupId,
 		CommandSetData* seedSet = nullptr);
+	TechnoClass* ActivePanelFocus() const;
+	std::vector<TechnoClass*> ActivePanelUnits() const;
+	std::vector<TechnoClass*> PanelUnitsForRebuild() const;
 	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
 	void SortGroupSets(GroupRuntime& group);
@@ -455,10 +455,10 @@ public:
 	void ProcessHotkeys();
 	void ClearPanel(SkillPanel& panel);
 	bool BuildPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
-		TechnoClass* subject, const std::vector<TechnoClass*>& units);
+		TechnoClass* anchorUnit, const std::vector<TechnoClass*>& units);
 	bool BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSet,
 		const std::vector<CommandSetData*>& sets,
-		const std::vector<PanelSlotEntry>& entries, TechnoClass* subject,
+		const std::vector<PanelSlotEntry>& entries,
 		const std::vector<TechnoClass*>& units);
 	bool RefreshPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		const std::vector<TechnoClass*>& units);
@@ -528,11 +528,9 @@ public:
 	bool DisplayCycleRequested = false;
 	std::string DisplayedGroup{};
 	int FocusKey = 0xC0;
-	TechnoClass* LastSelectedSubject = nullptr;
 	int LastSelectedCount = -1;
 
 	bool Visible = false;
-	TechnoClass* Subject = nullptr;
 	std::vector<TechnoClass*> SelectedUnits{};
 	bool Targeting = false;
 	bool PlacementMode = false;
