@@ -222,10 +222,6 @@ private:
 	std::map<std::pair<UnitKey, uint64_t>, int> Deadlines{};
 };
 
-class CooldownHeap : public CooldownStore
-{
-};
-
 class CooldownView : public CooldownStore
 {
 };
@@ -412,7 +408,6 @@ public:
 	TechnoClass* ActivePanelFocus() const;
 	std::vector<TechnoClass*> ActivePanelUnits() const;
 	std::vector<TechnoClass*> PanelUnitsForRebuild() const;
-	void UpdateUnitAnchoredPanels();
 	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
 	void SortGroupSets(GroupRuntime& group);
@@ -576,7 +571,6 @@ private:
 	void RefreshTargetingCounters();
 	void Hide();
 	void EnsureDynamicPanel(SkillPanel& panel);
-	SkillStatus* GetSubjectStatus() const;
 	uint64_t EnsurePanelId(SkillPanel& panel);
 	void RegisterPanelSubscriptions(SkillPanel& panel);
 	void UnregisterPanelSubscriptions(SkillPanel& panel);

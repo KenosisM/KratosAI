@@ -4163,37 +4163,6 @@ void SkillUIManager::MarkHouseConditionsDirty()
 	}
 }
 
-void SkillUIManager::UpdateUnitAnchoredPanels()
-{
-	if (!TacticalClass::Instance)
-	{
-		return;
-	}
-	for (SkillPanel& panel : this->Panels)
-	{
-		if (!panel.Set || !panel.Bar || panel.Set->Anchor != CommandAnchor::Unit)
-		{
-			continue;
-		}
-		if (std::find(this->ActivePanels.begin(), this->ActivePanels.end(), &panel)
-			== this->ActivePanels.end())
-		{
-			continue;
-		}
-		TechnoClass* focus = this->GroupFocus(panel.Group);
-		if (!focus || !focus->IsAlive || focus->InLimbo)
-		{
-			continue;
-		}
-		Point2D screen{};
-		if (TacticalClass::Instance->CoordsToClient(focus->GetCoords(), &screen))
-		{
-			this->LayoutPanel(panel, screen.X + panel.Set->X,
-				screen.Y + panel.Set->Y, 0);
-		}
-	}
-}
-
 void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 {
 	std::unordered_set<std::string> active{};
@@ -4266,6 +4235,7 @@ void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 		if (group.Sets.empty())
 		{
 			group.Dormant = true;
+			group.Dirty = false;
 			continue;
 		}
 
@@ -4292,6 +4262,7 @@ void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 		if (units.empty())
 		{
 			group.Dormant = true;
+			group.Dirty = false;
 			continue;
 		}
 
@@ -4300,6 +4271,7 @@ void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 			if (!this->PanelHasVisibleButton(*panel))
 			{
 				group.Dormant = true;
+				group.Dirty = false;
 				this->ClearPanel(*panel);
 				continue;
 			}
@@ -4310,6 +4282,7 @@ void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 		else
 		{
 			group.Dormant = true;
+			group.Dirty = false;
 		}
 	}
 
@@ -4727,7 +4700,6 @@ void SkillUIManager::Update()
 	++SkillPerf::UIRenderTicks;
 	this->FlushSkillUiEvents();
 	this->RefreshDirtyButtons();
-	this->UpdateUnitAnchoredPanels();
 	if (this->CastAttempt.Active && this->UpdateCastAttempt())
 	{
 		return;
@@ -4761,14 +4733,11 @@ void SkillUIManager::Update()
 		CellStruct cell{};
 		if (WWMouseClass* mouse = WWMouseClass::Instance)
 		{
-			Point2D point{};
-			if (mouse->GetCoords(&point))
+			if (CellClass* targetCell =
+				MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
 			{
-				if (TacticalClass* tactical = TacticalClass::Instance)
-				{
-					cell = CellClass::Coord2Cell(tactical->ClientToCoords(point));
-					haveCell = true;
-				}
+				cell = targetCell->MapCoords;
+				haveCell = true;
 			}
 		}
 		TechnoClass* representative = !this->TargetingPool.empty()
