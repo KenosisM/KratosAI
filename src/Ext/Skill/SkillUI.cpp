@@ -5588,7 +5588,6 @@ void SkillUIManager::ProcessTargetingInput()
 				// aiming layer does not wait for it.
 				if (casters.empty())
 				{
-					SkillStatus::PlayFailFeedback(placementSkill);
 					this->EndPlacement();
 					return;
 				}
@@ -5759,7 +5758,6 @@ void SkillUIManager::ProcessTargetingInput()
 				{
 					if (!data->UseOnSelf)
 					{
-						SkillStatus::PlayFailFeedback(data);
 						this->TargetingWaitRelease = true;
 						this->SuppressNextClick = true;
 						leftWasDown = leftDown;
@@ -5816,7 +5814,6 @@ void SkillUIManager::ProcessTargetingInput()
 					this->SuppressNextClick = true;
 					return;
 				}
-				SkillStatus::PlayFailFeedback(data);
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
 				return;
@@ -5840,7 +5837,6 @@ void SkillUIManager::ProcessTargetingInput()
 					this->SuppressNextClick = true;
 					return;
 				}
-				SkillStatus::PlayFailFeedback(data);
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
 				return;
@@ -5863,7 +5859,6 @@ void SkillUIManager::ProcessTargetingInput()
 		}
 		if (!anyUsableCaster)
 		{
-			SkillStatus::PlayFailFeedback(data);
 			this->TargetingWaitRelease = true;
 			this->SuppressNextClick = true;
 			leftWasDown = leftDown;
@@ -5907,7 +5902,6 @@ void SkillUIManager::ProcessTargetingInput()
 				this->SuppressNextClick = true;
 				return;
 			}
-			SkillStatus::PlayFailFeedback(data);
 			this->TargetingWaitRelease = true;
 			this->SuppressNextClick = true;
 			return;
