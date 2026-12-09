@@ -5721,16 +5721,39 @@ void SkillUIManager::ProcessTargetingInput()
 	{
 		return;
 	}
-	if ((this->CastAttempt.Active && !this->CastAttempt.Rejected)
-		|| this->PlacementAttempt.Active)
-	{
-		return;
-	}
 
 	static bool leftWasDown = false;
 	static bool rightWasDown = false;
 	static bool rightDragging = false;
 	static Point2D rightStart{};
+
+	if (this->CastAttempt.Active && this->Targeting)
+	{
+		const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+		const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+		if (escDown)
+		{
+			rightWasDown = false;
+			this->CancelTargetingAndPending();
+			return;
+		}
+		if (rmbDown && !rightWasDown)
+		{
+			rightWasDown = true;
+			this->CancelTargeting();
+			return;
+		}
+		if (!rmbDown)
+		{
+			rightWasDown = false;
+		}
+	}
+
+	if ((this->CastAttempt.Active && !this->CastAttempt.Rejected)
+		|| this->PlacementAttempt.Active)
+	{
+		return;
+	}
 
 	if (this->PlacementMode)
 	{
