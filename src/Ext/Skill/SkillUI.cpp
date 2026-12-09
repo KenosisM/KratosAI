@@ -921,7 +921,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 				pool.erase(std::remove(pool.begin(), pool.end(), unit), pool.end());
 				if (pool.empty())
 				{
-					SkillUIManager::Instance.CancelTargetingAndPending();
+					SkillUIManager::Instance.CancelTargeting();
 				}
 				else
 				{
@@ -2240,7 +2240,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	removeUnit(this->TargetingPool);
 	if (hadTargetState && this->TargetingPool.empty())
 	{
-		this->CancelTargetingAndPending();
+		this->CancelTargeting();
 	}
 	else if (hadTargetState)
 	{
@@ -4660,7 +4660,7 @@ void SkillUIManager::ApplySelectionFromEngine()
 		this->ActiveOverrides.clear();
 		if (this->Targeting || this->PlacementMode)
 		{
-			this->CancelTargetingAndPending();
+			this->CancelTargeting();
 		}
 	}
 	this->ApplyLocalSelectionDelta(previousSelected, currentUnits);
@@ -5333,6 +5333,17 @@ void SkillUIManager::Cancel()
 	}
 }
 
+bool SkillUIManager::RequestPlayerTargeting(uint64_t skillId, uint8_t targetKind,
+	const std::vector<TechnoClass*>& casters)
+{
+	if (!skillId || casters.empty())
+	{
+		return false;
+	}
+	SkillUIManager::Instance.BeginTargeting(skillId, targetKind, false, &casters);
+	return SkillUIManager::Instance.Targeting;
+}
+
 void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster,
 	const std::vector<TechnoClass*>* casters)
 {
@@ -5498,11 +5509,6 @@ void SkillUIManager::EndTargeting()
 	this->ResetTargetingState();
 }
 
-void SkillUIManager::CancelTargetingAndPending()
-{
-	this->CancelPendingForUnits();
-	this->CancelTargeting();
-}
 bool SkillUIManager::IsTargeting() const
 {
 	return this->Targeting || this->PlacementMode;
@@ -5613,7 +5619,7 @@ void SkillUIManager::ProcessTargetingInput()
 	if (!this->TargetingRepeat
 		&& (GetAsyncKeyState(VK_ESCAPE) & 0x8000))
 	{
-		this->CancelTargetingAndPending();
+		this->CancelTargeting();
 		return;
 	}
 

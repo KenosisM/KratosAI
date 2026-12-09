@@ -544,8 +544,12 @@ void SkillStatus::ProcessNext()
 			else if (this->pTechno->IsOwnedByCurrentPlayer)
 			{
 				std::vector<TechnoClass*> casters{ this->pTechno };
-				SkillUIManager::Instance.BeginTargeting(
-					nextId, next->AllowGround ? 3 : 2, false, &casters);
+				if (!SkillUIManager::RequestPlayerTargeting(
+					nextId, next->AllowGround ? 3 : 2, casters)
+					&& targetKind != 0)
+				{
+					this->RequestCast(nextId, targetKind, cell, target, true);
+				}
 			}
 			else if (targetKind != 0)
 			{

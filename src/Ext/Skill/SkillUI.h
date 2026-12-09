@@ -441,6 +441,8 @@ public:
 		const std::vector<TechnoClass*>& units);
 	bool RefreshPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		const std::vector<TechnoClass*>& units);
+	static bool RequestPlayerTargeting(uint64_t skillId, uint8_t targetKind,
+		const std::vector<TechnoClass*>& casters);
 	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false);
 	static void NotifySelectionChanged();
 	static void NotifyUnitRemoved(TechnoClass* unit);
@@ -466,9 +468,8 @@ public:
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster = false,
 		const std::vector<TechnoClass*>* casters = nullptr);
 	void BeginPlacement(uint64_t skillId, TechnoClass* exclude = nullptr);
-	void EndPlacement(bool cancelPending = true);
+	void EndPlacement(bool cancelPending = false);
 	void CancelTargeting();
-	void CancelTargetingAndPending();
 	void EndTargeting();
 	void DrawRangeCircles();
 	void DrawPlacementPreview();
