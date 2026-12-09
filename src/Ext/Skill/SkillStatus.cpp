@@ -502,9 +502,6 @@ void SkillStatus::ProcessNext()
 	}
 
 	this->EnsureRuntime(next);
-	const auto nextRuntime = this->Runtimes.find(nextId);
-	const bool nextAuto = nextRuntime != this->Runtimes.end()
-		&& nextRuntime->second.AutoCastEnabled;
 
 	if (next->Type == SkillType::Production)
 	{
@@ -534,27 +531,9 @@ void SkillStatus::ProcessNext()
 		}
 		if (nextTargetMode == SkillNextTarget::Retarget)
 		{
-			if (nextAuto)
-			{
-				if (targetKind != 0)
-				{
-					this->RequestCast(nextId, targetKind, cell, target, true);
-				}
-			}
-			else if (this->pTechno->IsOwnedByCurrentPlayer)
-			{
-				std::vector<TechnoClass*> casters{ this->pTechno };
-				if (!SkillUIManager::RequestPlayerTargeting(
-					nextId, next->AllowGround ? 3 : 2, casters)
-					&& targetKind != 0)
-				{
-					this->RequestCast(nextId, targetKind, cell, target, true);
-				}
-			}
-			else if (targetKind != 0)
-			{
-				this->RequestCast(nextId, targetKind, cell, target, true);
-			}
+			std::vector<TechnoClass*> casters{ this->pTechno };
+			SkillUIManager::RequestPlayerTargeting(
+				nextId, next->AllowGround ? 3 : 2, casters);
 			return;
 		}
 		if (targetKind == 0)
@@ -1247,7 +1226,6 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 	{
 		if (announce)
 		{
-			this->PlayEVA("EVA_UnableToComply");
 		}
 		return;
 	}
@@ -1264,7 +1242,6 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		{
 			if (announce)
 			{
-				this->PlayEVA("EVA_UnableToComply");
 			}
 			return;
 		}
@@ -1565,7 +1542,6 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	}
 	if (!pCell)
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
 
 		return false;
 	}
@@ -1577,14 +1553,12 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		type, pCell->GetCoordsWithBridge(), nullptr, preview,
 		data->Cast.SpawnOnTerrains))
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
 
 		return false;
 	}
 	if (!preview.TerrainOrOverlayCells.empty()
 		|| (!killOccupying && !preview.BuildingCells.empty()))
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
 
 		return false;
 	}
@@ -1602,7 +1576,6 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	}
 	if (!building)
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
 
 		return false;
 	}
@@ -2838,7 +2811,6 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 
 	if (this->IsReadyNextBlocked(data->Id))
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
 		return;
 	}
 
@@ -2868,13 +2840,11 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 			static_cast<BuildingTypeClass*>(type),
 			pCell->GetCoordsWithBridge(), nullptr, preview, terrainMode))
 		{
-			this->PlayEVA("EVA_CannotDeployHere");
 			return;
 		}
 		if (!preview.TerrainOrOverlayCells.empty()
 			|| (!killOccupying && !preview.BuildingCells.empty()))
 		{
-			this->PlayEVA("EVA_CannotDeployHere");
 
 			return;
 		}
@@ -3459,7 +3429,6 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (!this->CanSpawnAt(data, cell))
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
 		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
@@ -3467,7 +3436,6 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	if (data->Type == SkillType::Target && !data->SpawnType.empty()
 		&& this->IsReadyNextBlocked(data->Id))
 	{
-		this->PlayEVA("EVA_CannotDeployHere");
 		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}

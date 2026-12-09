@@ -33,6 +33,7 @@ static CellStruct ResolveClickCellFromMouse();
 
 #include <Common/INI/INI.h>
 #include <Ext/Helper/CastEx.h>
+#include <Ext/Helper/MathEx.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/StringEx.h>
 #include <Ext/Skill/CommandUI.h>
@@ -2164,6 +2165,10 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		return;
 	}
 	const UnitKey removalKey = MakeUnitKey(unit);
+	if (this->RetiredUnits.find(removalKey) != this->RetiredUnits.end())
+	{
+		return;
+	}
 	this->RetiredUnits.insert(removalKey);
 	SkillStatus::OnObjectRemoved(unit);
 	this->SkillUiEvents.erase(
@@ -2690,6 +2695,24 @@ std::vector<TechnoClass*> SkillUIManager::ActivePanelUnits() const
 	return units;
 }
 
+static TechnoClass* PickRandomGroupMember(const GroupRuntime& group)
+{
+	std::vector<TechnoClass*> valid{};
+	for (const UnitKey& key : group.MemberOrder)
+	{
+		if (group.Members.find(key) != group.Members.end()
+			&& IsPanelUnit(key.Ptr))
+		{
+			valid.push_back(key.Ptr);
+		}
+	}
+	if (valid.empty())
+	{
+		return nullptr;
+	}
+	return valid[VisualRandomRanged(0, static_cast<int>(valid.size()) - 1)];
+}
+
 TechnoClass* SkillUIManager::GroupFocus(const std::string& groupId) const
 {
 	if (groupId.empty())
@@ -2708,51 +2731,12 @@ TechnoClass* SkillUIManager::GroupFocus(const std::string& groupId) const
 	{
 		return group->second.Focus.Ptr;
 	}
-	for (const UnitKey& key : group->second.MemberOrder)
-	{
-		if (group->second.Members.find(key) != group->second.Members.end()
-			&& IsPanelUnit(key.Ptr))
-		{
-			return key.Ptr;
-		}
-	}
-	return nullptr;
-}
-
-TechnoClass* SkillUIManager::FirstSelectedGroupMember(
-	const std::string& groupId) const
-{
-	if (groupId.empty())
-	{
-		return nullptr;
-	}
-	auto group = this->Groups.find(groupId);
-	if (group == this->Groups.end())
-	{
-		return nullptr;
-	}
-	for (TechnoClass* unit : this->SelectedUnits)
-	{
-		if (!IsPanelUnit(unit))
-		{
-			continue;
-		}
-		const UnitKey key = MakeUnitKey(unit);
-		if (group->second.Members.find(key) != group->second.Members.end())
-		{
-			return unit;
-		}
-	}
-	return nullptr;
+	return PickRandomGroupMember(group->second);
 }
 
 TechnoClass* SkillUIManager::PanelRepresentative(
 	const std::string& groupId) const
 {
-	if (TechnoClass* selected = this->FirstSelectedGroupMember(groupId))
-	{
-		return selected;
-	}
 	return this->GroupFocus(groupId);
 }
 
@@ -2924,17 +2908,9 @@ void SkillUIManager::RecomputeGroupFocus(GroupRuntime& group)
 		return;
 	}
 	group.Focus = UnitKey{};
-	for (const UnitKey& key : group.MemberOrder)
+	if (TechnoClass* picked = PickRandomGroupMember(group))
 	{
-		if (group.Members.find(key) != group.Members.end())
-		{
-			group.Focus = key;
-			return;
-		}
-	}
-	if (!group.Members.empty())
-	{
-		group.Focus = group.Members.begin()->first;
+		group.Focus = MakeUnitKey(picked);
 	}
 }
 
@@ -5246,15 +5222,18 @@ void SkillUIManager::Cancel()
 	}
 }
 
-bool SkillUIManager::RequestPlayerTargeting(uint64_t skillId, uint8_t targetKind,
+void SkillUIManager::RequestPlayerTargeting(uint64_t skillId, uint8_t targetKind,
 	const std::vector<TechnoClass*>& casters)
 {
 	if (!skillId || casters.empty())
 	{
-		return false;
+		return;
+	}
+	if (!casters.front() || !casters.front()->IsOwnedByCurrentPlayer)
+	{
+		return;
 	}
 	SkillUIManager::Instance.BeginTargeting(skillId, targetKind, false, &casters);
-	return SkillUIManager::Instance.Targeting;
 }
 
 void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster,
