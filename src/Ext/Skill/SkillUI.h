@@ -225,6 +225,7 @@ enum class SkillUiEventType : uint8_t
 	UnitOwnerChanged,
 	UnitLimboChanged,
 	UnitUnInit,
+	UnitAvailabilityChanged,
 	SkillReport,
 	HouseTechChanged
 };
@@ -457,6 +458,7 @@ public:
 	static void NotifyUnitRemoved(TechnoClass* unit);
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
 	static void NotifyHouseTechChanged(HouseClass* house);
+	static void NotifyUnitAvailabilityChanged(TechnoClass* unit);
 	void FlushSkillUiEvents();
 	void ApplySelectionFromEngine();
 	void RemoveUnit(TechnoClass* unit);

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <string>
 #include <vector>
@@ -140,6 +140,7 @@ public:
 	virtual void Awake() override;
 
 	virtual void Destroy() override;
+	virtual void Deactivate() override;
 
 	/**
 	 *@brief 启用AE，根据初始延迟设置延迟启动效果

@@ -1,7 +1,9 @@
-﻿#include "AttachEffect.h"
+#include "AttachEffect.h"
 
 #include <BuildingClass.h>
 #include <MissionClass.h>
+
+#include <Ext/Skill/SkillUI.h>
 
 #include <Common/INI/INI.h>
 
@@ -699,6 +701,7 @@ void AttachEffect::Attach(const AttachEffectData& data,
 			// 激活AE
 			ae->EnsureAwaked();
 			ae->Start(pAttacker, pAttackingHouse, warheadLocation, aeMode, fromPassenger);
+			SkillUIManager::NotifyUnitAvailabilityChanged(pTechno);
 		}
 
 	}

@@ -4523,7 +4523,11 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 	{
 		return;
 	}
-	SkillUIManager::Instance.SkillUiEvents.push_back(SkillUiEvent{ type, unit });
+	SkillUiEvent event{};
+	event.Type = type;
+	event.Key = MakeUnitKey(unit);
+	event.Unit = unit;
+	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
 void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
@@ -4532,6 +4536,25 @@ void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
 	SkillUiEvent event{};
 	event.Type = SkillUiEventType::HouseTechChanged;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
+}
+
+void SkillUIManager::NotifyUnitAvailabilityChanged(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	const UnitKey key = MakeUnitKey(unit);
+	for (const SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
+	{
+		if (event.Type == SkillUiEventType::UnitAvailabilityChanged
+			&& event.Key == key)
+		{
+			return;
+		}
+	}
+	SkillUIManager::EnqueueSkillUiEvent(
+		SkillUiEventType::UnitAvailabilityChanged, unit);
 }
 
 void SkillUIManager::FlushSkillUiEvents()
@@ -4550,6 +4573,7 @@ void SkillUIManager::FlushSkillUiEvents()
 			break;
 		case SkillUiEventType::UnitOwnerChanged:
 		case SkillUiEventType::UnitLimboChanged:
+		case SkillUiEventType::UnitAvailabilityChanged:
 			this->RefreshGlobalForUnit(event.Unit);
 			this->RefreshLocalForUnit(event.Unit);
 			break;
