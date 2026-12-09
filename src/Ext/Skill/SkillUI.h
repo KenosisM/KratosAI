@@ -384,6 +384,7 @@ public:
 	GroupRuntime* FindOrCreateGroup(const std::string& groupId, bool global,
 		CommandSetData* seedSet = nullptr);
 	TechnoClass* GroupFocus(const std::string& groupId) const;
+	TechnoClass* FirstSelectedGroupMember(const std::string& groupId) const;
 	TechnoClass* PanelRepresentative(const std::string& groupId) const;
 	TechnoClass* ActivePanelFocus() const;
 	void UpdateUnitAnchoredPanels();

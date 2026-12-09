@@ -33,7 +33,6 @@ static CellStruct ResolveClickCellFromMouse();
 
 #include <Common/INI/INI.h>
 #include <Ext/Helper/CastEx.h>
-#include <Ext/Helper/MathEx.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/StringEx.h>
 #include <Ext/Skill/CommandUI.h>
@@ -2695,24 +2694,6 @@ std::vector<TechnoClass*> SkillUIManager::ActivePanelUnits() const
 	return units;
 }
 
-static TechnoClass* PickRandomGroupMember(const GroupRuntime& group)
-{
-	std::vector<TechnoClass*> valid{};
-	for (const UnitKey& key : group.MemberOrder)
-	{
-		if (group.Members.find(key) != group.Members.end()
-			&& IsPanelUnit(key.Ptr))
-		{
-			valid.push_back(key.Ptr);
-		}
-	}
-	if (valid.empty())
-	{
-		return nullptr;
-	}
-	return valid[VisualRandomRanged(0, static_cast<int>(valid.size()) - 1)];
-}
-
 TechnoClass* SkillUIManager::GroupFocus(const std::string& groupId) const
 {
 	if (groupId.empty())
@@ -2731,12 +2712,51 @@ TechnoClass* SkillUIManager::GroupFocus(const std::string& groupId) const
 	{
 		return group->second.Focus.Ptr;
 	}
-	return PickRandomGroupMember(group->second);
+	for (const UnitKey& key : group->second.MemberOrder)
+	{
+		if (group->second.Members.find(key) != group->second.Members.end()
+			&& IsPanelUnit(key.Ptr))
+		{
+			return key.Ptr;
+		}
+	}
+	return nullptr;
+}
+
+TechnoClass* SkillUIManager::FirstSelectedGroupMember(
+	const std::string& groupId) const
+{
+	if (groupId.empty())
+	{
+		return nullptr;
+	}
+	auto group = this->Groups.find(groupId);
+	if (group == this->Groups.end())
+	{
+		return nullptr;
+	}
+	for (TechnoClass* unit : this->SelectedUnits)
+	{
+		if (!IsPanelUnit(unit))
+		{
+			continue;
+		}
+		const UnitKey key = MakeUnitKey(unit);
+		if (group->second.Members.find(key) != group->second.Members.end())
+		{
+			return unit;
+		}
+	}
+	return nullptr;
 }
 
 TechnoClass* SkillUIManager::PanelRepresentative(
 	const std::string& groupId) const
 {
+	if (TechnoClass* selected = this->FirstSelectedGroupMember(groupId))
+	{
+		return selected;
+	}
 	return this->GroupFocus(groupId);
 }
 
@@ -2908,9 +2928,17 @@ void SkillUIManager::RecomputeGroupFocus(GroupRuntime& group)
 		return;
 	}
 	group.Focus = UnitKey{};
-	if (TechnoClass* picked = PickRandomGroupMember(group))
+	for (const UnitKey& key : group.MemberOrder)
 	{
-		group.Focus = MakeUnitKey(picked);
+		if (group.Members.find(key) != group.Members.end())
+		{
+			group.Focus = key;
+			return;
+		}
+	}
+	if (!group.Members.empty())
+	{
+		group.Focus = group.Members.begin()->first;
 	}
 }
 
@@ -4131,13 +4159,9 @@ void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 
 		std::vector<TechnoClass*> units{};
 		units.reserve(group.Members.size());
-		if (group.Focus.IsValid())
+		if (TechnoClass* representative = this->PanelRepresentative(groupId))
 		{
-			auto focused = group.Members.find(group.Focus);
-			if (focused != group.Members.end() && focused->second.Unit.Ptr)
-			{
-				units.push_back(focused->second.Unit.Ptr);
-			}
+			units.push_back(representative);
 		}
 		for (const UnitKey& key : group.MemberOrder)
 		{
