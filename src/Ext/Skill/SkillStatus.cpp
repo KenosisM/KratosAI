@@ -504,6 +504,9 @@ void SkillStatus::ProcessNext()
 	}
 
 	this->EnsureRuntime(next);
+	const auto nextRuntime = this->Runtimes.find(nextId);
+	const bool nextAuto = nextRuntime != this->Runtimes.end()
+		&& nextRuntime->second.AutoCastEnabled;
 
 	if (next->Type == SkillType::Production)
 	{
@@ -533,7 +536,14 @@ void SkillStatus::ProcessNext()
 		}
 		if (nextTargetMode == SkillNextTarget::Retarget)
 		{
-			if (this->pTechno->IsOwnedByCurrentPlayer)
+			if (nextAuto)
+			{
+				if (targetKind != 0)
+				{
+					this->RequestCast(nextId, targetKind, cell, target, true);
+				}
+			}
+			else if (this->pTechno->IsOwnedByCurrentPlayer)
 			{
 				std::vector<TechnoClass*> casters{ this->pTechno };
 				SkillUIManager::Instance.BeginTargeting(
@@ -1785,9 +1795,12 @@ void SkillStatus::UpdateProductions()
 			prod.ProducingActive = false;
 			prod.State = SkillProductionState::Idle;
 			this->PlayEVA("EVA_ConstructionComplete");
+			// Production is only a gate; it must not lend its own auto-cast
+			// state to the following skill. The next skill's own runtime
+			// decides its targeting mode in ProcessNext.
 			this->QueueNext(data, 0,
 				CellClass::Coord2Cell(this->pTechno->GetCoords()),
-				TargetClass(this->pTechno), true);
+				TargetClass(this->pTechno), false);
 
 						this->StartNextInQueue(data->QueueName);
 			continue;

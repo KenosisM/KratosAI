@@ -948,7 +948,21 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool st
 			!= SkillUIManager::Instance.CastAttempt.Casters.end())
 	{
 		SkillUIManager::Instance.CastAttempt.Active = false;
-		SkillUIManager::Instance.EndTargeting();
+		const SkillTypeData* targeting =
+			SkillTypeRegistry::Get(SkillUIManager::Instance.TargetingSkill);
+		const bool shiftHeld =
+			(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+		const bool keepTargeting = SkillUIManager::Instance.Targeting
+			&& (shiftHeld || (targeting && targeting->Repeat));
+		if (keepTargeting)
+		{
+			SkillUIManager::Instance.TargetingWaitRelease = true;
+			SkillUIManager::Instance.SuppressNextClick = true;
+		}
+		else
+		{
+			SkillUIManager::Instance.EndTargeting();
+		}
 	}
 	if (!skillId)
 	{
