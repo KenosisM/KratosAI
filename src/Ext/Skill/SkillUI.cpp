@@ -3062,10 +3062,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	{
 		base = const_cast<CommandSetData*>(preset->BaseSet);
 	}
-	const std::vector<TechnoClass*> carrierUnits =
-		panel.Global ? this->GetGlobalCarrierUnits() : std::vector<TechnoClass*>{};
-	const std::vector<TechnoClass*>& sourceUnits =
-		panel.Global ? carrierUnits : units;
+	const std::vector<TechnoClass*>& sourceUnits = units;
 	std::vector<PanelSlotEntry> entries{};
 	int slot = 0;
 	std::vector<SkillStatus*> ownerStatuses{};
@@ -3294,10 +3291,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 	panel.Set = baseSet;
 	panel.Sets = sets;
 	panel.Subject = units.front();
-	const std::vector<TechnoClass*> carrierUnits =
-		panel.Global ? this->GetGlobalCarrierUnits() : std::vector<TechnoClass*>{};
-	const std::vector<TechnoClass*>& castUnits =
-		panel.Global ? carrierUnits : units;
+	const std::vector<TechnoClass*>& castUnits = units;
 
 	auto releaseButton = [&](SkillButton* button)
 	{
@@ -3544,7 +3538,7 @@ void SkillUIManager::UnregisterGlobalUnit(TechnoClass* unit)
 	const UnitKey key = MakeUnitKey(unit);
 	if (SkillUIManager::Instance.GlobalIndexReady)
 	{
-		SkillUIManager::Instance.RefreshGlobalForUnit(unit);
+		SkillUIManager::Instance.RefreshGlobalForUnit(unit, false);
 	}
 	else
 	{
@@ -3656,7 +3650,7 @@ void SkillUIManager::RebuildGlobalIndex()
 	}
 }
 
-void SkillUIManager::RefreshGlobalForUnit(TechnoClass* unit)
+void SkillUIManager::RefreshGlobalForUnit(TechnoClass* unit, bool collect)
 {
 	if (!unit || !this->GlobalIndexReady)
 	{
@@ -3681,7 +3675,7 @@ void SkillUIManager::RefreshGlobalForUnit(TechnoClass* unit)
 
 	this->RemoveUnitFromGroupScope(unit, true);
 
-	if (IsPanelUnit(unit))
+	if (collect && IsPanelUnit(unit))
 	{
 		this->CollectGroupsForUnits({ unit }, true);
 	}

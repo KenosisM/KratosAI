@@ -399,7 +399,7 @@ public:
 	void SortGroupSets(GroupRuntime& group);
 	static UnitKey MakeUnitKey(TechnoClass* unit);
 	void EnsureGlobalCarrierIndex();
-	void RefreshGlobalForUnit(TechnoClass* unit);
+	void RefreshGlobalForUnit(TechnoClass* unit, bool collect = true);
 	static void RegisterGlobalUnit(TechnoClass* unit);
 	static void UnregisterGlobalUnit(TechnoClass* unit);
 	static void RegisterPlacedBuilding(TechnoClass* building, TechnoClass* owner);
