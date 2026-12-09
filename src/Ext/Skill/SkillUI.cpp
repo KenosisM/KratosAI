@@ -2887,13 +2887,13 @@ std::vector<TechnoClass*> SkillUIManager::ActivePanelUnits() const
 	return units;
 }
 
-TechnoClass* SkillUIManager::ActivePanelFocus() const
+TechnoClass* SkillUIManager::GroupFocus(const std::string& groupId) const
 {
-	if (this->DisplayedGroup.empty())
+	if (groupId.empty())
 	{
 		return nullptr;
 	}
-	auto group = this->Groups.find(this->DisplayedGroup);
+	auto group = this->Groups.find(groupId);
 	if (group == this->Groups.end())
 	{
 		return nullptr;
@@ -2914,6 +2914,11 @@ TechnoClass* SkillUIManager::ActivePanelFocus() const
 		}
 	}
 	return nullptr;
+}
+
+TechnoClass* SkillUIManager::ActivePanelFocus() const
+{
+	return this->GroupFocus(this->DisplayedGroup);
 }
 
 std::vector<TechnoClass*> SkillUIManager::PanelUnitsForRebuild() const
@@ -4158,6 +4163,37 @@ void SkillUIManager::MarkHouseConditionsDirty()
 	}
 }
 
+void SkillUIManager::UpdateUnitAnchoredPanels()
+{
+	if (!TacticalClass::Instance)
+	{
+		return;
+	}
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (!panel.Set || !panel.Bar || panel.Set->Anchor != CommandAnchor::Unit)
+		{
+			continue;
+		}
+		if (std::find(this->ActivePanels.begin(), this->ActivePanels.end(), &panel)
+			== this->ActivePanels.end())
+		{
+			continue;
+		}
+		TechnoClass* focus = this->GroupFocus(panel.Group);
+		if (!focus || !focus->IsAlive || focus->InLimbo)
+		{
+			continue;
+		}
+		Point2D screen{};
+		if (TacticalClass::Instance->CoordsToClient(focus->GetCoords(), &screen))
+		{
+			this->LayoutPanel(panel, screen.X + panel.Set->X,
+				screen.Y + panel.Set->Y, 0);
+		}
+	}
+}
+
 void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 {
 	std::unordered_set<std::string> active{};
@@ -4518,8 +4554,7 @@ void SkillUIManager::NotifyUnitRemoved(TechnoClass* unit)
 	{
 		return;
 	}
-	SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitUnInit, unit);
-	SkillUIManager::Instance.FlushSkillUiEvents();
+	SkillUIManager::Instance.RemoveUnit(unit);
 }
 
 void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit)
@@ -4692,6 +4727,7 @@ void SkillUIManager::Update()
 	++SkillPerf::UIRenderTicks;
 	this->FlushSkillUiEvents();
 	this->RefreshDirtyButtons();
+	this->UpdateUnitAnchoredPanels();
 	if (this->CastAttempt.Active && this->UpdateCastAttempt())
 	{
 		return;
@@ -5008,7 +5044,8 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				{
 					const std::vector<TechnoClass*> prodSavedSelected = this->SelectedUnits;
 					this->SelectedUnits = prodUnits;
-					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2, true);
+					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2, true,
+						&prodUnits);
 					this->SelectedUnits = prodSavedSelected;
 					return;
 				}
@@ -5073,7 +5110,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 	if (skill && skill->Type != SkillType::Self)
 	{
 		this->BeginTargeting(button->Button->SkillId,
-			skill->AllowGround ? 3 : 2);
+			skill->AllowGround ? 3 : 2, false, &buttonUnits);
 		return;
 	}
 
@@ -5362,7 +5399,8 @@ void SkillUIManager::Cancel()
 	}
 }
 
-void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster)
+void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster,
+	const std::vector<TechnoClass*>* casters)
 {
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data || data->Type == SkillType::Self)
@@ -5376,7 +5414,8 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	}
 
 	this->TargetingPool.clear();
-	const std::vector<TechnoClass*>& candidates = this->SelectedUnits;
+	const std::vector<TechnoClass*>& candidates = casters
+		? *casters : this->SelectedUnits;
 	for (TechnoClass* unit : candidates)
 	{
 		if (!unit)
@@ -5388,18 +5427,6 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		if (IsEligibleCaster(unitStatus, skillId))
 		{
 			this->TargetingPool.push_back(unit);
-		}
-	}
-	if (this->TargetingPool.empty())
-	{
-		for (TechnoClass* unit : this->ActivePanelUnits())
-		{
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (IsEligibleCaster(status, skillId))
-			{
-				this->TargetingPool.push_back(unit);
-			}
 		}
 	}
 	if (this->TargetingPool.empty())
@@ -5466,18 +5493,6 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude)
 		if (IsEligibleCaster(unitStatus, skillId, true))
 		{
 			this->TargetingPool.push_back(unit);
-		}
-	}
-	if (this->TargetingPool.empty())
-	{
-		for (TechnoClass* unit : this->ActivePanelUnits())
-		{
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (IsEligibleCaster(status, skillId, true))
-			{
-				this->TargetingPool.push_back(unit);
-			}
 		}
 	}
 	if (this->TargetingPool.empty())
@@ -6471,9 +6486,7 @@ void SkillUIManager::DrawRangeCircles()
 		&& this->CurrentButton->Button->Action == CommandAction::CastSkill)
 	{
 		skill = SkillTypeRegistry::Get(this->CurrentButton->Button->SkillId);
-		const std::vector<TechnoClass*>& rangeUnits =
-			this->SelectedUnits;
-		for (TechnoClass* unit : rangeUnits)
+		for (TechnoClass* unit : this->ButtonUnits(this->CurrentButton))
 		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;

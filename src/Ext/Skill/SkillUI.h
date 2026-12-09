@@ -408,9 +408,11 @@ public:
 	void RebuildGroupPresets();
 	GroupRuntime* FindOrCreateGroup(const std::string& groupId, bool global,
 		CommandSetData* seedSet = nullptr);
+	TechnoClass* GroupFocus(const std::string& groupId) const;
 	TechnoClass* ActivePanelFocus() const;
 	std::vector<TechnoClass*> ActivePanelUnits() const;
 	std::vector<TechnoClass*> PanelUnitsForRebuild() const;
+	void UpdateUnitAnchoredPanels();
 	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
 	void SortGroupSets(GroupRuntime& group);
@@ -488,7 +490,8 @@ public:
 	void OpenSet(const std::string& id);
 	void Back();
 	void Cancel();
-	void BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster = false);
+	void BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster = false,
+		const std::vector<TechnoClass*>* casters = nullptr);
 	void BeginPlacement(uint64_t skillId, TechnoClass* exclude = nullptr);
 	void EndPlacement(bool cancelPending = true);
 	void CancelTargeting();

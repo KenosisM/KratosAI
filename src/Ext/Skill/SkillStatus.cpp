@@ -311,7 +311,6 @@ void SkillStatus::OnUpdate()
 			this->LastLimbo = limbo;
 			SkillUIManager::EnqueueSkillUiEvent(
 				SkillUiEventType::UnitLimboChanged, this->pTechno);
-			SkillUIManager::Instance.FlushSkillUiEvents();
 			SkillUIManager::NotifySelectionChanged();
 		}
 	}
