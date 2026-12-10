@@ -6,6 +6,7 @@
 #include <SidebarClass.h>
 #include <Surface.h>
 #include <WWMouseClass.h>
+#include <ToolTipManager.h>
 
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillUI.h>
@@ -13,6 +14,8 @@
 
 namespace OriginalSidebar
 {
+	static SkillButton* NativeTooltipButton = nullptr;
+
 	namespace
 	{
 		std::array<TabState, 4> Tabs{};
@@ -69,20 +72,8 @@ namespace OriginalSidebar
 
 	void SyncNativeCounts()
 	{
-		if (!SidebarClass::Instance || !TakeoverActive())
-		{
-			return;
-		}
-		for (int tab = 0; tab < 4; ++tab)
-		{
-			StripClass& strip = SidebarClass::Instance->Tabs[tab];
-			const int count = std::min(static_cast<int>(Tabs[tab].Slots.size()), 60);
-			strip.CameoCount = count;
-			for (int i = 0; i < count; ++i)
-			{
-				strip.Cameos[i] = BuildType{};
-			}
-		}
+		// Native CameoCount is authoritative now: AddCameo/Recheck stay
+		// untouched so the sidebar keeps its tabs and scroll buttons.
 	}
 
 	void LayoutPanels()
@@ -145,7 +136,8 @@ namespace OriginalSidebar
 					button->SidebarSurface = true;
 					button->SurfaceOffsetX = offsetX;
 					button->SurfaceOffsetY = offsetY;
-					button->X = strip.Location.X + (i % 2) * 60;
+					const int column = i % 2;
+					button->X = strip.Location.X + column * 60 + (column > 0 ? 4 : 0);
 					button->Y = strip.Location.Y + NativeGridOffsetY + row * 48;
 					button->LayoutVisible = true;
 					if (!button->InGScreen)
@@ -212,6 +204,43 @@ namespace OriginalSidebar
 		HandleClickAt(PendingPoint, PendingFlags);
 	}
 
+	bool UpdateHover()
+	{
+		if (!TakeoverActive() || !WWMouseClass::Instance)
+		{
+			return false;
+		}
+		Point2D point{};
+		if (!WWMouseClass::Instance->GetCoords(&point))
+		{
+			return false;
+		}
+		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
+		{
+			if (!panel.Global)
+			{
+				continue;
+			}
+			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
+			if (!group || !group->OverrideOriginal || group->HasNonGlobalMember)
+			{
+				continue;
+			}
+			for (SkillButton* button : panel.Buttons)
+			{
+				if (button && button->Button && button->LayoutVisible
+					&& point.X >= button->X && point.X < button->X + button->Width
+					&& point.Y >= button->Y && point.Y < button->Y + button->Height)
+				{
+					SkillUIManager::Instance.CurrentButton = button;
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+
 	bool HandleClickAt(const Point2D& point, GadgetFlag flags)
 	{
 		if (!TakeoverActive())
@@ -262,6 +291,22 @@ namespace OriginalSidebar
 		return HandleClickAt(point, flags);
 	}
 
+	std::string ToAnsi(const wchar_t* text)
+	{
+		if (!text || !*text)
+		{
+			return {};
+		}
+		const int size = WideCharToMultiByte(CP_ACP, 0, text, -1, nullptr, 0, nullptr, nullptr);
+		if (size <= 1)
+		{
+			return {};
+		}
+		std::string result(static_cast<size_t>(size - 1), '\0');
+		WideCharToMultiByte(CP_ACP, 0, text, -1, result.data(), size, nullptr, nullptr);
+		return result;
+	}
+
 	void Reset()
 	{
 		for (TabState& tab : Tabs)
@@ -301,7 +346,8 @@ namespace OriginalSidebar
 				const int tabIndex = ResolveTab(group, button->Button);
 				Tabs[tabIndex].Active = true;
 				Tabs[tabIndex].Slots.push_back(Slot{
-					button->Button->SkillId, button->Button, button, tabIndex });
+					button->Button->SkillId, button->Button, button, tabIndex,
+					ToAnsi(button->GetTooltipText()) });
 				static bool loggedSlotState = false;
 				if (!loggedSlotState)
 				{
@@ -346,43 +392,6 @@ namespace OriginalSidebar
 	}
 }
 
-DEFINE_HOOK(0x6A6316, OriginalSidebar_AddCameo_BlockAll, 0x6)
-{
-	if (!OriginalSidebar::TakeoverActive())
-	{
-		return 0;
-	}
-	return 0x6A65FF;
-}
-
-DEFINE_HOOK(0x6AA790, OriginalSidebar_RecheckCameo, 0x6)
-{
-	if (!OriginalSidebar::TakeoverActive())
-	{
-		return 0;
-	}
-	return 0x6AAA68;
-}
-
-DEFINE_HOOK(0x6A9692, OriginalSidebar_SkipNativeCameoDraw, 0xE)
-{
-	if (!OriginalSidebar::TakeoverActive())
-	{
-		return 0;
-	}
-	return 0x6AA01C;
-}
-
-
-DEFINE_HOOK(0x6A92E8, OriginalSidebar_SkipNativeTooltip, 0x9)
-{
-	if (!OriginalSidebar::TakeoverActive())
-	{
-		return 0;
-	}
-	return 0x6A93E2;
-}
-
 DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 {
 	if (!OriginalSidebar::TakeoverActive())
@@ -422,4 +431,50 @@ DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)
 		}
 	}
 	return 0x6AAD14;
+}
+
+DEFINE_HOOK(0x6A9692, OriginalSidebar_SkipNativeCameoDraw, 0xE)
+{
+	if (!OriginalSidebar::TakeoverActive())
+	{
+		return 0;
+	}
+	return 0x6AA01C;
+}
+
+DEFINE_HOOK(0x6A92E8, OriginalSidebar_NativeTooltipIndex, 0x9)
+{
+	if (!OriginalSidebar::TakeoverActive() || !SidebarClass::Instance)
+	{
+		OriginalSidebar::NativeTooltipButton = nullptr;
+		return 0;
+	}
+	const int visibleSlot = static_cast<int>(R->EDX());
+	OriginalSidebar::Slot* slot = OriginalSidebar::SlotAt(
+		SidebarClass::Instance->ActiveTabIndex, visibleSlot);
+	OriginalSidebar::NativeTooltipButton = slot ? slot->Button : nullptr;
+	SkillUIManager::Instance.CurrentButton = OriginalSidebar::NativeTooltipButton;
+	return 0;
+}
+
+DEFINE_HOOK(0x478E30, OriginalSidebar_OverrideDrawText, 0x7)
+{
+	if (!OriginalSidebar::TakeoverActive())
+	{
+		return 0;
+	}
+	ToolTipManagerData* data = R->Stack<ToolTipManagerData*>(0x4);
+	SkillButton* button = OriginalSidebar::NativeTooltipButton;
+	OriginalSidebar::NativeTooltipButton = nullptr;
+	if (!data || !button || !button->Button)
+	{
+		return 0;
+	}
+	const wchar_t* text = button->GetTooltipText();
+	if (!text || !*text)
+	{
+		return 0;
+	}
+	wcsncpy_s(data->HelpText, 0x100, text, _TRUNCATE);
+	return 0;
 }

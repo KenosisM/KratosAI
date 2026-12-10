@@ -2431,6 +2431,10 @@ void SkillUIManager::ProcessHotkeys()
 
 void SkillUIManager::RefreshHoverButton()
 {
+	if (OriginalSidebar::UpdateHover())
+	{
+		return;
+	}
 	WWMouseClass* mouse = WWMouseClass::Instance;
 	if (!mouse)
 	{

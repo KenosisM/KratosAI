@@ -19,6 +19,7 @@ namespace OriginalSidebar
 		CommandButtonData* Data = nullptr;
 		SkillButton* Button = nullptr;
 		int TabIndex = 0;
+		std::string TooltipAnsi{};
 	};
 
 	struct TabState
@@ -34,6 +35,7 @@ namespace OriginalSidebar
 	bool TakeoverActive();
 	bool HandleClick();
 	bool HandleClickAt(const Point2D& point, GadgetFlag flags);
+	bool UpdateHover();
 	bool HitTest(const Point2D& point);
 	void QueueClick(const Point2D& point, GadgetFlag flags);
 	void ProcessPendingClick();
