@@ -36,6 +36,7 @@ namespace OriginalSidebar
 	bool HandleClick();
 	bool HandleClickAt(const Point2D& point, GadgetFlag flags);
 	bool UpdateHover();
+	void RefreshLayout();
 	bool HitTest(const Point2D& point);
 	void QueueClick(const Point2D& point, GadgetFlag flags);
 	void ProcessPendingClick();

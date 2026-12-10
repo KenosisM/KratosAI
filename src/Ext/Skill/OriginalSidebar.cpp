@@ -76,6 +76,11 @@ namespace OriginalSidebar
 		// untouched so the sidebar keeps its tabs and scroll buttons.
 	}
 
+	void RefreshLayout()
+	{
+		LayoutPanels();
+	}
+
 	void LayoutPanels()
 	{
 		if (!SidebarClass::Instance || !TakeoverActive())
@@ -119,6 +124,10 @@ namespace OriginalSidebar
 				}
 				button->LayoutVisible = false;
 				const int tabIndex = ResolveTab(group, button->Button);
+				if (tabIndex != SidebarClass::Instance->ActiveTabIndex)
+				{
+					continue;
+				}
 				StripClass& strip = SidebarClass::Instance->Tabs[tabIndex];
 				const auto& slots = Tabs[tabIndex].Slots;
 				for (int i = 0; i < static_cast<int>(slots.size()); ++i)
@@ -397,6 +406,12 @@ DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 	if (!OriginalSidebar::TakeoverActive())
 	{
 		return 0;
+	}
+	static int lastActiveTab = -1;
+	if (SidebarClass::Instance && SidebarClass::Instance->ActiveTabIndex != lastActiveTab)
+	{
+		lastActiveTab = SidebarClass::Instance->ActiveTabIndex;
+		OriginalSidebar::RefreshLayout();
 	}
 	for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 	{
