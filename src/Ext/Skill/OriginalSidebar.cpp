@@ -467,20 +467,14 @@ DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)
 	{
 		return 0;
 	}
-	GET(StripClass*, strip, EAX);
-	const int visibleSlot = *reinterpret_cast<int*>(R->EDI() + 0x30);
-	if (OriginalSidebar::Slot* slot = OriginalSidebar::SlotAt(strip->Index, visibleSlot))
+	if (WWMouseClass::Instance)
 	{
-		if (slot->Button)
+		Point2D point{};
+		if (WWMouseClass::Instance->GetCoords(&point))
 		{
-			if ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0)
-			{
-				SkillUIManager::Instance.OnButtonRightClick(slot->Button);
-			}
-			else
-			{
-				SkillUIManager::Instance.OnButtonClick(slot->Button);
-			}
+			const GadgetFlag flags = (GetAsyncKeyState(VK_RBUTTON) & 0x8000)
+				? GadgetFlag::RightPress : GadgetFlag::LeftPress;
+			OriginalSidebar::HandleClickAt(point, flags);
 		}
 	}
 	return 0x6AAD14;

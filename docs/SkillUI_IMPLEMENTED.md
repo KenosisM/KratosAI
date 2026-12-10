@@ -206,3 +206,24 @@ Y = OriginY + row * 50
 ```
 
 滚轮已通过，`TopRow` 唯一状态在 `TabState`。
+
+## 12. 2026-12-10 点击桥解耦（已验证）
+
+用户确认：左键/右键点击技能正常，空白不触发。
+
+```text
+0x6AAD23 native click hook
+  -> WWMouseClass::GetCoords
+  -> OriginalSidebar::HandleClickAt
+  -> SkillButton::Action
+```
+
+不再读取：
+
+```text
+StripClass*
+EDI+0x30 slot
+SlotAt
+```
+
+0x6AAD23 仍只是 native 点击入口；数据源已换成技能按钮自己的 Rect。
