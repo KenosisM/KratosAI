@@ -542,6 +542,7 @@ public:
 	bool GlobalSetsReady = false;
 	uint8_t InvalidateMask = 0;
 	std::string DisplayedGroup{};
+	bool DisplayPinned = false;
 	int FocusKey = 0xC0;
 	int LastSelectedCount = -1;
 

@@ -2067,6 +2067,7 @@ bool SkillStatus::GrantCommandSet(const std::string& commandSet)
 		this->GrantedCommandSets.push_back(commandSet);
 		this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 			0, 1, "grant-command-set", true);
+		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno);
 	}
 	return true;
 }
@@ -2081,6 +2082,7 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 	this->GrantedCommandSets.erase(it);
 	this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 		1, 0, "revoke-command-set", true);
+	SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno);
 	return true;
 }
 

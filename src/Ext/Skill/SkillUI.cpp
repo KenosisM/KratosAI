@@ -2107,6 +2107,7 @@ void SkillUIManager::InitClear()
 	this->InvalidateMask = 0;
 	this->GlobalSetsReady = false;
 	this->DisplayedGroup.clear();
+	this->DisplayPinned = false;
 	this->Visible = false;
 	this->SelectedUnits.clear();
 	this->LastSelectedCount = -1;
@@ -4016,6 +4017,7 @@ void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit)
 	this->RemoveLocalUnit(unit);
 	this->AddLocalUnit(unit);
 	this->SortLocalGroups();
+	this->DisplayPinned = false;
 	this->Invalidate(SkillInvalidateReason::LocalGroups);
 }
 
@@ -4507,14 +4509,27 @@ void SkillUIManager::EnsureDisplayedGroup()
 		return;
 	}
 	this->Visible = true;
+	SkillPanel* best = nullptr;
 	for (SkillPanel* panel : active)
 	{
-		if (panel->Group == this->DisplayedGroup)
+		if (!panel)
+		{
+			continue;
+		}
+		if (!best || (panel->Set && best->Set
+			&& panel->Set->Priority > best->Set->Priority))
+		{
+			best = panel;
+		}
+		if (this->DisplayPinned && panel->Group == this->DisplayedGroup)
 		{
 			return;
 		}
 	}
-	this->DisplayedGroup = active.front()->Group;
+	if (best)
+	{
+		this->DisplayedGroup = best->Group;
+	}
 }
 
 void SkillUIManager::CycleDisplayedGroup()
@@ -4541,6 +4556,7 @@ void SkillUIManager::CycleDisplayedGroup()
 	}
 	const size_t next = (current + 1) % active.size();
 	this->DisplayedGroup = active[next]->Group;
+	this->DisplayPinned = true;
 }
 
 void SkillUIManager::RebuildActivePanels()
@@ -4705,17 +4721,10 @@ void SkillUIManager::NotifyUnitAvailabilityChanged(TechnoClass* unit)
 	{
 		return;
 	}
-	const UnitKey key = MakeUnitKey(unit);
-	for (const SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
-	{
-		if (event.Type == SkillUiEventType::UnitAvailabilityChanged
-			&& event.Key == key)
-		{
-			return;
-		}
-	}
-	SkillUIManager::EnqueueSkillUiEvent(
-		SkillUiEventType::UnitAvailabilityChanged, unit);
+	// Availability is a state transition of the unit's granted panels, not a
+	// deferred report: rebuild its local/global groups immediately.
+	SkillUIManager::Instance.RefreshGlobalForUnit(unit);
+	SkillUIManager::Instance.RefreshLocalForUnit(unit);
 }
 
 void SkillUIManager::FlushSkillUiEvents()
@@ -4782,10 +4791,6 @@ void SkillUIManager::FlushSkillUiEvents()
 			{
 				this->MarkHouseConditionsDirty();
 			}
-			break;
-		case SkillUiEventType::UnitAvailabilityChanged:
-			this->RefreshGlobalForUnit(event.Unit);
-			this->RefreshLocalForUnit(event.Unit);
 			break;
 		case SkillUiEventType::SkillReport:
 			if (event.Structural || ShouldReport(event.Unit, event.SkillId))
