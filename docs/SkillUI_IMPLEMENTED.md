@@ -227,3 +227,79 @@ SlotAt
 ```
 
 0x6AAD23 仍只是 native 点击入口；数据源已换成技能按钮自己的 Rect。
+
+
+## 13. 2026-12-10 HijackCommandBar 总开关
+
+唯一配置：
+
+```ini
+[AudioVisual]
+HijackCommandBar=yes
+```
+
+默认 false。关闭/缺失时：
+
+```text
+OriginalSidebar::TakeoverActive() -> false
+SkillUIManager::InitIO() 只 InitClear，不建立技能 UI
+所有 side bar hook 返回 native
+```
+
+代码位置：
+
+```text
+src/Ext/Common/CommonStatus.h  AudioVisualData::HijackCommandBar
+src/Ext/Skill/OriginalSidebar.cpp  TakeoverActive
+src/Ext/Skill/SkillUI.cpp  InitIO
+```
+
+## 14. 当前 tooltip 状态（未通过，禁止当方案复用）
+
+```text
+0x6A92E8 / 0x478E30 仍是 native Cameo 文本劫持
+该方案已被用户驳回
+HijackCommandBar 只负责整套流程开关，不代表 tooltip 已解耦
+```
+
+已确认但尚未落地的标准路径：
+
+```text
+CCToolTip::GetToolTipText(ID)
+  -> 0x640450
+       -> 0x658770
+            -> 0x4AE4F0
+                 -> 0x4AE51E
+                      -> CurrentButton->GetTooltipText()
+```
+
+侧栏要走这条路径，仍需解决：
+
+```text
+1. 为侧栏技能按钮建立 CCToolTip 条目（ID 500..900）
+2. 原生 Cameo tooltip 的抑制/优先级
+```
+
+HTNK 临时测试技能/CommandSet 已从 rulesmodstupid.ini 删除，只保留总开关。
+
+
+## 15. 2026-12-10 Q/W/E/R 同面板 ready 选择（已验证）
+
+用户确认通过。
+
+```text
+Q/W/E/R 按下沿
+  activeTab == 对应 tab
+  且上一帧 activeTab 已是该 tab
+  且 !Targeting && !PlacementMode
+  -> ActivePanels 中找 LayoutVisible + Aggregate.TotalReady > 0
+  -> OnButtonClick(button)
+```
+
+面板切换仍由原生 Q/W/E/R 完成，不新增 native hook。
+
+避免第一下误触发：
+
+```text
+lastActiveTab 与当前 ActiveTabIndex 相同才进入 ready 选择
+```

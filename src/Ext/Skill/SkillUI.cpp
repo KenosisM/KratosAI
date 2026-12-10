@@ -1,6 +1,7 @@
 #include <GameClasses.h>
 #include "SkillUI.h"
 #include "OriginalSidebar.h"
+#include <Ext/Common/CommonStatus.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -2269,6 +2270,10 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 void SkillUIManager::InitIO()
 {
 	this->InitClear();
+	if (!AudioVisual::Data()->HijackCommandBar)
+	{
+		return;
+	}
 
 	INIBufferReader* reader = INI::GetSection(INI::Rules, "SkillUI");
 	if (reader)
@@ -2405,6 +2410,50 @@ void SkillUIManager::Hide()
 void SkillUIManager::ProcessHotkeys()
 {
 	static std::map<int, bool> wasDown{};
+	static std::map<int, bool> tabWasDown{};
+	static int lastActiveTab = -1;
+	if (SidebarClass::Instance)
+	{
+		const int activeTab = SidebarClass::Instance->ActiveTabIndex;
+		const int tabKeys[4] = { 'Q', 'W', 'E', 'R' };
+		for (int tab = 0; tab < 4; ++tab)
+		{
+			const bool down = (GetAsyncKeyState(tabKeys[tab]) & 0x8000) != 0;
+			const bool previous = tabWasDown[tabKeys[tab]];
+			tabWasDown[tabKeys[tab]] = down;
+			if (!down || previous)
+			{
+				continue;
+			}
+			if (activeTab == tab && lastActiveTab == tab
+				&& !this->Targeting && !this->PlacementMode)
+			{
+				for (const SkillPanel* panel : this->ActivePanels)
+				{
+					if (!panel || !panel->Global || !panel->Bar)
+					{
+						continue;
+					}
+					for (SkillButton* button : panel->Buttons)
+					{
+						if (!button || !button->Button || !button->LayoutVisible
+							|| button->Disabled)
+						{
+							continue;
+						}
+						const ButtonRuntime* runtime = this->FindButtonRuntime(
+							panel->Group, button->Button);
+						if (runtime && runtime->Aggregate.TotalReady > 0)
+						{
+							this->OnButtonClick(button);
+							return;
+						}
+					}
+				}
+			}
+		}
+		lastActiveTab = activeTab;
+	}
 	auto scan = [&](const SkillPanel& panel, bool needVisible)
 	{
 		if (needVisible && !this->Visible)

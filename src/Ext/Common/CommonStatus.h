@@ -119,6 +119,7 @@ public:
 	int AirstrikeLineZAdjust = 0;
 
 	// Kratos
+	bool HijackCommandBar = false;
 	bool AllowMakeVoxelDebrisByKratos = true;
 
 	bool AllowTakeoverPhobosShadowMaker = true;
@@ -131,6 +132,7 @@ public:
 
 		AirstrikeLineZAdjust = reader->Get("AirstrikeLineZAdjust", AirstrikeLineZAdjust);
 
+		HijackCommandBar = reader->Get("HijackCommandBar", HijackCommandBar);
 		AllowMakeVoxelDebrisByKratos = reader->Get("AllowMakeVoxelDebrisByKratos", AllowMakeVoxelDebrisByKratos);
 
 		AllowTakeoverPhobosShadowMaker = reader->Get("AllowTakeoverPhobosShadowMaker", AllowTakeoverPhobosShadowMaker);

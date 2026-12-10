@@ -10,6 +10,7 @@
 
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillUI.h>
+#include <Ext/Common/CommonStatus.h>
 #include <Utilities/Debug.h>
 
 namespace OriginalSidebar
@@ -50,6 +51,10 @@ namespace OriginalSidebar
 
 	bool TakeoverActive()
 	{
+		if (!AudioVisual::Data()->HijackCommandBar)
+		{
+			return false;
+		}
 		for (const auto& [id, group] : SkillGroupRegistry::GetAll())
 		{
 			if (group.OverrideOriginal)
