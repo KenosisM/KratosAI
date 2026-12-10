@@ -393,7 +393,11 @@ namespace
 		data.InitialCharges = ReadInt(reader, "InitialCharges", data.MaxCharges);
 		data.ChargeTime = ReadInt(reader, "ChargeTime", 0);
 
-		data.CostMoney = ReadInt(reader, "Cost.Money", 0);
+		const std::string costMoneyText = ReadString(reader, "Cost.Money", "0");
+		const std::string costRootText = ReadString(reader, "Cost", "");
+		data.CostDynamic = uppercase(costMoneyText) == "DYNAMIC"
+			|| uppercase(costRootText) == "DYNAMIC";
+		data.CostMoney = data.CostDynamic ? 0 : std::atoi(costMoneyText.c_str());
 		data.CostHealth = ReadInt(reader, "Cost.Health", 0);
 		data.CostAmmo = ReadInt(reader, "Cost.Ammo", 0);
 		data.CostCounter = ReadString(reader, "Cost.Counter", "");

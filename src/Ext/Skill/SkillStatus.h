@@ -183,6 +183,9 @@ struct CommandSetEffectStackEntry
 	}
 };
 
+class HouseClass;
+int ResolveSkillMoneyCost(const SkillTypeData* data, HouseClass* owner);
+
 class SkillStatus : public TechnoScript
 {
 public:
@@ -489,6 +492,7 @@ private:
 	void RebuildRuntimes();
 	void RebindAfterLoad();
 	bool CheckPreconditions(const SkillTypeData* data);
+	int ResolveMoneyCost(const SkillTypeData* data);
 	bool CanPay(const SkillTypeData* data, bool includeMoney = true, int availableMoney = -1);
 	bool Pay(const SkillTypeData* data, bool includeMoney = true);
 	bool ConsumeCharge(const SkillTypeData* data, const char* source);

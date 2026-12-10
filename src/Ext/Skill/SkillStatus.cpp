@@ -2657,6 +2657,67 @@ bool SkillStatus::CheckPrerequisites(
 	}
 	return false;
 }
+int ResolveSkillMoneyCost(const SkillTypeData* data, HouseClass* owner)
+{
+	if (!data)
+	{
+		return 0;
+	}
+	if (!data->CostDynamic)
+	{
+		return data->CostMoney;
+	}
+
+	const SkillTypeData* output = data;
+	std::string typeName = ResolveProductionBuildingType(output);
+	if (typeName.empty() && !data->NextSkill.empty())
+	{
+		if (const SkillTypeData* next = SkillTypeRegistry::Get(SkillTypeRegistry::GetId(data->NextSkill)))
+		{
+			output = next;
+			typeName = ResolveProductionBuildingType(output);
+		}
+	}
+	if (typeName.empty())
+	{
+		return data->CostMoney;
+	}
+
+	TechnoTypeClass* type = TechnoTypeClass::Find(typeName.c_str());
+	if (!type)
+	{
+		return data->CostMoney;
+	}
+
+	int cost = std::max(0, type->GetCost());
+	if (owner)
+	{
+		switch (type->WhatAmI())
+		{
+		case AbstractType::Infantry:
+			cost = static_cast<int>(std::lround(cost * owner->CostInfantryMult));
+			break;
+		case AbstractType::Unit:
+			cost = static_cast<int>(std::lround(cost * owner->CostUnitsMult));
+			break;
+		case AbstractType::Aircraft:
+			cost = static_cast<int>(std::lround(cost * owner->CostAircraftMult));
+			break;
+		case AbstractType::Building:
+			cost = static_cast<int>(std::lround(cost * owner->CostBuildingsMult));
+			break;
+		default:
+			break;
+		}
+	}
+	return std::max(0, cost);
+}
+
+int SkillStatus::ResolveMoneyCost(const SkillTypeData* data)
+{
+	return ResolveSkillMoneyCost(data, this->pTechno ? this->pTechno->Owner : nullptr);
+}
+
 bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int availableMoney)
 {
 	if (!data || !this->pTechno)
@@ -2664,11 +2725,12 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int avail
 		return false;
 	}
 
-	if (includeMoney && data->CostMoney > 0)
+	const int moneyCost = this->ResolveMoneyCost(data);
+	if (includeMoney && moneyCost > 0)
 	{
 		if (availableMoney >= 0)
 		{
-			if (availableMoney < data->CostMoney)
+			if (availableMoney < moneyCost)
 			{
 				return false;
 			}
@@ -2676,7 +2738,7 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int avail
 		else
 		{
 			HouseClass* owner = this->pTechno->Owner;
-			if (!owner || !owner->CanTransactMoney(-data->CostMoney))
+			if (!owner || !owner->CanTransactMoney(-moneyCost))
 			{
 				return false;
 			}
@@ -2791,22 +2853,23 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		return false;
 	}
 
-	if (includeMoney && data->CostMoney != 0)
+	const int moneyCost = this->ResolveMoneyCost(data);
+	if (includeMoney && moneyCost != 0)
 	{
 		HouseClass* owner = this->pTechno->Owner;
 		if (!owner)
 		{
 			return false;
 		}
-		if (data->CostMoney > 0 && !owner->CanTransactMoney(-data->CostMoney))
+		if (moneyCost > 0 && !owner->CanTransactMoney(-moneyCost))
 		{
 			return false;
 		}
-		owner->TransactMoney(-data->CostMoney);
-		if (data->CostMoney < 0)
+		owner->TransactMoney(-moneyCost);
+		if (moneyCost < 0)
 		{
 			this->ReportUiChange(data->Id, SkillUiChangeKind::CostGrant,
-				0, -data->CostMoney, "cost-grant-money");
+				0, -moneyCost, "cost-grant-money");
 		}
 	}
 
@@ -2909,7 +2972,7 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 			0, runtime->Cooldown, "pay-cooldown");
 	}
 	if (data->CostHealth != 0 || data->CostAmmo > 0
-		|| data->CostMoney != 0 || !counterMarks.empty())
+		|| this->ResolveMoneyCost(data) != 0 || !counterMarks.empty())
 	{
 		this->ReportUiChange(data->Id, SkillUiChangeKind::CostChange,
 			0, 0, "pay-cost");

@@ -303,3 +303,38 @@ Q/W/E/R 按下沿
 ```text
 lastActiveTab 与当前 ActiveTabIndex 相同才进入 ready 选择
 ```
+
+
+## 16. 2026-12-10 技能 tooltip 价格（已验证）
+
+用户确认价格 tooltip 通过。
+
+```text
+Skill.Cost=Dynamic       -> ResolveSkillMoneyCost
+Skill.Cost.Money=<int>   -> 固定值
+```
+
+tooltip 唯一入口：
+
+```text
+SkillButton::GetTooltipText()
+  -> 基础名称
+  -> moneyCost > 0 时追加 "\n$<moneyCost>"
+```
+
+动态成本唯一函数：
+
+```text
+ResolveSkillMoneyCost(data, owner)
+  -> ResolveProductionBuildingType(data 或 NextSkill)
+  -> TechnoTypeClass::GetCost()
+  -> House Cost*Mult
+```
+
+生产扣费同一函数：
+
+```text
+StartProduction.TotalCost
+CanPay
+Pay
+```

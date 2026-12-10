@@ -256,6 +256,7 @@ struct SkillTypeData
 	int MaxCharges = 0;
 	int ChargeTime = 0;
 
+	bool CostDynamic = false;
 	int CostMoney = 0;
 	int CostHealth = 0;
 	int CostAmmo = 0;

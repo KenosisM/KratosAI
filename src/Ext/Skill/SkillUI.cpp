@@ -1876,6 +1876,7 @@ const wchar_t* SkillButton::GetTooltipText()
 		return L"";
 	}
 
+	std::wstring text{};
 	if (!this->Button->UIName.empty())
 	{
 		if (!this->Button->UITextLoaded)
@@ -1889,11 +1890,11 @@ const wchar_t* SkillButton::GetTooltipText()
 		}
 		if (this->Button->UIText)
 		{
-			return this->Button->UIText;
+			text = this->Button->UIText;
 		}
 	}
 
-	if (this->Button->TooltipText.empty())
+	if (text.empty())
 	{
 		std::string label = this->Button->Text;
 		if (label.empty())
@@ -1911,9 +1912,37 @@ const wchar_t* SkillButton::GetTooltipText()
 				label = this->Button->ID;
 			}
 		}
-		this->Button->TooltipText = String2WString(label);
+		text = String2WString(label);
 	}
 
+	if (this->Button->Action == CommandAction::CastSkill && this->Button->SkillId != 0)
+	{
+		const SkillTypeData* skill = SkillTypeRegistry::Get(this->Button->SkillId);
+		HouseClass* owner = nullptr;
+		if (ButtonRuntime* runtime = this->Runtime())
+		{
+			for (const auto& [key, contribution] : runtime->Contributions)
+			{
+				(void)contribution;
+				if (key.Ptr)
+				{
+					owner = key.Ptr->Owner;
+					break;
+				}
+			}
+		}
+		const int moneyCost = ResolveSkillMoneyCost(skill, owner);
+		if (moneyCost > 0)
+		{
+			if (!text.empty())
+			{
+				text += L"\n";
+			}
+			text += L"$" + std::to_wstring(moneyCost);
+		}
+	}
+
+	this->Button->TooltipText = text;
 	return this->Button->TooltipText.c_str();
 }
 
