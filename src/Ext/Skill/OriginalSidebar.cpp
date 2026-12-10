@@ -41,10 +41,10 @@ namespace OriginalSidebar
 			return 0;
 		}
 
-		int VisibleRows(const StripClass& strip)
+		int VisibleRows()
 		{
-			const int rows = strip.Bounds.Height / 48;
-			return std::clamp(rows, 1, 30);
+			const int height = DSurface::SidebarBounds().Height;
+			return std::clamp((height - 110) / 50, 1, 30);
 		}
 	}
 
@@ -110,7 +110,7 @@ namespace OriginalSidebar
 				Tabs[panelTab].Rect = {
 					sidebar.X + 22,
 					sidebar.Y + 69,
-					120, VisibleRows(firstStrip) * 48 };
+					120, VisibleRows() * 48 };
 			}
 			if (panel.Bar)
 			{
@@ -132,7 +132,6 @@ namespace OriginalSidebar
 				{
 					continue;
 				}
-				StripClass& strip = SidebarClass::Instance->Tabs[tabIndex];
 				const auto& slots = Tabs[tabIndex].Slots;
 				for (int i = 0; i < static_cast<int>(slots.size()); ++i)
 				{
@@ -140,9 +139,8 @@ namespace OriginalSidebar
 					{
 						continue;
 					}
-					const int top = std::max(0, strip.TopRowIndex);
-					const int row = i / 2 - top;
-					if (row < 0 || row >= VisibleRows(strip))
+					const int row = i / 2 - Tabs[tabIndex].TopRow;
+					if (row < 0 || row >= VisibleRows())
 					{
 						break;
 					}
@@ -167,6 +165,50 @@ namespace OriginalSidebar
 		Point2D PendingPoint{};
 		GadgetFlag PendingFlags = GadgetFlag::LeftPress;
 		bool HasPendingClick = false;
+	}
+
+	bool IsCursorOverSidebar()
+	{
+		if (!TakeoverActive())
+		{
+			return false;
+		}
+		POINT point{};
+		if (!GetCursorPos(&point))
+		{
+			return false;
+		}
+		HWND hwnd = GetForegroundWindow();
+		if (hwnd)
+		{
+			ScreenToClient(hwnd, &point);
+		}
+		const RectangleStruct bounds = DSurface::SidebarBounds();
+		return point.x >= bounds.X && point.x < bounds.X + bounds.Width
+			&& point.y >= bounds.Y && point.y < bounds.Y + bounds.Height;
+	}
+
+	void ScrollActiveTab(int delta)
+	{
+		if (!SidebarClass::Instance || !TakeoverActive())
+		{
+			return;
+		}
+		const int tab = SidebarClass::Instance->ActiveTabIndex;
+		if (tab < 0 || tab >= 4)
+		{
+			return;
+		}
+		const int rows = VisibleRows();
+		const int maxTop = std::max(0,
+			(static_cast<int>(Tabs[tab].Slots.size()) + 1) / 2 - rows);
+		const int next = std::clamp(Tabs[tab].TopRow + delta, 0, maxTop);
+		if (next == Tabs[tab].TopRow)
+		{
+			return;
+		}
+		Tabs[tab].TopRow = next;
+		RefreshLayout();
 	}
 
 	bool HitTest(const Point2D& point)
@@ -494,5 +536,21 @@ DEFINE_HOOK(0x478E30, OriginalSidebar_OverrideDrawText, 0x7)
 		return 0;
 	}
 	wcsncpy_s(data->HelpText, 0x100, text, _TRUNCATE);
+	return 0;
+}
+
+DEFINE_HOOK(0x777991, OriginalSidebar_WheelScroll, 0x7)
+{
+	const int wParam = R->ECX();
+	if (OriginalSidebar::IsCursorOverSidebar())
+	{
+		const int delta = static_cast<short>(wParam >> 16);
+		if (delta != 0)
+		{
+			OriginalSidebar::ScrollActiveTab(delta > 0 ? -1 : 1);
+		}
+	}
+	R->ECX(wParam);
+	*reinterpret_cast<volatile BYTE*>(0xB73561) = 1;
 	return 0;
 }

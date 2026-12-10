@@ -154,3 +154,33 @@ NativeGridOffsetY / +160
 Draw 再减 SidebarBounds.Y
 Draw 直接使用屏幕 X
 ```
+
+
+## 10. 2026-12-10 侧栏滚轮（已验证）
+
+用户确认：鼠标在侧栏滚轮可滚动技能列表，不崩溃。
+
+唯一实现：
+
+```text
+0x777991  mov byte ptr [00B73561h],1   ; 7 字节
+  hook:
+    wParam = ECX()
+    鼠标在侧栏 -> ScrollActiveTab(delta > 0 ? -1 : 1)
+    ECX = wParam
+    写回 00B73561 = 1
+    return 0 -> 0x777998 继续 native
+```
+
+滚动状态：
+
+```text
+OriginalSidebar::TabState::TopRow 是唯一滚动状态
+ScrollActiveTab() 更新 TopRow 并 RefreshLayout()
+```
+
+禁止：
+
+```text
+0x77798D（4 字节，Syringe 5 字节 JMP 会覆盖下一条指令）
+再引入第二套 TopRow / strip.TopRowIndex 同步
