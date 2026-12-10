@@ -106,9 +106,10 @@ namespace OriginalSidebar
 			StripClass& firstStrip = SidebarClass::Instance->Tabs[panelTab];
 			if (Tabs[panelTab].Rect.Width <= 0)
 			{
+				const RectangleStruct sidebar = DSurface::SidebarBounds();
 				Tabs[panelTab].Rect = {
-					firstStrip.Location.X,
-					firstStrip.Location.Y,
+					sidebar.X + 22,
+					sidebar.Y + 69,
 					120, VisibleRows(firstStrip) * 48 };
 			}
 			if (panel.Bar)
