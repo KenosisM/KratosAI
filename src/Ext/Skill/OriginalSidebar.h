@@ -44,7 +44,6 @@ namespace OriginalSidebar
 	void ScrollActiveTab(int delta);
 	void QueueClick(const Point2D& point, GadgetFlag flags);
 	void ProcessPendingClick();
-	void SyncNativeCounts();
 	void LayoutPanels();
 	Slot* SlotAt(int tabIndex, int visibleSlot);
 }

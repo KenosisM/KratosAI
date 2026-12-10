@@ -70,11 +70,6 @@ namespace OriginalSidebar
 		return visibleSlot < static_cast<int>(slots.size()) ? &slots[visibleSlot] : nullptr;
 	}
 
-	void SyncNativeCounts()
-	{
-		// Native CameoCount is authoritative now: AddCameo/Recheck stay
-		// untouched so the sidebar keeps its tabs and scroll buttons.
-	}
 
 	void RefreshLayout()
 	{
@@ -103,7 +98,6 @@ namespace OriginalSidebar
 				panel.Bar->InGScreen = GScreenClass::Instance->AddButton(panel.Bar);
 			}
 			const int panelTab = ResolveTab(group, nullptr);
-			StripClass& firstStrip = SidebarClass::Instance->Tabs[panelTab];
 			if (Tabs[panelTab].Rect.Width <= 0)
 			{
 				const RectangleStruct sidebar = DSurface::SidebarBounds();
@@ -424,7 +418,6 @@ namespace OriginalSidebar
 				Tabs[0].Slots.size(), Tabs[1].Slots.size(),
 				Tabs[2].Slots.size(), Tabs[3].Slots.size());
 		}
-		SyncNativeCounts();
 		LayoutPanels();
 	}
 
