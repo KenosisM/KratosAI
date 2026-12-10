@@ -7,6 +7,7 @@
 #include <TargetClass.h>
 
 #include <Common/Components/ScriptComponent.h>
+#include <Common/EventSystems/EventSystem.h>
 
 #include <Ext/Skill/SkillRuntime.h>
 #include <Ext/Skill/SkillTypeData.h>
@@ -120,6 +121,68 @@ struct SkillChannelingFilter
 	bool KillAll = false;
 };
 
+enum class SkillEffectStackOperation : uint8_t
+{
+	Grant,
+	Remove
+};
+
+struct SkillEffectStackEntry
+{
+	std::string OwnerInstanceId{};
+	uint64_t Sequence = 0;
+	uint64_t SkillId = 0;
+	SkillEffectStackOperation Operation = SkillEffectStackOperation::Grant;
+
+	template <typename T>
+	bool Serialize(T& stream)
+	{
+		return stream
+			.Process(this->OwnerInstanceId)
+			.Process(this->Sequence)
+			.Process(this->SkillId)
+			.Process(this->Operation)
+			.Success();
+	}
+
+	bool Load(ExStreamReader& stream)
+	{
+		return this->Serialize(stream);
+	}
+
+	bool Save(ExStreamWriter& stream) const
+	{
+		return const_cast<SkillEffectStackEntry*>(this)->Serialize(stream);
+	}
+};
+
+struct CommandSetEffectStackEntry
+{
+	std::string OwnerInstanceId{};
+	uint64_t Sequence = 0;
+	std::string CommandSet{};
+
+	template <typename T>
+	bool Serialize(T& stream)
+	{
+		return stream
+			.Process(this->OwnerInstanceId)
+			.Process(this->Sequence)
+			.Process(this->CommandSet)
+			.Success();
+	}
+
+	bool Load(ExStreamReader& stream)
+	{
+		return this->Serialize(stream);
+	}
+
+	bool Save(ExStreamWriter& stream) const
+	{
+		return const_cast<CommandSetEffectStackEntry*>(this)->Serialize(stream);
+	}
+};
+
 class SkillStatus : public TechnoScript
 {
 public:
@@ -144,6 +207,7 @@ public:
 	static void OnCounterChanged(TechnoClass* unit, const std::string& mark, double oldValue, double newValue);
 	static void OnObjectRemoved(TechnoClass* unit);
 	static void ClearReportCaches();
+	static void OnLogicUpdate(EventSystem* sender, Event e, void* args);
 	SkillAvailability EvaluateAvailability(const SkillTypeData* data);
 	SkillAvailability EvaluateAvailabilityRaw(const SkillTypeData* data);
 	SkillRuntime* GetRuntime(uint64_t skillId);
@@ -153,6 +217,9 @@ public:
 	bool RevokeCommandSet(const std::string& commandSet);
 	bool RevokeSkill(uint64_t skillId);
 	bool RestoreSkill(uint64_t skillId, const SkillRuntime& runtime);
+	void PushSkillEffectGrant(const std::string& ownerInstanceId, uint64_t skillId, bool remove);
+	void PushCommandSetEffectGrant(const std::string& ownerInstanceId, const std::string& commandSet);
+	void RemoveSkillEffectOperations(const std::string& ownerInstanceId);
 	void SetSkillCooldown(uint64_t skillId, int cooldown);
 	void SetSkillCharges(uint64_t skillId, int charges);
 	std::vector<std::string> GetGrantedCommandSets() const;
@@ -365,6 +432,9 @@ public:
 		return stream
 			.Process(this->Runtimes)
 			.Process(this->GrantedCommandSets)
+			.Process(this->SkillEffectStacks)
+			.Process(this->CommandSetEffectStacks)
+			.Process(this->NextEffectStackSequence)
 			.Process(this->Productions)
 			.Process(this->ProductionQueues)
 			.Process(this->Pending)
@@ -401,6 +471,14 @@ public:
 	bool IsTooClose(const CellStruct& targetCell, int minRange);
 
 private:
+	std::map<uint64_t, std::vector<SkillEffectStackEntry>> SkillEffectStacks{};
+	std::map<std::string, std::vector<CommandSetEffectStackEntry>> CommandSetEffectStacks{};
+	uint64_t NextEffectStackSequence = 1;
+
+	void RecomputeSkillEffectStack(uint64_t skillId);
+	void RecomputeCommandSetEffectStack(const std::string& commandSet);
+	bool HasBaseSkill(uint64_t skillId);
+	bool HasBaseCommandSet(const std::string& commandSet);
 	void RebuildRuntimes();
 	void RebindAfterLoad();
 	bool CheckPreconditions(const SkillTypeData* data);
@@ -452,6 +530,7 @@ private:
 	bool ScanPendingWork() const;
 	void InvalidateWorkCache() const;
 	void ProcessRuntimeRemaining();
+	void RefreshLimboTimerWatcher();
 	void ProcessPendingCast();
 	void UpdateProductions();
 	void ProcessAutoCast();

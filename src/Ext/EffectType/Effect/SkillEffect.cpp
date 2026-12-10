@@ -40,20 +40,13 @@ namespace
 
 void SkillEffect::OnStart()
 {
-	CooldownSnapshots.clear();
-	ChargeSnapshots.clear();
-	GrantSnapshots.clear();
-	RemoveSnapshots.clear();
-	AddedCommandSets.clear();
-	AddedTechs.clear();
-	RemovedTechs.clear();
-
 	SkillStatus* status = GetStatus(pObject);
-
 	if (!status)
 	{
 		return;
 	}
+
+	status->RemoveSkillEffectOperations(this->InstanceId);
 
 	for (const SkillValueOp& op : Data->Cooldowns)
 	{
@@ -63,15 +56,6 @@ void SkillEffect::OnStart()
 			continue;
 		}
 		SkillRuntime* runtime = status->GetRuntime(data->Id);
-		ValueSnapshot snapshot{};
-		snapshot.SkillId = data->Id;
-		snapshot.Existed = runtime != nullptr;
-		if (runtime)
-		{
-			snapshot.Runtime = *runtime;
-		}
-		CooldownSnapshots.push_back(snapshot);
-
 		const int current = runtime ? runtime->Cooldown : 0;
 		status->SetSkillCooldown(data->Id, ApplyValue(op.Mode, current, op.Value));
 	}
@@ -84,15 +68,6 @@ void SkillEffect::OnStart()
 			continue;
 		}
 		SkillRuntime* runtime = status->GetRuntime(data->Id);
-		ValueSnapshot snapshot{};
-		snapshot.SkillId = data->Id;
-		snapshot.Existed = runtime != nullptr;
-		if (runtime)
-		{
-			snapshot.Runtime = *runtime;
-		}
-		ChargeSnapshots.push_back(snapshot);
-
 		const int current = runtime ? runtime->ChargeCount : 0;
 		status->SetSkillCharges(data->Id, ApplyValue(op.Mode, current, op.Value));
 	}
@@ -100,46 +75,23 @@ void SkillEffect::OnStart()
 	for (const std::string& skill : Data->Grants)
 	{
 		SkillTypeData* data = ResolveSkill(skill);
-		if (!data)
+		if (data)
 		{
-			continue;
+			status->PushSkillEffectGrant(this->InstanceId, data->Id, false);
 		}
-		SkillRuntime* runtime = status->GetRuntime(data->Id);
-		GrantSnapshot snapshot{};
-		snapshot.SkillId = data->Id;
-		snapshot.Existed = runtime != nullptr;
-		if (runtime)
-		{
-			snapshot.Runtime = *runtime;
-		}
-		GrantSnapshots.push_back(snapshot);
-
-		status->GrantSkill(skill);
 	}
 	for (const std::string& commandSet : Data->CommandSetGrants)
 	{
-		const std::vector<std::string> before = status->GetGrantedCommandSets();
-		if (std::find(before.begin(), before.end(), commandSet) == before.end())
-		{
-
-			status->GrantCommandSet(commandSet);
-			AddedCommandSets.push_back(commandSet);
-		}
+		status->PushCommandSetEffectGrant(this->InstanceId, commandSet);
 	}
 
 	for (const std::string& tech : Data->GrantTechs)
 	{
-		if (status->GrantTech(tech))
-		{
-			AddedTechs.push_back(tech);
-		}
+		status->GrantTech(tech);
 	}
 	for (const std::string& tech : Data->RemoveTechs)
 	{
-		if (status->RevokeTech(tech))
-		{
-			RemovedTechs.push_back(tech);
-		}
+		status->RevokeTech(tech);
 	}
 
 	if (Data->KillAll || !Data->KillAffectTypes.empty() || !Data->KillNotAffectTypes.empty()
@@ -166,90 +118,29 @@ void SkillEffect::OnStart()
 	for (const std::string& name : Data->Removes)
 	{
 		SkillTypeData* data = ResolveSkill(name);
-		if (!data)
+		if (data)
 		{
-			continue;
+			status->PushSkillEffectGrant(this->InstanceId, data->Id, true);
 		}
-		SkillRuntime* runtime = status->GetRuntime(data->Id);
-		GrantSnapshot snapshot{};
-		snapshot.SkillId = data->Id;
-		snapshot.Existed = runtime != nullptr;
-		if (runtime)
-		{
-			snapshot.Runtime = *runtime;
-		}
-		RemoveSnapshots.push_back(snapshot);
-
-
-		status->RevokeSkill(data->Id);
-	}
-}
-
-void SkillEffect::Revert()
-{
-	SkillStatus* status = GetStatus(pObject);
-	if (!status)
-	{
-		return;
 	}
 
-	for (const ValueSnapshot& snapshot : CooldownSnapshots)
+	++this->_count;
+	if (Data->TriggeredTimes > 0 && this->_count >= Data->TriggeredTimes)
 	{
-		if (snapshot.Existed)
-		{
-			status->RestoreSkill(snapshot.SkillId, snapshot.Runtime);
-		}
-	}
-	for (const ValueSnapshot& snapshot : ChargeSnapshots)
-	{
-		if (snapshot.Existed)
-		{
-			status->RestoreSkill(snapshot.SkillId, snapshot.Runtime);
-		}
-	}
-	for (const GrantSnapshot& snapshot : GrantSnapshots)
-	{
-		if (snapshot.Existed)
-		{
-			status->RestoreSkill(snapshot.SkillId, snapshot.Runtime);
-		}
-		else
-		{
-			status->RevokeSkill(snapshot.SkillId);
-		}
-	}
-	for (const std::string& commandSet : AddedCommandSets)
-	{
-		status->RevokeCommandSet(commandSet);
-	}
-	for (const std::string& tech : AddedTechs)
-	{
-		status->RevokeTech(tech);
-	}
-	for (const std::string& tech : RemovedTechs)
-	{
-		status->GrantTech(tech);
-	}
-	for (const GrantSnapshot& snapshot : RemoveSnapshots)
-	{
-		if (snapshot.Existed)
-		{
-			status->RestoreSkill(snapshot.SkillId, snapshot.Runtime);
-		}
+		this->Deactivate();
+		AE->TimeToDie();
 	}
 }
 
 void SkillEffect::Clean()
 {
-
 	if (_started)
 	{
-		Revert();
+		if (SkillStatus* status = GetStatus(pObject))
+		{
+			status->RemoveSkillEffectOperations(this->InstanceId);
+		}
 	}
-	GrantSnapshots.clear();
-	AddedCommandSets.clear();
-	RemoveSnapshots.clear();
-	CooldownSnapshots.clear();
-	ChargeSnapshots.clear();
+	this->_count = 0;
 	EffectScript::Clean();
 }

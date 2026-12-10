@@ -701,7 +701,8 @@ void AttachEffect::Attach(const AttachEffectData& data,
 			// 激活AE
 			ae->EnsureAwaked();
 			ae->Start(pAttacker, pAttackingHouse, warheadLocation, aeMode, fromPassenger);
-			SkillUIManager::NotifyUnitAvailabilityChanged(pTechno);
+			SkillUIManager::NotifyUnitAvailabilityChanged(pTechno,
+				SkillAvailabilityChangeReason::AttachEffect);
 		}
 
 	}

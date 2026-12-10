@@ -52,6 +52,64 @@ namespace
 {
 	constexpr int GadgetVtableSlots = 33;
 
+	struct SkillPreviewResourceCache
+	{
+		std::string FileName{};
+		SHPStruct* PreviewImage = nullptr;
+		bool PreviewAttempted = false;
+		const BuildingTypeClass* BuildupType = nullptr;
+		SHPStruct* BuildupImage = nullptr;
+		bool BuildupAttempted = false;
+	};
+
+	SkillPreviewResourceCache g_SkillPreviewResources{};
+
+	void ClearSkillPreviewResourceCache()
+	{
+		g_SkillPreviewResources = {};
+	}
+
+	SHPStruct* GetSkillPreviewImage(const SkillStageData* stage)
+	{
+		if (!stage || stage->SpawnUnitPreviewSHP.empty())
+		{
+			return nullptr;
+		}
+		if (g_SkillPreviewResources.FileName != stage->SpawnUnitPreviewSHP)
+		{
+			g_SkillPreviewResources.FileName = stage->SpawnUnitPreviewSHP;
+			g_SkillPreviewResources.PreviewImage = nullptr;
+			g_SkillPreviewResources.PreviewAttempted = false;
+		}
+		if (!g_SkillPreviewResources.PreviewAttempted)
+		{
+			g_SkillPreviewResources.PreviewAttempted = true;
+			g_SkillPreviewResources.PreviewImage = FileSystem::LoadSHPFile(
+				g_SkillPreviewResources.FileName.c_str());
+		}
+		return g_SkillPreviewResources.PreviewImage;
+	}
+
+	SHPStruct* GetSkillBuildupImage(BuildingTypeClass* type)
+	{
+		if (!type)
+		{
+			return nullptr;
+		}
+		if (g_SkillPreviewResources.BuildupType != type)
+		{
+			g_SkillPreviewResources.BuildupType = type;
+			g_SkillPreviewResources.BuildupImage = nullptr;
+			g_SkillPreviewResources.BuildupAttempted = false;
+		}
+		if (!g_SkillPreviewResources.BuildupAttempted)
+		{
+			g_SkillPreviewResources.BuildupAttempted = true;
+			g_SkillPreviewResources.BuildupImage = type->LoadBuildup();
+		}
+		return g_SkillPreviewResources.BuildupImage;
+	}
+
 	void** GetEngineGadgetVtable()
 	{
 		static void** cached = nullptr;
@@ -142,6 +200,34 @@ namespace
 	};
 
 	RangeCircleCache g_RangeCircleCache{};
+
+	struct RangeCircleGeometryCache
+	{
+		int Radius = -1;
+		std::vector<CoordStruct> Offsets{};
+	};
+
+	RangeCircleGeometryCache g_RangeCircleGeometry{};
+
+	const std::vector<CoordStruct>& GetRangeCircleOffsets(int radius)
+	{
+		if (g_RangeCircleGeometry.Radius != radius
+			|| g_RangeCircleGeometry.Offsets.empty())
+		{
+			g_RangeCircleGeometry.Radius = radius;
+			g_RangeCircleGeometry.Offsets.clear();
+			g_RangeCircleGeometry.Offsets.reserve(97);
+			const double twoPi = 2.0 * 3.14159265358979323846;
+			for (int i = 0; i <= 96; ++i)
+			{
+				const double angle = twoPi * static_cast<double>(i) / 96;
+				g_RangeCircleGeometry.Offsets.push_back(CoordStruct{
+					static_cast<int>(std::cos(angle) * radius),
+					static_cast<int>(std::sin(angle) * radius), 0 });
+			}
+		}
+		return g_RangeCircleGeometry.Offsets;
+	}
 }
 
 namespace
@@ -817,7 +903,14 @@ void SkillUIManager::EnqueueReport(TechnoClass* unit, uint64_t skillId,
 			event.NewValue = newValue;
 			event.Structural = event.Structural || structural;
 			event.Source = source;
-			event.Kind = kind;
+			const bool newMembership = kind == SkillUiChangeKind::SkillGrant
+				|| kind == SkillUiChangeKind::SkillRevoke;
+			const bool oldMembership = event.Kind == SkillUiChangeKind::SkillGrant
+				|| event.Kind == SkillUiChangeKind::SkillRevoke;
+			if (newMembership || !oldMembership)
+			{
+				event.Kind = kind;
+			}
 			return;
 		}
 	}
@@ -1047,12 +1140,13 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId,
 
 }
 
-static SkillAggregate BuildAggregateFromList(
-	const std::vector<SkillContribution>& contributions, uint64_t skillId)
+static SkillAggregate BuildButtonAggregate(
+	const ButtonRuntime& button, uint64_t skillId)
 {
 	SkillAggregate aggregate{};
-	for (const SkillContribution& contribution : contributions)
+	for (const auto& [key, contribution] : button.Contributions)
 	{
+		(void)key;
 		if (contribution.SkillId != skillId)
 		{
 			continue;
@@ -1093,19 +1187,6 @@ static SkillAggregate BuildAggregateFromList(
 		aggregate.ProdState = SkillProductionState::Ready;
 	}
 	return aggregate;
-}
-
-static SkillAggregate BuildButtonAggregate(
-	const ButtonRuntime& button, uint64_t skillId)
-{
-	std::vector<UnitContribution> selected{};
-	selected.reserve(button.Contributions.size());
-	for (const auto& [key, contribution] : button.Contributions)
-	{
-		(void)key;
-		selected.push_back(contribution);
-	}
-	return BuildAggregateFromList(selected, skillId);
 }
 
 void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
@@ -1974,7 +2055,9 @@ bool SkillBar::Draw(bool forced)
 		return false;
 	}
 
+#ifdef _DEBUG
 	const auto drawStart = std::chrono::steady_clock::now();
+#endif
 	DSurface* surface = DSurface::Composite;
 	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
 	CommandSetData* set = this->Panel ? this->Panel->Set : nullptr;
@@ -2009,9 +2092,11 @@ bool SkillBar::Draw(bool forced)
 		}
 	}
 
+#ifdef _DEBUG
 	SkillPerf::DrawUs += static_cast<uint64_t>(
 		std::chrono::duration_cast<std::chrono::microseconds>(
 			std::chrono::steady_clock::now() - drawStart).count());
+#endif
 	return true;
 }
 
@@ -2072,6 +2157,8 @@ void SkillUIManager::DetachReferences()
 
 void SkillUIManager::InitClear()
 {
+	ClearSkillPreviewResourceCache();
+	g_RangeCircleGeometry = {};
 	this->RetiredUnits.clear();
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
@@ -3525,7 +3612,6 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		return false;
 	}
 
-	this->RegisterPanelSubscriptions(panel);
 	return !panel.Buttons.empty();
 }
 
@@ -4384,6 +4470,7 @@ void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 		}
 	}
 	this->DirtyGlobalGroups.clear();
+#ifdef _DEBUG
 	if (!this->ValidateGroups())
 	{
 		++this->GroupInvariantFailures;
@@ -4396,6 +4483,7 @@ void SkillUIManager::ApplyGroups(bool fullGlobalRefresh)
 				static_cast<unsigned long long>(this->GroupInvariantFailures));
 		}
 	}
+#endif
 	this->EnsureDisplayedGroup();
 	this->RebuildActivePanels();
 }
@@ -4663,10 +4751,11 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 	}
 	if (type == SkillUiEventType::UnitLimboChanged)
 	{
-		for (const SkillUiEvent& queued : SkillUIManager::Instance.SkillUiEvents)
+		for (SkillUiEvent& queued : SkillUIManager::Instance.SkillUiEvents)
 		{
 			if (queued.Type == type && queued.Key == key)
 			{
+				queued.NewValue = newValue;
 				return;
 			}
 		}
@@ -4715,14 +4804,75 @@ void SkillUIManager::NotifyHouseInventoryChanged(HouseClass* house)
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
-void SkillUIManager::NotifyUnitAvailabilityChanged(TechnoClass* unit)
+bool SkillUIManager::UnitUsesAttachConditions(TechnoClass* unit) const
+{
+	TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	auto usesAttach = [](const SkillAvailabilityConditions& conditions)
+	{
+		return !conditions.WithAttachEffects.empty() || !conditions.WithoutAttachEffects.empty()
+			|| !conditions.WithMarks.empty() || !conditions.WithoutMarks.empty();
+	};
+	if (status)
+	{
+		for (const auto& [skillId, runtime] : status->GetRuntimes())
+		{
+			const SkillTypeData* data = runtime.Data ? runtime.Data : SkillTypeRegistry::Get(skillId);
+			if (data && (!data->RequireAE.empty() || !data->RequireMark.empty()
+				|| usesAttach(data->HideConditions) || usesAttach(data->DisableConditions)))
+			{
+				return true;
+			}
+		}
+	}
+	for (SkillButton* button : this->ButtonsForUnit(unit))
+	{
+		if (button && button->Button
+			&& (!button->Button->RequireAE.empty() || !button->Button->RequireMark.empty()))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SkillUIManager::UnitUsesVeterancyConditions(TechnoClass* unit) const
+{
+	TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (!status)
+	{
+		return false;
+	}
+	for (const auto& [skillId, runtime] : status->GetRuntimes())
+	{
+		const SkillTypeData* data = runtime.Data ? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (data && (data->HideConditions.BelowVeteran || data->HideConditions.BelowElite
+			|| data->DisableConditions.BelowVeteran || data->DisableConditions.BelowElite))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void SkillUIManager::NotifyUnitAvailabilityChanged(TechnoClass* unit,
+	SkillAvailabilityChangeReason reason)
 {
 	if (!unit)
 	{
 		return;
 	}
-	// Availability is a state transition of the unit's granted panels, not a
-	// deferred report: rebuild its local/global groups immediately.
+	if (reason == SkillAvailabilityChangeReason::AttachEffect
+		&& !SkillUIManager::Instance.UnitUsesAttachConditions(unit))
+	{
+		return;
+	}
+	if (reason == SkillAvailabilityChangeReason::Veterancy
+		&& !SkillUIManager::Instance.UnitUsesVeterancyConditions(unit))
+	{
+		return;
+	}
 	SkillUIManager::Instance.RefreshGlobalForUnit(unit);
 	SkillUIManager::Instance.RefreshLocalForUnit(unit);
 }
@@ -4885,7 +5035,9 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 
 void SkillUIManager::Update()
 {
+#ifdef _DEBUG
 	++SkillPerf::UIRenderTicks;
+#endif
 	this->FlushSkillUiEvents();
 	this->RefreshDirtyButtons();
 	this->UpdateUnitAnchoredPanels();
@@ -4947,7 +5099,7 @@ void SkillUIManager::Update()
 
 		if (haveCell && skill)
 		{
-			const std::string buildingType = ResolveProductionBuildingType(skill);
+			const std::string& buildingType = ResolveProductionBuildingType(skill);
 			BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 			HouseClass* owner = HouseClass::CurrentPlayer;
 			const bool canPlace = type && owner && type->CanCreateHere(cell, owner);
@@ -5745,7 +5897,7 @@ void SkillUIManager::ProcessTargetingInput()
 				bool accepted = placementSkill != nullptr;
 				if (accepted)
 				{
-					const std::string buildingType =
+					const std::string& buildingType =
 						ResolveProductionBuildingType(placementSkill);
 					BuildingTypeClass* type = buildingType.empty()
 						? nullptr : BuildingTypeClass::Find(buildingType.c_str());
@@ -5770,25 +5922,7 @@ void SkillUIManager::ProcessTargetingInput()
 						}
 					}
 				}
-				if (accepted && placementSkill->Range > 0)
-				{
-					bool anyInRange = false;
-					for (TechnoClass* unit : this->TargetingPool)
-					{
-						TechnoExt::ExtData* ext =
-							unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-						SkillStatus* status =
-							ext ? ext->GetScript<SkillStatus>() : nullptr;
-						if (status && status->IsInRange(
-							cell, placementSkill->Range, placementSkill->MinRange))
-						{
-							anyInRange = true;
-							break;
-						}
-					}
-					accepted = anyInRange;
-				}
-				if (!accepted)
+			if (!accepted)
 				{
 					this->SuppressNextClick = true;
 					leftWasDown = lmbDown;
@@ -6381,7 +6515,7 @@ void SkillUIManager::DrawPlacementPreview()
 	const uint64_t skillId = this->PlacementMode
 		? this->PlacementSkill : this->TargetingSkill;
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	std::string buildingType = ResolveProductionBuildingType(data);
+	const std::string& buildingType = ResolveProductionBuildingType(data);
 	if (!data || buildingType.empty())
 	{
 		return;
@@ -6413,8 +6547,7 @@ void SkillUIManager::DrawPlacementPreview()
 	bool customDrawn = false;
 	if (previewStage)
 	{
-		SHPStruct* previewImage = FileSystem::LoadSHPFile(
-			previewStage->SpawnUnitPreviewSHP.c_str());
+		SHPStruct* previewImage = GetSkillPreviewImage(previewStage);
 		if (!previewImage)
 		{
 			return;
@@ -6596,7 +6729,7 @@ void SkillUIManager::DrawPlacementPreview()
 			DSurface::Temp, pCell->GetCellCoords().Z,
 			data ? data->Cast.SpawnOnTerrains : FoundationTerrainMode::Default);
 
-SHPStruct* image = type->LoadBuildup();
+SHPStruct* image = GetSkillBuildupImage(type);
 	int frame = 0;
 	if (image)
 	{
@@ -6710,7 +6843,29 @@ void SkillUIManager::DrawRangeCircles()
 
 	auto drawCircle = [&](const CoordStruct& center, int radius, COLORREF color)
 	{
-		drawArc(center, radius, 0.0, 2.0 * 3.14159265358979323846, color);
+		const auto& offsets = GetRangeCircleOffsets(radius);
+		Point2D previous{};
+		bool hasPrevious = false;
+		for (const CoordStruct& offset : offsets)
+		{
+			CoordStruct point = center;
+			point.X += offset.X;
+			point.Y += offset.Y;
+			Point2D screen{};
+			if (tactical->CoordsToClient(point, &screen))
+			{
+				if (hasPrevious)
+				{
+					surface->DrawLine(&previous, &screen, color);
+				}
+				previous = screen;
+				hasPrevious = true;
+			}
+			else
+			{
+				hasPrevious = false;
+			}
+		}
 	};
 
 	const double twoPi = 2.0 * 3.14159265358979323846;
@@ -6720,31 +6875,21 @@ void SkillUIManager::DrawRangeCircles()
 		const double diameter = static_cast<double>(radius) * 2.0;
 		const COLORREF color = Drawing::RGB_To_Int(255, 0, 0);
 
-		std::vector<CoordStruct> centers{};
-		for (TechnoClass* unit : units)
+	std::set<std::pair<int, int>> uniqueCenters{};
+	std::vector<CoordStruct> centers{};
+	for (TechnoClass* unit : units)
+	{
+		if (!unit)
 		{
-			if (!unit)
-			{
-				continue;
-			}
-
-			const CoordStruct center = unit->GetCoords();
-			bool duplicate = false;
-			for (const CoordStruct& existing : centers)
-			{
-				const double dx = static_cast<double>(center.X - existing.X);
-				const double dy = static_cast<double>(center.Y - existing.Y);
-				if (dx * dx + dy * dy < 1.0)
-				{
-					duplicate = true;
-					break;
-				}
-			}
-			if (!duplicate)
-			{
-				centers.push_back(center);
-			}
+			continue;
 		}
+
+		const CoordStruct center = unit->GetCoords();
+		if (uniqueCenters.insert({ center.X, center.Y }).second)
+		{
+			centers.push_back(center);
+		}
+	}
 
 		if (!skill->RangeCircleCombine)
 		{
@@ -7022,27 +7167,32 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 		}
 		catch (...)
 		{
+			Debug::Log("[SkillUI] range circle or placement preview draw exception\n");
 		}
 		return;
 	}
 
 	try
 	{
+#ifdef _DEBUG
 		const auto uiStart = std::chrono::steady_clock::now();
+#endif
 		SkillUIManager::Instance.Update();
+#ifdef _DEBUG
 		SkillPerf::UIUpdateUs += static_cast<uint64_t>(
 			std::chrono::duration_cast<std::chrono::microseconds>(
 				std::chrono::steady_clock::now() - uiStart).count());
+#endif
 		SkillUIManager::Instance.ProcessHotkeys();
 	}
-	catch (const std::exception&)
+	catch (const std::exception& ex)
 	{
-
+		Debug::Log("[SkillUI] update exception: %s\n", ex.what());
 		SkillUIManager::Instance.Hide();
 	}
 	catch (...)
 	{
-
+		Debug::Log("[SkillUI] update unknown exception\n");
 		SkillUIManager::Instance.Hide();
 	}
 }

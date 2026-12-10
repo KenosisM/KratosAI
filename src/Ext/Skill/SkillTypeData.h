@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -317,11 +318,12 @@ struct SkillTypeData
 	}
 };
 
-inline std::string ResolveProductionBuildingType(const SkillTypeData* data)
+inline const std::string& ResolveProductionBuildingType(const SkillTypeData* data)
 {
+	static const std::string empty{};
 	if (!data)
 	{
-		return {};
+		return empty;
 	}
 	return !data->ProductionBuildingType.empty()
 		? data->ProductionBuildingType : data->SpawnType;
@@ -347,4 +349,5 @@ private:
 
 	inline static std::map<uint64_t, SkillTypeData> _skills{};
 	inline static std::map<std::string, uint64_t> _ids{};
+	inline static std::set<std::string> _invalidIds{};
 };

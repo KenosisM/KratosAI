@@ -53,8 +53,8 @@ namespace
 		const std::string action = uppercase(value);
 		if (action == "OPENSET") return CommandAction::OpenSet;
 		if (action == "BACK") return CommandAction::Back;
-		if (action == "CHANNELTOGGLEPAUSE") return CommandAction::ChannelTogglePause;
-		if (action == "CHANNELCANCEL") return CommandAction::ChannelCancel;
+		if (action == "CHANNELTOGGLEPAUSE") return CommandAction::Nothing;
+		if (action == "CHANNELCANCEL") return CommandAction::Nothing;
 		if (action == "CANCEL") return CommandAction::Cancel;
 		if (action == "NOTHING") return CommandAction::Nothing;
 		return CommandAction::CastSkill;
@@ -89,17 +89,23 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	{
 		return &existing->second;
 	}
+	if (_invalidSets.find(canonical) != _invalidSets.end())
+	{
+		return nullptr;
+	}
 
 	std::string section = id;
 	trim(section);
 	if (section.empty())
 	{
+		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
 	INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
 	if (!reader)
 	{
+		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
@@ -110,7 +116,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 			&& !linked->GetUnparsed("UI.Slot1", probe)
 			&& !linked->GetUnparsed("UI.Layout", probe)))
 	{
-
+		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
@@ -132,7 +138,6 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Palette = ReadString(reader, "Palette", "");
 	data.Cloak = ReadString(reader, "Cloak", "gclock2.shp");
 	data.Darken = ReadString(reader, "Darken", "darken.shp");
-	data.VisibleSelection = ReadString(reader, "VisibleSelection", "Any");
 	const std::string rawGroup = uppercase(ReadString(reader, "Group", ""));
 	data.Group = !rawGroup.empty() ? rawGroup : "THISPANELISBLESSEDBYKENOSIS";
 	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
@@ -153,18 +158,14 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 			data.SlotButtons[slot] = ids;
 		}
 	}
-	data.RequireAE = reader->GetList<std::string>("UI.RequireAE", {});
-	data.RequireMark = reader->GetList<std::string>("UI.RequireMark", {});
-	data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"
-		? SkillRequireMode::Any : SkillRequireMode::All;
-
 	auto [inserted, ok] = _sets.emplace(canonical, std::move(data));
 	if (!ok)
 	{
+		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
-
+	_invalidSets.erase(canonical);
 	return &inserted->second;
 }
 
@@ -181,17 +182,23 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	{
 		return &existing->second;
 	}
+	if (_invalidButtons.find(canonical) != _invalidButtons.end())
+	{
+		return nullptr;
+	}
 
 	std::string section = id;
 	trim(section);
 	if (section.empty())
 	{
+		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
 	INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
 	if (!reader)
 	{
+		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
@@ -203,7 +210,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 		&& !reader->TryGet<std::string>("UI.UIName", probe)
 		&& !reader->TryGet<std::string>("UI.Text", probe))
 	{
-
+		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
@@ -243,10 +250,11 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	auto [inserted, ok] = _buttons.emplace(canonical, std::move(data));
 	if (!ok)
 	{
+		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
-
+	_invalidButtons.erase(canonical);
 	return &inserted->second;
 }
 
@@ -264,4 +272,6 @@ void CommandSetRegistry::Clear()
 {
 	_sets.clear();
 	_buttons.clear();
+	_invalidSets.clear();
+	_invalidButtons.clear();
 }

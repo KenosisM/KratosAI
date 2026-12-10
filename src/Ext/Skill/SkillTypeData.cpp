@@ -434,6 +434,7 @@ namespace
 		data.FailEva = ReadString(reader, "FailEva", "");
 		data.PreviewRange = ReadInt(reader, "PreviewRange", 0);
 		data.RangeCircle = reader->Get("Skill.RangeCircle", false);
+		data.RangeCircleCombine = reader->Get("Skill.RangeCircle.Combine", false);
 		data.AutoCast = reader->Get("Skill.AutoCast", false);
 		data.AutoCastDefaultEnabled = reader->Get("Skill.AutoCast.DefaultEnabled", true);
 		data.AutoCastRange = ReadInt(reader, "AutoCast.Range", 0);
@@ -489,27 +490,34 @@ SkillTypeData* SkillTypeRegistry::GetOrRegister(const std::string& id)
 	{
 		return Get(existing->second);
 	}
+	if (_invalidIds.find(canonical) != _invalidIds.end())
+	{
+		return nullptr;
+	}
 
 	const uint64_t skillId = Hash(canonical);
 	auto collision = _skills.find(skillId);
 	if (collision != _skills.end())
 	{
-
+		_invalidIds.insert(canonical);
 		return nullptr;
 	}
 
 	SkillTypeData data{};
 	if (!ReadSkill(id, skillId, data))
 	{
+		_invalidIds.insert(canonical);
 		return nullptr;
 	}
 
 	auto [inserted, ok] = _skills.emplace(skillId, std::move(data));
 	if (!ok)
 	{
+		_invalidIds.insert(canonical);
 		return nullptr;
 	}
 
+	_invalidIds.erase(canonical);
 	_ids[canonical] = skillId;
 
 	return &inserted->second;
@@ -536,4 +544,5 @@ void SkillTypeRegistry::Clear()
 {
 	_skills.clear();
 	_ids.clear();
+	_invalidIds.clear();
 }

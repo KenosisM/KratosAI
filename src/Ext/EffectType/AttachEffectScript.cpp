@@ -384,7 +384,8 @@ void AttachEffectScript::Deactivate()
 	Component::Deactivate();
 	if (wasActive)
 	{
-		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno);
+		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
+			SkillAvailabilityChangeReason::AttachEffect);
 	}
 }
 

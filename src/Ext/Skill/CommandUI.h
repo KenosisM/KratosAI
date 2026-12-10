@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -112,7 +113,6 @@ struct CommandSetData
 	bool CloakLoaded = false;
 	bool DarkenLoaded = false;
 
-	std::string VisibleSelection{ "Any" };
 	std::string Group{};
 	bool Combine = false;
 	CommandStackMode StackMode = CommandStackMode::Replace;
@@ -120,9 +120,6 @@ struct CommandSetData
 
 	std::vector<std::string> Buttons{};
 	std::map<int, std::vector<std::string>> SlotButtons{};
-	std::vector<std::string> RequireAE{};
-	std::vector<std::string> RequireMark{};
-	SkillRequireMode RequireMode = SkillRequireMode::All;
 };
 
 /// <summary>
@@ -140,4 +137,6 @@ public:
 private:
 	inline static std::map<std::string, CommandSetData> _sets{};
 	inline static std::map<std::string, CommandButtonData> _buttons{};
+	inline static std::set<std::string> _invalidSets{};
+	inline static std::set<std::string> _invalidButtons{};
 };

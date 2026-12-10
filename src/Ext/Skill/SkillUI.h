@@ -20,6 +20,12 @@
 #include <Ext/Skill/SkillTypeData.h>
 
 enum class SkillUiChangeKind : uint8_t;
+enum class SkillAvailabilityChangeReason : uint8_t
+{
+	AttachEffect,
+	Veterancy,
+	CommandSet
+};
 struct SkillPanel;
 
 void SkillOwnerHook_Install(TechnoClass* unit);
@@ -483,7 +489,8 @@ public:
 		int oldValue = 0, int newValue = 0);
 	static void NotifyHouseTechChanged(HouseClass* house);
 	static void NotifyHouseInventoryChanged(HouseClass* house);
-	static void NotifyUnitAvailabilityChanged(TechnoClass* unit);
+	static void NotifyUnitAvailabilityChanged(TechnoClass* unit,
+		SkillAvailabilityChangeReason reason = SkillAvailabilityChangeReason::CommandSet);
 	void FlushSkillUiEvents();
 	void ApplySelectionFromEngine(const SkillUiEvent* payload = nullptr);
 	void RemoveUnit(TechnoClass* unit);
@@ -572,6 +579,8 @@ public:
 
 private:
 	friend class SkillButton;
+	bool UnitUsesAttachConditions(TechnoClass* unit) const;
+	bool UnitUsesVeterancyConditions(TechnoClass* unit) const;
 
 	struct SubscriptionRef
 	{

@@ -883,7 +883,8 @@ size_t PlacementManager::MoveFootsToOutside(
 }
 bool PlacementManager::SetCallbacks(BuildingClass* pBuilding,
 	std::function<void(BuildingClass*)> onPlaced,
-	std::function<void(BuildingClass*)> onFailed)
+	std::function<void(BuildingClass*)> onFailed,
+	TechnoClass* callbackOwner)
 {
 	for (PendingBuildingPlacement& item : _pendingPlacements)
 	{
@@ -891,10 +892,37 @@ bool PlacementManager::SetCallbacks(BuildingClass* pBuilding,
 		{
 			item.OnPlaced = std::move(onPlaced);
 			item.OnFailed = std::move(onFailed);
+			item.CallbackOwner = callbackOwner;
 			return true;
 		}
 	}
 	return false;
+}
+
+void PlacementManager::OnObjectUnInit(EventSystem* sender, Event e, void* args)
+{
+	(void)sender;
+	(void)e;
+	ObjectClass* object = static_cast<ObjectClass*>(args);
+	if (!object)
+	{
+		return;
+	}
+	for (auto it = _pendingPlacements.begin(); it != _pendingPlacements.end();)
+	{
+		if (it->Building == object)
+		{
+			it = _pendingPlacements.erase(it);
+			continue;
+		}
+		if (it->CallbackOwner == object)
+		{
+			it->CallbackOwner = nullptr;
+			it->OnPlaced = nullptr;
+			it->OnFailed = nullptr;
+		}
+		++it;
+	}
 }
 
 void PlacementManager::Update(EventSystem* sender, Event e, void* args)
@@ -938,7 +966,7 @@ void PlacementManager::Tick()
 
 	for (PendingBuildingPlacement& item : pending)
 	{
-		// 建筑已经被别处放置/销毁，队列里只留下空指针
+		// 对象退出事件会移除已销毁建筑；已被别处放置的建筑不再等待
 		if (!item.Building || !item.Building->InLimbo)
 		{
 			continue;

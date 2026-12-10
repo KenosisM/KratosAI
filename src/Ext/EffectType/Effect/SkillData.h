@@ -96,7 +96,8 @@ public:
 		CommandSetGrants.erase(std::remove(CommandSetGrants.begin(), CommandSetGrants.end(), ""), CommandSetGrants.end());
 		Removes.erase(std::remove(Removes.begin(), Removes.end(), ""), Removes.end());
 
-		Enable = !Cooldowns.empty() || !Charges.empty() || !Grants.empty() || !Removes.empty()
+		Enable = !Cooldowns.empty() || !Charges.empty() || !Grants.empty()
+			|| !CommandSetGrants.empty() || !Removes.empty()
 			|| !KillChannelingSkills.empty() || !KillChannelingMarks.empty()
 			|| !KillAffectTypes.empty() || !KillNotAffectTypes.empty()
 			|| !KillAffectMarks.empty() || !KillNotAffectMarks.empty() || KillAll

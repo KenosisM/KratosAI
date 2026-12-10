@@ -45,6 +45,7 @@ struct FoundationPreview
 struct PendingBuildingPlacement
 {
 	BuildingClass* Building = nullptr;
+	TechnoClass* CallbackOwner = nullptr;
 	int WaitedFrames = 0;
 	int MaxWaitFrames = 15; // 最多等待 15 帧
 
@@ -62,7 +63,8 @@ class PlacementManager
 {
 public:
 	// ReleaseGifts 在继承/AE 完成后补上“放置后”回调
-	static bool SetCallbacks(BuildingClass* pBuilding, std::function<void(BuildingClass*)> onPlaced, std::function<void(BuildingClass*)> onFailed = nullptr);
+	static bool SetCallbacks(BuildingClass* pBuilding, std::function<void(BuildingClass*)> onPlaced,
+		std::function<void(BuildingClass*)> onFailed = nullptr, TechnoClass* callbackOwner = nullptr);
 
 	// 放置工具
 	static CellStruct GetBuildingAnchor(const BuildingTypeClass* pType, CellStruct center) noexcept;
@@ -94,6 +96,7 @@ public:
 	static void Update(EventSystem* sender, Event e, void* args);
 	// Events::ScenarioStartEvent / ScenarioClearClassesEvent
 	static void Clear(EventSystem* sender, Event e, void* args);
+	static void OnObjectUnInit(EventSystem* sender, Event e, void* args);
 
 	// 存读档：存档前把队列全部强制放下；读档后清空运行时队列
 	static void SaveQueue(EventSystem* sender, Event e, void* args);

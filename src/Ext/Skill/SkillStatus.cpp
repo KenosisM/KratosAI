@@ -27,6 +27,7 @@ namespace SkillPerf
 namespace SkillUiReport
 {
 	std::unordered_set<TechnoClass*> MoneyWatchers;
+	std::unordered_set<TechnoClass*> LimboTimerWatchers;
 }
 
 #include <Helpers/Enumerators.h>
@@ -261,6 +262,32 @@ void SkillStatus::ProcessRuntimeRemaining()
 	}
 }
 
+void SkillStatus::RefreshLimboTimerWatcher()
+{
+	if (!this->pTechno)
+	{
+		return;
+	}
+	bool hasTimer = false;
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		(void)skillId;
+		if (runtime.Cooldown > 0 || runtime.RechargeTimer > 0)
+		{
+			hasTimer = true;
+			break;
+		}
+	}
+	if (hasTimer)
+	{
+		SkillUiReport::LimboTimerWatchers.insert(this->pTechno);
+	}
+	else
+	{
+		SkillUiReport::LimboTimerWatchers.erase(this->pTechno);
+	}
+}
+
 bool SkillStatus::HasPendingWork() const
 {
 	if (this->WorkCacheValid)
@@ -299,8 +326,8 @@ bool SkillStatus::ScanPendingWork() const
 	}
 	for (const auto& [skillId, prod] : this->Productions)
 	{
-		if (prod.ProducingActive || prod.ReadyCount > 0
-			|| prod.State != SkillProductionState::Idle
+		if (prod.ProducingActive
+			|| prod.State == SkillProductionState::OnHoldNoFunds
 			|| prod.PendingPlace)
 		{
 			return true;
@@ -325,7 +352,9 @@ void SkillStatus::OnUnInit()
 
 void SkillStatus::OnUpdate()
 {
+#ifdef _DEBUG
 	++SkillPerf::StatusUpdateCalls;
+#endif
 
 	if (this->pTechno)
 	{
@@ -354,6 +383,7 @@ void SkillStatus::OnUpdate()
 			SkillStatus::OnAmmoChanged(this->pTechno, oldAmmo, ammo);
 		}
 	}
+#ifdef _DEBUG
 	const auto perfStart = std::chrono::steady_clock::now();
 	auto perfFinish = [&]()
 	{
@@ -361,8 +391,18 @@ void SkillStatus::OnUpdate()
 			std::chrono::duration_cast<std::chrono::microseconds>(
 				std::chrono::steady_clock::now() - perfStart).count());
 	};
+#else
+	auto perfFinish = []() {};
+#endif
+	if (this->pTechno && this->pTechno->InLimbo)
+	{
+		this->RefreshLimboTimerWatcher();
+		perfFinish();
+		return;
+	}
 	if (!this->HasPendingWork())
 	{
+		this->RefreshLimboTimerWatcher();
 		perfFinish();
 		return;
 	}
@@ -401,7 +441,9 @@ void SkillStatus::OnUpdate()
 			continue;
 		}
 
+#ifdef _DEBUG
 		++SkillPerf::StatusUpdateTicks;
+#endif
 		if (runtime.AutoCastEnabled && runtime.AutoCastTimer > 0)
 		{
 			--runtime.AutoCastTimer;
@@ -412,6 +454,7 @@ void SkillStatus::OnUpdate()
 	UpdateProductions();
 	ProcessPendingCast();
 	ProcessAutoCast();
+	this->RefreshLimboTimerWatcher();
 
 	perfFinish();
 }
@@ -570,7 +613,7 @@ void SkillStatus::ProcessNext()
 }
 void SkillStatus::ProcessAutoCast()
 {
-	if (!this->pTechno || this->Pending.Active)
+	if (!this->pTechno || this->Pending.Active || this->AutoCastEnabledCount <= 0)
 	{
 		return;
 	}
@@ -645,59 +688,43 @@ void SkillStatus::ProcessAutoCast()
 				return;
 			}
 
-			if (data->HasBuildingEffect())
+		if (data->HasBuildingEffect())
+		{
+			if (!abstract_cast<BuildingClass*>(target))
 			{
-				if (!abstract_cast<BuildingClass*>(target))
-				{
-					return;
-				}
+				return;
 			}
-			else
+		}
+		else
+		{
+			const bool airborne = target->IsInAir();
+			if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
 			{
-				const bool airborne = target->IsInAir();
-				if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
-				{
-					return;
-				}
-
-				if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
-					|| !data->AutoCastTargetFilter.CanAffectType(target))
-				{
-					return;
-				}
-
-				if (data->AutoCastTargetFilter.HasMarks())
-				{
-					std::vector<std::string> marks{};
-					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
-					{
-						targetAE->GetMarks(marks);
-					}
-					if (!data->AutoCastTargetFilter.OnMark(marks))
-					{
-						return;
-					}
-				}
-
-				if (!data->TargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
-					|| !data->TargetFilter.CanAffectType(target))
-				{
-					return;
-				}
-
-				if (data->TargetFilter.HasMarks())
-				{
-					std::vector<std::string> marks{};
-					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
-					{
-						targetAE->GetMarks(marks);
-					}
-					if (!data->TargetFilter.OnMark(marks))
-					{
-						return;
-					}
-				}
+				return;
 			}
+		}
+
+		if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
+			|| !data->AutoCastTargetFilter.CanAffectType(target))
+		{
+			return;
+		}
+		if (data->AutoCastTargetFilter.HasMarks())
+		{
+			std::vector<std::string> marks{};
+			if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+			{
+				targetAE->GetMarks(marks);
+			}
+			if (!data->AutoCastTargetFilter.OnMark(marks))
+			{
+				return;
+			}
+		}
+		if (data->Type == SkillType::Target && !this->IsValidTarget(skillId, target))
+		{
+			return;
+		}
 
 			const CoordStruct targetPos = target->GetCoords();
 			const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
@@ -798,6 +825,7 @@ void SkillStatus::OnRemove()
 
 void SkillStatus::Clean()
 {
+	SkillUiReport::LimboTimerWatchers.erase(this->pTechno);
 	this->InvalidateWorkCache();
 	TechnoScript::Clean();
 	this->CancelPendingCast(false);
@@ -805,6 +833,9 @@ void SkillStatus::Clean()
 	this->Runtimes.clear();
 	this->RuntimesInitialized = false;
 	this->GrantedCommandSets.clear();
+	this->SkillEffectStacks.clear();
+	this->CommandSetEffectStacks.clear();
+	this->NextEffectStackSequence = 1;
 	this->Productions.clear();
 	this->ProductionQueues.clear();
 	this->Pending = {};
@@ -883,6 +914,7 @@ void SkillStatus::RebuildRuntimes()
 		}
 	}
 	this->UpdateCostWatchers();
+	this->RefreshLimboTimerWatcher();
 }
 
 void SkillStatus::RebindAfterLoad()
@@ -899,6 +931,7 @@ void SkillStatus::RebindAfterLoad()
 		}
 	}
 	this->UpdateCostWatchers();
+	this->RefreshLimboTimerWatcher();
 }
 
 SkillProductionState SkillStatus::GetProductionState(uint64_t skillId) const
@@ -1181,7 +1214,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	if (data->ProductionDurationGlobal)
 	{
 		BuildingTypeClass* outputType = nullptr;
-		const std::string directType = ResolveProductionBuildingType(data);
+		const std::string& directType = ResolveProductionBuildingType(data);
 		if (!directType.empty())
 		{
 			outputType = BuildingTypeClass::Find(directType.c_str());
@@ -1190,7 +1223,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 		{
 			SkillTypeData* next = SkillTypeRegistry::Get(
 				SkillTypeRegistry::GetId(data->NextSkill));
-			const std::string nextType = ResolveProductionBuildingType(next);
+			const std::string& nextType = ResolveProductionBuildingType(next);
 			if (!nextType.empty())
 			{
 				outputType = BuildingTypeClass::Find(nextType.c_str());
@@ -1238,7 +1271,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	prod.State = SkillProductionState::Producing;
 	prod.ProducingActive = true;
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionStart,
-		0, 1, "start-production", true);
+		0, 1, "start-production", false);
 	this->PlayEVA("EVA_Building");
 
 }
@@ -1474,51 +1507,51 @@ void SkillStatus::SetPendingReadyProduction(uint64_t productionSkillId)
 
 void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 {
-
-
 	const uint64_t owner = this->PendingReadyProduction;
-	bool consumed = false;
-	for (int pass = 0; pass < 2 && !consumed; ++pass)
+	this->PendingReadyProduction = 0;
+	if (nextSkillId == 0)
 	{
-		if (pass == 0 && owner == 0)
+		return;
+	}
+
+	auto consume = [&](uint64_t productionId, ProductionRuntime& prod)
+	{
+		--prod.ReadyCount;
+		this->ReportUiChange(productionId, SkillUiChangeKind::ProductionPlace,
+			prod.ReadyCount + 1, prod.ReadyCount, "consume-ready");
+		if (SkillTypeData* productionData = SkillTypeRegistry::Get(productionId))
 		{
-			pass = 1;
+			this->ConsumeCharge(productionData, "consume-ready");
 		}
-		for (auto& [productionId, prod] : this->Productions)
+		if (prod.ReadyCount <= 0 && !prod.ProducingActive)
 		{
-			if (pass == 0 && owner != 0 && productionId != owner)
-			{
-				continue;
-			}
-			if (prod.ReadyCount <= 0)
-			{
-				continue;
-			}
-			if (prod.ReadyNextSkill != nextSkillId
-				&& !(prod.ReadyNextSkill == 0 && nextSkillId != 0))
-			{
-				continue;
-			}
-			--prod.ReadyCount;
-			this->ReportUiChange(productionId, SkillUiChangeKind::ProductionPlace,
-				prod.ReadyCount + 1, prod.ReadyCount, "consume-ready");
-			if (SkillTypeData* productionData = SkillTypeRegistry::Get(productionId))
-			{
-				this->ConsumeCharge(productionData, "consume-ready");
-			}
-			if (prod.ReadyCount <= 0 && !prod.ProducingActive)
-			{
-				prod.State = SkillProductionState::Idle;
-			}
-			consumed = true;
-			break;
+			prod.State = SkillProductionState::Idle;
 		}
-		if (owner == 0)
+	};
+
+	if (owner != 0)
+	{
+		auto it = this->Productions.find(owner);
+		if (it == this->Productions.end() || it->second.ReadyCount <= 0
+			|| it->second.ReadyNextSkill != nextSkillId)
 		{
-			break;
+			Debug::Log("[Skill] ReadyNext mismatch owner=%llu next=%llu\n",
+				static_cast<unsigned long long>(owner),
+				static_cast<unsigned long long>(nextSkillId));
+			return;
+		}
+		consume(owner, it->second);
+		return;
+	}
+
+	for (auto& [productionId, prod] : this->Productions)
+	{
+		if (prod.ReadyCount > 0 && prod.ReadyNextSkill == nextSkillId)
+		{
+			consume(productionId, prod);
+			return;
 		}
 	}
-	this->PendingReadyProduction = 0;
 }
 bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 {
@@ -1531,7 +1564,7 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	}
 
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	const std::string buildingType = ResolveProductionBuildingType(data);
+	const std::string& buildingType = ResolveProductionBuildingType(data);
 	if (buildingType.empty())
 	{
 		return false;
@@ -1628,7 +1661,7 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 				{
 					failed->UnInit();
 				}
-			});
+			}, this->pTechno);
 		if (!callbackReady)
 		{
 			return false;
@@ -1731,6 +1764,7 @@ void SkillStatus::UpdateProductions()
 				if (!this->pTechno->Owner
 					|| !this->pTechno->Owner->CanTransactMoney(-step))
 				{
+					prod.ProducingActive = false;
 					prod.State = SkillProductionState::OnHoldNoFunds;
 					this->ReportUiChange(skillId, SkillUiChangeKind::ProductionSuspend,
 						1, 0, "no-funds");
@@ -1932,9 +1966,36 @@ void SkillStatus::OnCounterChanged(TechnoClass* unit, const std::string& mark,
 	}
 }
 
+void SkillStatus::OnLogicUpdate(EventSystem* sender, Event e, void* args)
+{
+	(void)sender;
+	(void)e;
+	if (args != EventArgsLate)
+	{
+		return;
+	}
+	const std::vector<TechnoClass*> watchers{
+		SkillUiReport::LimboTimerWatchers.begin(), SkillUiReport::LimboTimerWatchers.end() };
+	for (TechnoClass* unit : watchers)
+	{
+		if (!unit || !unit->InLimbo)
+		{
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->ProcessRuntimeRemaining();
+			status->RefreshLimboTimerWatcher();
+		}
+	}
+}
+
 void SkillStatus::ClearReportCaches()
 {
 	SkillUiReport::MoneyWatchers.clear();
+	SkillUiReport::LimboTimerWatchers.clear();
 }
 
 void SkillStatus::OnObjectRemoved(TechnoClass* unit)
@@ -1948,6 +2009,7 @@ void SkillStatus::OnObjectRemoved(TechnoClass* unit)
 		SkillUIManager::NotifyHouseInventoryChanged(unit->Owner);
 	}
 	SkillUiReport::MoneyWatchers.erase(unit);
+	SkillUiReport::LimboTimerWatchers.erase(unit);
 }
 
 void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)
@@ -2051,6 +2113,7 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 			0, 1, "grant-skill", true);
 	}
 	this->UpdateCostWatchers();
+	this->RefreshLimboTimerWatcher();
 	return true;
 }
 
@@ -2067,7 +2130,8 @@ bool SkillStatus::GrantCommandSet(const std::string& commandSet)
 		this->GrantedCommandSets.push_back(commandSet);
 		this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 			0, 1, "grant-command-set", true);
-		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno);
+		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
+			SkillAvailabilityChangeReason::CommandSet);
 	}
 	return true;
 }
@@ -2082,7 +2146,8 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 	this->GrantedCommandSets.erase(it);
 	this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 		1, 0, "revoke-command-set", true);
-	SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno);
+	SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
+		SkillAvailabilityChangeReason::CommandSet);
 	return true;
 }
 
@@ -2116,6 +2181,7 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 			1, 0, "revoke-skill", true);
 	}
 	this->UpdateCostWatchers();
+	this->RefreshLimboTimerWatcher();
 	return existed;
 }
 
@@ -2135,7 +2201,176 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 	this->ReportUiChange(skillId, SkillUiChangeKind::SkillGrant,
 		0, 1, "restore-skill", true);
 	this->UpdateCostWatchers();
+	this->RefreshLimboTimerWatcher();
 	return true;
+}
+
+bool SkillStatus::HasBaseSkill(uint64_t skillId)
+{
+	if (!this->pTechno || !this->pTechno->GetTechnoType())
+	{
+		return false;
+	}
+	TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(this->pTechno->GetTechnoType());
+	if (!typeData)
+	{
+		return false;
+	}
+	for (const std::string& id : typeData->Skills)
+	{
+		if (SkillTypeRegistry::GetId(id) == skillId)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SkillStatus::HasBaseCommandSet(const std::string& commandSet)
+{
+	if (!this->pTechno || !this->pTechno->GetTechnoType())
+	{
+		return false;
+	}
+	TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(this->pTechno->GetTechnoType());
+	if (!typeData)
+	{
+		return false;
+	}
+	for (const std::string& id : typeData->CommandSets)
+	{
+		if (uppercase(id) == uppercase(commandSet))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void SkillStatus::RecomputeSkillEffectStack(uint64_t skillId)
+{
+	bool expected = this->HasBaseSkill(skillId);
+	const auto stack = this->SkillEffectStacks.find(skillId);
+	if (stack != this->SkillEffectStacks.end() && !stack->second.empty())
+	{
+		expected = stack->second.back().Operation == SkillEffectStackOperation::Grant;
+	}
+	const bool current = this->GetRuntime(skillId) != nullptr;
+	if (expected == current)
+	{
+		return;
+	}
+	if (expected)
+	{
+		if (SkillTypeData* data = SkillTypeRegistry::Get(skillId))
+		{
+			this->GrantSkill(data->ID);
+		}
+	}
+	else
+	{
+		this->RevokeSkill(skillId);
+	}
+}
+
+void SkillStatus::RecomputeCommandSetEffectStack(const std::string& commandSet)
+{
+	const auto stack = this->CommandSetEffectStacks.find(commandSet);
+	const bool hasTemporaryGrant = stack != this->CommandSetEffectStacks.end()
+		&& !stack->second.empty();
+	const bool expectedDynamic = hasTemporaryGrant && !this->HasBaseCommandSet(commandSet);
+	const bool currentDynamic = std::find(this->GrantedCommandSets.begin(),
+		this->GrantedCommandSets.end(), commandSet) != this->GrantedCommandSets.end();
+	if (expectedDynamic == currentDynamic)
+	{
+		return;
+	}
+	if (expectedDynamic)
+	{
+		this->GrantCommandSet(commandSet);
+	}
+	else
+	{
+		this->RevokeCommandSet(commandSet);
+	}
+}
+
+void SkillStatus::PushSkillEffectGrant(const std::string& ownerInstanceId, uint64_t skillId, bool remove)
+{
+	if (ownerInstanceId.empty() || skillId == 0)
+	{
+		return;
+	}
+	SkillEffectStackEntry entry{};
+	entry.OwnerInstanceId = ownerInstanceId;
+	entry.Sequence = this->NextEffectStackSequence++;
+	entry.SkillId = skillId;
+	entry.Operation = remove ? SkillEffectStackOperation::Remove : SkillEffectStackOperation::Grant;
+	this->SkillEffectStacks[skillId].push_back(std::move(entry));
+	this->RecomputeSkillEffectStack(skillId);
+}
+
+void SkillStatus::PushCommandSetEffectGrant(const std::string& ownerInstanceId, const std::string& commandSet)
+{
+	const std::string key = uppercase(commandSet);
+	if (ownerInstanceId.empty() || key.empty())
+	{
+		return;
+	}
+	CommandSetEffectStackEntry entry{};
+	entry.OwnerInstanceId = ownerInstanceId;
+	entry.Sequence = this->NextEffectStackSequence++;
+	entry.CommandSet = key;
+	this->CommandSetEffectStacks[key].push_back(std::move(entry));
+	this->RecomputeCommandSetEffectStack(key);
+}
+
+void SkillStatus::RemoveSkillEffectOperations(const std::string& ownerInstanceId)
+{
+	if (ownerInstanceId.empty())
+	{
+		return;
+	}
+	std::vector<uint64_t> affectedSkills{};
+	for (auto it = this->SkillEffectStacks.begin(); it != this->SkillEffectStacks.end();)
+	{
+		auto& entries = it->second;
+		const size_t oldSize = entries.size();
+		entries.erase(std::remove_if(entries.begin(), entries.end(),
+			[&](const SkillEffectStackEntry& entry)
+			{
+				return entry.OwnerInstanceId == ownerInstanceId;
+			}), entries.end());
+		if (entries.size() != oldSize)
+		{
+			affectedSkills.push_back(it->first);
+		}
+		it = entries.empty() ? this->SkillEffectStacks.erase(it) : std::next(it);
+	}
+	std::vector<std::string> affectedCommandSets{};
+	for (auto it = this->CommandSetEffectStacks.begin(); it != this->CommandSetEffectStacks.end();)
+	{
+		auto& entries = it->second;
+		const size_t oldSize = entries.size();
+		entries.erase(std::remove_if(entries.begin(), entries.end(),
+			[&](const CommandSetEffectStackEntry& entry)
+			{
+				return entry.OwnerInstanceId == ownerInstanceId;
+			}), entries.end());
+		if (entries.size() != oldSize)
+		{
+			affectedCommandSets.push_back(it->first);
+		}
+		it = entries.empty() ? this->CommandSetEffectStacks.erase(it) : std::next(it);
+	}
+	for (uint64_t skillId : affectedSkills)
+	{
+		this->RecomputeSkillEffectStack(skillId);
+	}
+	for (const std::string& commandSet : affectedCommandSets)
+	{
+		this->RecomputeCommandSetEffectStack(commandSet);
+	}
 }
 
 void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
@@ -2155,6 +2390,7 @@ void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
 			this->ReportUiChange(skillId, kind, oldValue, newValue, "set-cooldown");
 		}
 	}
+	this->RefreshLimboTimerWatcher();
 }
 
 void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
@@ -2186,6 +2422,7 @@ void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
 				oldValue, newValue, "set-charges");
 		}
 	}
+	this->RefreshLimboTimerWatcher();
 }
 
 std::vector<std::string> SkillStatus::GetGrantedCommandSets() const
@@ -2642,8 +2879,8 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 		if (!cond.WithoutAttachEffects.empty()) result = result || NonePresent(cond.WithoutAttachEffects, names);
 		if (!cond.WithMarks.empty()) result = result || AllPresent(cond.WithMarks, marks);
 		if (!cond.WithoutMarks.empty()) result = result || NonePresent(cond.WithoutMarks, marks);
-		if (cond.BelowVeteran && rank >= 0 && rank > static_cast<int>(Rank::Veteran)) result = true;
-		if (cond.BelowElite && rank >= 0 && rank > static_cast<int>(Rank::Elite)) result = true;
+		if (cond.BelowVeteran && rank >= 0 && rank < static_cast<int>(Rank::Veteran)) result = true;
+		if (cond.BelowElite && rank >= 0 && rank < static_cast<int>(Rank::Elite)) result = true;
 		return result;
 	};
 
@@ -2974,7 +3211,7 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 					{
 						failed->UnInit();
 					}
-				}))
+				}, this->pTechno))
 			{
 				// No queue entry: do not consume Ready without a placement.
 			}

@@ -1,12 +1,10 @@
 #pragma once
 
 #include <string>
-#include <vector>
 
 #include <TechnoClass.h>
 
 #include "../EffectScript.h"
-#include <Ext/Skill/SkillRuntime.h>
 #include "SkillData.h"
 
 class SkillEffect : public EffectScript
@@ -20,7 +18,9 @@ public:
 	template <typename T>
 	bool Serialize(T& stream)
 	{
-		return stream.Success();
+		return stream
+			.Process(this->_count)
+			.Success();
 	}
 
 	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
@@ -35,27 +35,5 @@ public:
 	}
 
 private:
-	struct ValueSnapshot
-	{
-		uint64_t SkillId = 0;
-		bool Existed = false;
-		SkillRuntime Runtime{};
-	};
-
-	struct GrantSnapshot
-	{
-		uint64_t SkillId = 0;
-		bool Existed = false;
-		SkillRuntime Runtime{};
-	};
-
-	std::vector<ValueSnapshot> CooldownSnapshots{};
-	std::vector<ValueSnapshot> ChargeSnapshots{};
-	std::vector<GrantSnapshot> GrantSnapshots{};
-	std::vector<GrantSnapshot> RemoveSnapshots{};
-	std::vector<std::string> AddedCommandSets{};
-	std::vector<std::string> AddedTechs{};
-	std::vector<std::string> RemovedTechs{};
-
-	void Revert();
+	int _count = 0;
 };

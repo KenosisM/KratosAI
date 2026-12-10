@@ -1464,7 +1464,8 @@ DEFINE_HOOK(0x6FA145, TechnoClass_Update_RankChanged, 0x6)
 	pThis->CurrentRanking = static_cast<Rank>(newRank);
 	if (oldRank != static_cast<int>(Rank::Invalid) && oldRank != newRank)
 	{
-		SkillUIManager::NotifyUnitAvailabilityChanged(pThis);
+		SkillUIManager::NotifyUnitAvailabilityChanged(pThis,
+			SkillAvailabilityChangeReason::Veterancy);
 	}
 	return 0x6FA14B;
 }

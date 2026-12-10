@@ -11,7 +11,7 @@
 #include <Ext/Common/SyncEventManager.h>
 
 /// <summary>
-/// UI 触发的技能施法。一条命令一个施法者；v1 只处理 Self 目标。
+/// UI 触发的技能施法与生产命令。按包携带多个施法者，支持 Self、Cell、Object 目标。
 /// </summary>
 namespace SkillCommandEvent
 {
