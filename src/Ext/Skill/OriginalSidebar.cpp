@@ -108,9 +108,9 @@ namespace OriginalSidebar
 			{
 				const RectangleStruct sidebar = DSurface::SidebarBounds();
 				Tabs[panelTab].Rect = {
-					sidebar.X + 22,
+					sidebar.X + 20,
 					sidebar.Y + 69,
-					120, VisibleRows() * 48 };
+					120, VisibleRows() * 50 };
 			}
 			if (panel.Bar)
 			{
@@ -148,7 +148,7 @@ namespace OriginalSidebar
 					const int column = i % 2;
 					const RectangleStruct& tabRect = Tabs[tabIndex].Rect;
 					button->X = tabRect.X + column * 60 + (column > 0 ? 4 : 0);
-					button->Y = tabRect.Y + row * 48;
+					button->Y = tabRect.Y + row * 50;
 					button->LayoutVisible = true;
 					if (!button->InGScreen)
 					{

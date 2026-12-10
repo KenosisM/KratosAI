@@ -184,3 +184,25 @@ ScrollActiveTab() 更新 TopRow 并 RefreshLayout()
 ```text
 0x77798D（4 字节，Syringe 5 字节 JMP 会覆盖下一条指令）
 再引入第二套 TopRow / strip.TopRowIndex 同步
+
+
+## 11. 2026-12-10 侧栏布局参数（已验证）
+
+用户确认布局通过。
+
+```text
+OriginX = SidebarBounds.X + 20
+OriginY = SidebarBounds.Y + 69
+RowStep = 50
+Rect.Height = VisibleRows() * 50
+VisibleRows = clamp((SidebarBounds.Height - 110) / 50, 1, 30)
+```
+
+列：
+
+```text
+X = OriginX + column * 60 + (column > 0 ? 4 : 0)
+Y = OriginY + row * 50
+```
+
+滚轮已通过，`TopRow` 唯一状态在 `TabState`。
