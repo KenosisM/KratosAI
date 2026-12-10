@@ -25,6 +25,8 @@ namespace OriginalSidebar
 	struct TabState
 	{
 		bool Active = false;
+		RectangleStruct Rect{};
+		int TopRow = 0;
 		std::vector<Slot> Slots{};
 	};
 

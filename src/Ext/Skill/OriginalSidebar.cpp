@@ -98,23 +98,26 @@ namespace OriginalSidebar
 			{
 				continue;
 			}
-			constexpr int NativeGridOffsetY = 160;
-			const int offsetX = DSurface::Sidebar ? DSurface::SidebarBounds().X : 0;
-			const int offsetY = DSurface::Sidebar ? DSurface::SidebarBounds().Y : 0;
 			if (panel.Bar && !panel.Bar->InGScreen)
 			{
 				panel.Bar->InGScreen = GScreenClass::Instance->AddButton(panel.Bar);
 			}
+			const int panelTab = ResolveTab(group, nullptr);
+			StripClass& firstStrip = SidebarClass::Instance->Tabs[panelTab];
+			if (Tabs[panelTab].Rect.Width <= 0)
+			{
+				Tabs[panelTab].Rect = {
+					firstStrip.Location.X,
+					firstStrip.Location.Y,
+					120, VisibleRows(firstStrip) * 48 };
+			}
 			if (panel.Bar)
 			{
-				StripClass& firstStrip = SidebarClass::Instance->Tabs[ResolveTab(group, nullptr)];
 				panel.Bar->SidebarSurface = true;
-				panel.Bar->SurfaceOffsetX = offsetX;
-				panel.Bar->SurfaceOffsetY = offsetY;
-				panel.Bar->X = firstStrip.Location.X;
-				panel.Bar->Y = firstStrip.Location.Y + NativeGridOffsetY;
-				panel.Bar->Width = 120;
-				panel.Bar->Height = VisibleRows(firstStrip) * 48;
+				panel.Bar->X = Tabs[panelTab].Rect.X;
+				panel.Bar->Y = Tabs[panelTab].Rect.Y;
+				panel.Bar->Width = Tabs[panelTab].Rect.Width;
+				panel.Bar->Height = Tabs[panelTab].Rect.Height;
 			}
 			for (SkillButton* button : panel.Buttons)
 			{
@@ -143,11 +146,10 @@ namespace OriginalSidebar
 						break;
 					}
 					button->SidebarSurface = true;
-					button->SurfaceOffsetX = offsetX;
-					button->SurfaceOffsetY = offsetY;
 					const int column = i % 2;
-					button->X = strip.Location.X + column * 60 + (column > 0 ? 4 : 0);
-					button->Y = strip.Location.Y + NativeGridOffsetY + row * 48;
+					const RectangleStruct& tabRect = Tabs[tabIndex].Rect;
+					button->X = tabRect.X + column * 60 + (column > 0 ? 4 : 0);
+					button->Y = tabRect.Y + row * 48;
 					button->LayoutVisible = true;
 					if (!button->InGScreen)
 					{

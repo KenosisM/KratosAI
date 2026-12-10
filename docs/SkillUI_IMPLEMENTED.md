@@ -1,0 +1,156 @@
+﻿# 技能 UI 已实现能力清单
+
+> 规则：任何技能 UI/交互/tooltip 改动前必须先读本文件。
+> 任何验证通过的新能力，必须在同一轮立刻登记到本文件，否则视为未完成。
+> 同一能力已存在时，禁止新写并行实现；只能复用或删除旧实现。
+
+## 1. 数据与注册
+
+| 能力 | 唯一实现 | 证据 |
+| --- | --- | --- |
+| CommandSet / CommandButton 解析 | `CommandUI.cpp` `CommandSetRegistry` / `CommandButtonData` | `UI.Action`、`UI.Skill`、`UI.Icon`、`UI.SlotN`、`UI.Group`、`UI.OriginalTab` |
+| 技能定义解析 | `SkillTypeData.cpp` `SkillTypeRegistry` | `Skill.*` 全字段 |
+| 分组配置 | `CommandUI.cpp` `SkillGroupRegistry` | `[Group] UI.OverrideOriginal/UI.OriginalTab` |
+| 技能状态/生产/充能 | `SkillStatus.cpp` | `StartProduction`、`CanPay`、`Pay`、`GetProduction*` |
+
+## 2. 面板与布局
+
+| 能力 | 唯一实现 | 证据 |
+| --- | --- | --- |
+| 面板集合 | `SkillUIManager::Panels/ActivePanels` | `GetPanels()` |
+| 面板结构 | `SkillPanel`（Bar+Buttons+Group+Subject） | `SkillUI.h` |
+| 全局/选中面板 | `ApplyGroups` / `RebuildActivePanels` | 现有 |
+| 图标加载 | `SkillButton::EnsureIcon` | `SkillUI.cpp` |
+| 按钮绘制 | `SkillButton::Draw` | 图标、黄框、数量、充能、冷却、生产状态 |
+| Bar 绘制 | `SkillBar::Draw` | 2 列、按钮列表 |
+| 锚点/堆叠/优先级 | `SkillPanel` / `ButtonPreset` / `GroupPreset` | 现有 |
+| tab 可见性 | `OriginalSidebar::LayoutPanels` 中 `tabIndex == ActiveTabIndex` | `c527d5d` |
+
+## 3. Hover 与 Tooltip（已存在，禁止重造）
+
+| 能力 | 唯一实现 | 证据 |
+| --- | --- | --- |
+| 按钮 hover 状态 | `SkillButton::OnMouseEnter/OnMouseLeave` | 设置/清除 `SkillUIManager::CurrentButton` |
+| hover 回退扫描 | `SkillUIManager::RefreshHoverButton` | `WWMouseClass::GetCoords` 扫按钮 |
+| tooltip 文本 | `SkillButton::GetTooltipText` | `UI.UIName` CSF -> `UI.Text` -> 技能名 |
+| 自定义面板 tooltip | `SkillUIHook.cpp` `0x4AE51E DisplayClass_GetToolTip_SkillUI` | 读 `CurrentButton`，返回文本 |
+| tooltip 延迟 | `SkillButton::OnMouseEnter/Leave` 的 `CCToolTip` `SaveTimerDelay/SetTimerDelay(0)` | 现有 |
+| tooltip 黄框 | `SkillButton::Draw` 中 `CurrentButton == this` | 黄色 `RGB(240,220,120)` |
+
+**结论：技能本身已有完整的 hover + tooltip 文本 + tooltip 集成。侧栏要做的不是新建 tooltip，而是让侧栏 hover 正确设置 `CurrentButton`。**
+
+## 4. 点击与施法
+
+| 能力 | 唯一实现 | 证据 |
+| --- | --- | --- |
+| 左键技能 | `SkillButton::Action` -> `SkillUIManager::OnButtonClick` | 现有 |
+| 右键技能 | `SkillButton::Action` -> `OnButtonRightClick` | 现有 |
+| 目标点击 | `SkillUIHook.cpp` `0x692419` | 目标选择/吞点击 |
+| 原生侧栏点击桥 | `OriginalSidebar.cpp` `0x6AAD23` | 当前可工作，但依赖 Cameo slot |
+| 技能生产确认 | `SkillUIManager::OnButtonClick` / `ProductionReadySelect` | 现有 |
+
+## 5. 原版侧栏适配（Cameo 耦合）
+
+| 能力 | 实现 | 状态 |
+| --- | --- | --- |
+| 技能 -> tab/slot 映射 | `OriginalSidebar::Rebuild` / `Tabs` / `SlotAt` | 可复用 |
+| Cameo 绘制跳过 | `0x6A9692` | 可保留 |
+| 侧栏后绘制 | `0x6A6E98` | 可复用（只作绘制时机） |
+| 原生 Cameo 点击 | `0x6AAD23` | 耦合；最终要移除 |
+| 原生 tooltip 索引 | `0x6A92E8` | 耦合；当前失败 |
+| 原生 DrawText 覆盖 | `0x478E30` | 耦合；当前失败 |
+| 原生 tab/scroll | `SidebarClass` | 未验证移除 Cameo 后是否存活 |
+| 布局几何 | `LayoutPanels` 用 `StripClass.Location/Bounds/TopRowIndex` | 耦合，待替换 |
+
+## 6. 已知重复实现（必须收口）
+
+```text
+hover：
+  SkillButton::OnMouseEnter/Leave
+  SkillUIManager::RefreshHoverButton
+  OriginalSidebar::UpdateHover
+
+tooltip：
+  DisplayClass_GetToolTip_SkillUI
+  0x6A92E8 + 0x478E30
+  CCToolTip Add / Bounds
+
+click：
+  SkillButton::Action
+  0x6AAD23 relay
+  0x692419 HandleClick
+
+坐标：
+  SkillButton::Draw 的 SurfaceOffset
+  LayoutPanels 的 160 / SidebarOffset
+```
+
+## 7. 禁止重造清单
+
+```text
+不要新写 tooltip 文本生成
+不要新写 hover 状态
+不要新写技能点击 Action
+不要新写图标加载
+不要新写技能生产/充能/冷却
+不要用第二套 Rect/Offset 表达同一个按钮位置
+```
+
+## 8. 当前未验证事实
+
+```text
+CCToolTip::Draw/DrawText 的完整契约
+0x478E10 / 0x724B80 的 CurrentToolTip 所有权
+GScreen 对 SkillButton 的 hover 派发顺序
+移除 AddCameo 后原生 tab/scroll 是否仍存在
+```
+
+验证这些之前，不允许新增 hook 或坐标补丁。
+
+
+## 9. 2026-12-10 侧栏坐标实测（已验证）
+
+用户确认：按钮、黄框、tooltip、点击全部对齐。
+
+实测事实：
+
+```text
+SidebarClass::Instance = 0x87F7E8（对象本身，不是指针）
+Tabs[0] = SidebarClass + 0x1540
+AllowedToDraw = +0x20
+Location.X = +0x24
+Location.Y = +0x28
+```
+
+```text
+1366x768:
+  SidebarBounds = {1198,158,168,610}
+  Location      = {1220,227}
+1600x900:
+  SidebarBounds = {1432,158,168,742}
+  Location      = {1454,227}
+```
+
+```text
+DSurface::Sidebar = 168 x 屏幕高度（1600x900 时 168x900）
+```
+
+绘制与交互的坐标域：
+
+```text
+SkillButton::Draw:
+  drawX = X - SidebarBounds.X
+  drawY = Y
+
+GadgetClass::Clicked / GScreen:
+  hitX = X
+  hitY = Y
+```
+
+不得再引入：
+
+```text
+NativeGridOffsetY / +160
+Draw 再减 SidebarBounds.Y
+Draw 直接使用屏幕 X
+```

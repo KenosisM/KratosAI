@@ -1645,8 +1645,12 @@ static SHPStruct* LoadedPanelDarken(CommandSetData* set)
 
 bool SkillButton::Draw(bool forced)
 {
-	const int drawX = this->X - this->SurfaceOffsetX;
-	const int drawY = this->Y - this->SurfaceOffsetY;
+	const int drawX = this->SidebarSurface
+		? this->X - DSurface::SidebarBounds().X
+		: this->X - this->SurfaceOffsetX;
+	const int drawY = this->SidebarSurface
+		? this->Y
+		: this->Y - this->SurfaceOffsetY;
 	if (!this->LayoutVisible)
 	{
 		return false;
@@ -2077,8 +2081,12 @@ bool SkillBar::Draw(bool forced)
 				this->Disabled, this->InGScreen, SkillUIManager::Instance.Visible);
 		}
 	}
-	const int drawX = this->X - this->SurfaceOffsetX;
-	const int drawY = this->Y - this->SurfaceOffsetY;
+	const int drawX = this->SidebarSurface
+		? this->X - DSurface::SidebarBounds().X
+		: this->X - this->SurfaceOffsetX;
+	const int drawY = this->SidebarSurface
+		? this->Y
+		: this->Y - this->SurfaceOffsetY;
 	if (this->Panel && !this->Panel->Global
 		&& !SkillUIManager::Instance.DisplayedGroup.empty()
 		&& this->Panel->Group != SkillUIManager::Instance.DisplayedGroup)
