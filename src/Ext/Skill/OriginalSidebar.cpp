@@ -7,6 +7,7 @@
 #include <Surface.h>
 #include <WWMouseClass.h>
 #include <ToolTipManager.h>
+#include <CCToolTip.h>
 
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillUI.h>
@@ -15,7 +16,6 @@
 
 namespace OriginalSidebar
 {
-	static SkillButton* NativeTooltipButton = nullptr;
 
 	namespace
 	{
@@ -157,6 +157,7 @@ namespace OriginalSidebar
 				}
 			}
 		}
+
 	}
 
 	namespace
@@ -444,6 +445,28 @@ namespace OriginalSidebar
 	}
 }
 
+void OriginalSidebar::SyncSkillTooltip()
+	{
+		CCToolTip* toolTip = CCToolTip::Instance;
+		if (!toolTip)
+		{
+			return;
+		}
+		static ToolTip tip{};
+		SkillButton* current = SkillUIManager::Instance.CurrentButton;
+		if (!current || !current->Button)
+		{
+			toolTip->CurrentToolTip = nullptr;
+			return;
+		}
+		tip.GadgetID = 500;
+		tip.Bounds = { current->X, current->Y, current->Width, current->Height };
+		tip.Text = nullptr;
+		tip.field_18 = false;
+		toolTip->CurrentToolTip = &tip;
+		toolTip->Process();
+	}
+
 DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 {
 	if (!OriginalSidebar::TakeoverActive())
@@ -456,6 +479,7 @@ DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 		lastActiveTab = SidebarClass::Instance->ActiveTabIndex;
 		OriginalSidebar::RefreshLayout();
 	}
+	OriginalSidebar::SyncSkillTooltip();
 	for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 	{
 		if (panel.Bar && panel.Bar->SidebarSurface)
@@ -492,43 +516,6 @@ DEFINE_HOOK(0x6A9692, OriginalSidebar_SkipNativeCameoDraw, 0xE)
 		return 0;
 	}
 	return 0x6AA01C;
-}
-
-DEFINE_HOOK(0x6A92E8, OriginalSidebar_NativeTooltipIndex, 0x9)
-{
-	if (!OriginalSidebar::TakeoverActive() || !SidebarClass::Instance)
-	{
-		OriginalSidebar::NativeTooltipButton = nullptr;
-		return 0;
-	}
-	const int visibleSlot = static_cast<int>(R->EDX());
-	OriginalSidebar::Slot* slot = OriginalSidebar::SlotAt(
-		SidebarClass::Instance->ActiveTabIndex, visibleSlot);
-	OriginalSidebar::NativeTooltipButton = slot ? slot->Button : nullptr;
-	SkillUIManager::Instance.CurrentButton = OriginalSidebar::NativeTooltipButton;
-	return 0;
-}
-
-DEFINE_HOOK(0x478E30, OriginalSidebar_OverrideDrawText, 0x7)
-{
-	if (!OriginalSidebar::TakeoverActive())
-	{
-		return 0;
-	}
-	ToolTipManagerData* data = R->Stack<ToolTipManagerData*>(0x4);
-	SkillButton* button = OriginalSidebar::NativeTooltipButton;
-	OriginalSidebar::NativeTooltipButton = nullptr;
-	if (!data || !button || !button->Button)
-	{
-		return 0;
-	}
-	const wchar_t* text = button->GetTooltipText();
-	if (!text || !*text)
-	{
-		return 0;
-	}
-	wcsncpy_s(data->HelpText, 0x100, text, _TRUNCATE);
-	return 0;
 }
 
 DEFINE_HOOK(0x777991, OriginalSidebar_WheelScroll, 0x7)

@@ -338,3 +338,36 @@ StartProduction.TotalCost
 CanPay
 Pay
 ```
+
+
+## 17. 2026-12-10 技能 tooltip 标准 CCToolTip 路径（已验证）
+
+用户确认通过。
+
+唯一实现：
+
+```text
+每帧 DrawAfterNativeFooter -> SyncSkillTooltip()
+  CurrentButton -> 静态 ToolTip{ ID=500, Text=nullptr, Bounds=按钮 }
+  CCToolTip::CurrentToolTip = &tip
+  CCToolTip::Process()
+    -> Text=null -> GetToolTipText(500)
+    -> 0x640450 -> 0x658770 -> 0x4AE4F0 -> 0x4AE51E
+    -> CurrentButton->GetTooltipText()
+```
+
+删除：
+
+```text
+0x6A92E8
+0x478E30
+NativeTooltipButton
+LayoutPanels 里的 CCToolTip Add
+```
+
+重点：
+
+```text
+CCToolTip 条目不能在 LayoutPanels 注册（低频，hover 不触发）
+Cameo 栏 Draw(true) 会跳过 Process，必须在这里显式 CurrentToolTip + Process
+```
