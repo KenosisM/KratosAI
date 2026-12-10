@@ -499,21 +499,18 @@ SkillTypeData* SkillTypeRegistry::GetOrRegister(const std::string& id)
 	auto collision = _skills.find(skillId);
 	if (collision != _skills.end())
 	{
-		_invalidIds.insert(canonical);
 		return nullptr;
 	}
 
 	SkillTypeData data{};
 	if (!ReadSkill(id, skillId, data))
 	{
-		_invalidIds.insert(canonical);
 		return nullptr;
 	}
 
 	auto [inserted, ok] = _skills.emplace(skillId, std::move(data));
 	if (!ok)
 	{
-		_invalidIds.insert(canonical);
 		return nullptr;
 	}
 

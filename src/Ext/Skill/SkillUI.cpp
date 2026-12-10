@@ -3612,6 +3612,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		return false;
 	}
 
+	this->RegisterPanelSubscriptions(panel);
 	return !panel.Buttons.empty();
 }
 
@@ -4859,20 +4860,13 @@ bool SkillUIManager::UnitUsesVeterancyConditions(TechnoClass* unit) const
 void SkillUIManager::NotifyUnitAvailabilityChanged(TechnoClass* unit,
 	SkillAvailabilityChangeReason reason)
 {
+	(void)reason;
 	if (!unit)
 	{
 		return;
 	}
-	if (reason == SkillAvailabilityChangeReason::AttachEffect
-		&& !SkillUIManager::Instance.UnitUsesAttachConditions(unit))
-	{
-		return;
-	}
-	if (reason == SkillAvailabilityChangeReason::Veterancy
-		&& !SkillUIManager::Instance.UnitUsesVeterancyConditions(unit))
-	{
-		return;
-	}
+	// Availability is a state transition of the unit's granted panels, not a
+	// deferred report: rebuild its local/global groups immediately.
 	SkillUIManager::Instance.RefreshGlobalForUnit(unit);
 	SkillUIManager::Instance.RefreshLocalForUnit(unit);
 }

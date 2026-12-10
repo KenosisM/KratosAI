@@ -98,14 +98,12 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	trim(section);
 	if (section.empty())
 	{
-		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
 	INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
 	if (!reader)
 	{
-		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
@@ -116,7 +114,6 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 			&& !linked->GetUnparsed("UI.Slot1", probe)
 			&& !linked->GetUnparsed("UI.Layout", probe)))
 	{
-		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
@@ -161,7 +158,6 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	auto [inserted, ok] = _sets.emplace(canonical, std::move(data));
 	if (!ok)
 	{
-		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
@@ -191,14 +187,12 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	trim(section);
 	if (section.empty())
 	{
-		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
 	INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
 	if (!reader)
 	{
-		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
@@ -210,7 +204,6 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 		&& !reader->TryGet<std::string>("UI.UIName", probe)
 		&& !reader->TryGet<std::string>("UI.Text", probe))
 	{
-		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
@@ -250,7 +243,6 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	auto [inserted, ok] = _buttons.emplace(canonical, std::move(data));
 	if (!ok)
 	{
-		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 

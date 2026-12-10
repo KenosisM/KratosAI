@@ -825,7 +825,12 @@ void SkillStatus::OnRemove()
 
 void SkillStatus::Clean()
 {
-	SkillUiReport::LimboTimerWatchers.erase(this->pTechno);
+	// Clean runs from ComponentPool::Acquire before _extData is attached.
+	// pTechno is a property that dereferences _extData, so it must be guarded.
+	if (this->_extData)
+	{
+		SkillUiReport::LimboTimerWatchers.erase(this->pTechno);
+	}
 	this->InvalidateWorkCache();
 	TechnoScript::Clean();
 	this->CancelPendingCast(false);
@@ -2275,7 +2280,8 @@ void SkillStatus::RecomputeSkillEffectStack(uint64_t skillId)
 
 void SkillStatus::RecomputeCommandSetEffectStack(const std::string& commandSet)
 {
-	const auto stack = this->CommandSetEffectStacks.find(commandSet);
+	const std::string key = uppercase(commandSet);
+	const auto stack = this->CommandSetEffectStacks.find(key);
 	const bool hasTemporaryGrant = stack != this->CommandSetEffectStacks.end()
 		&& !stack->second.empty();
 	const bool expectedDynamic = hasTemporaryGrant && !this->HasBaseCommandSet(commandSet);
@@ -2312,17 +2318,21 @@ void SkillStatus::PushSkillEffectGrant(const std::string& ownerInstanceId, uint6
 
 void SkillStatus::PushCommandSetEffectGrant(const std::string& ownerInstanceId, const std::string& commandSet)
 {
-	const std::string key = uppercase(commandSet);
-	if (ownerInstanceId.empty() || key.empty())
+	if (ownerInstanceId.empty() || commandSet.empty())
 	{
 		return;
 	}
+	// The stack key is case-insensitive, but the command set ID passed to
+	// Grant/Revoke must keep the INI section's original spelling.
+	CommandSetData* data = CommandSetRegistry::GetOrRegister(commandSet);
+	const std::string actual = data ? data->ID : commandSet;
+	const std::string key = uppercase(actual);
 	CommandSetEffectStackEntry entry{};
 	entry.OwnerInstanceId = ownerInstanceId;
 	entry.Sequence = this->NextEffectStackSequence++;
-	entry.CommandSet = key;
+	entry.CommandSet = actual;
 	this->CommandSetEffectStacks[key].push_back(std::move(entry));
-	this->RecomputeCommandSetEffectStack(key);
+	this->RecomputeCommandSetEffectStack(actual);
 }
 
 void SkillStatus::RemoveSkillEffectOperations(const std::string& ownerInstanceId)
@@ -2347,20 +2357,22 @@ void SkillStatus::RemoveSkillEffectOperations(const std::string& ownerInstanceId
 		}
 		it = entries.empty() ? this->SkillEffectStacks.erase(it) : std::next(it);
 	}
-	std::vector<std::string> affectedCommandSets{};
+	std::set<std::string> affectedCommandSets{};
 	for (auto it = this->CommandSetEffectStacks.begin(); it != this->CommandSetEffectStacks.end();)
 	{
 		auto& entries = it->second;
-		const size_t oldSize = entries.size();
+		for (const CommandSetEffectStackEntry& entry : entries)
+		{
+			if (entry.OwnerInstanceId == ownerInstanceId && !entry.CommandSet.empty())
+			{
+				affectedCommandSets.insert(entry.CommandSet);
+			}
+		}
 		entries.erase(std::remove_if(entries.begin(), entries.end(),
 			[&](const CommandSetEffectStackEntry& entry)
 			{
 				return entry.OwnerInstanceId == ownerInstanceId;
 			}), entries.end());
-		if (entries.size() != oldSize)
-		{
-			affectedCommandSets.push_back(it->first);
-		}
 		it = entries.empty() ? this->CommandSetEffectStacks.erase(it) : std::next(it);
 	}
 	for (uint64_t skillId : affectedSkills)
