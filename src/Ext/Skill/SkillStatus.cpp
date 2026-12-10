@@ -1629,6 +1629,13 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 
 		return false;
 	}
+	for (const CellStruct& footprintCell : preview.Cells)
+	{
+		if (!IsLandAllowed(data, footprintCell))
+		{
+			return false;
+		}
+	}
 
 	// Actual placement is GiftBox PutBuilding; units are moved by ClearFoundation.
 	CellStruct previewAnchor = pCell->MapCoords;
@@ -1649,7 +1656,7 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(building))
 		{
 			ae->Attach(data->ProductionAttachEffects, {}, false,
-				this->pTechno, this->pTechno->Owner);
+				this->pTechno, this->pTechno->Owner, CoordStruct::Empty, -1, false, data->Id);
 		}
 	}
 
@@ -2513,6 +2520,143 @@ bool SkillStatus::CheckPreconditions(const SkillTypeData* data)
 	return this->CheckRequirements(data->RequireAE, data->RequireMark, data->RequireMode);
 }
 
+bool SkillStatus::CheckPrerequisites(
+	const std::vector<std::vector<std::string>>& lists,
+	const std::vector<std::string>& overrides,
+	const std::vector<std::string>& negatives)
+{
+	if (!this->pTechno || !this->pTechno->Owner)
+	{
+		return false;
+	}
+	HouseClass* house = this->pTechno->Owner;
+	if (lists.empty() && overrides.empty() && negatives.empty())
+	{
+		return true;
+	}
+	RulesClass* rules = RulesClass::Instance;
+	if (!rules)
+	{
+		return false;
+	}
+	auto ownsSpecific = [&](BuildingTypeClass* type) -> bool
+	{
+		if (!type || !house)
+		{
+			return false;
+		}
+		if (type->PowersUpBuilding[0])
+		{
+			BuildingTypeClass* core = BuildingTypeClass::Find(type->PowersUpBuilding);
+			if (!core || house->CountOwnedNow(core) <= 0)
+			{
+				return false;
+			}
+			for (BuildingClass* building : house->Buildings)
+			{
+				if (!building || building->Type != core)
+				{
+					continue;
+				}
+				for (BuildingTypeClass* upgrade : building->Upgrades)
+				{
+					if (upgrade == type)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+		return house->CountOwnedNow(type) > 0;
+	};
+	auto ownsGeneric = [&](int generic) -> bool
+	{
+		const TypeList<int>* types = nullptr;
+		switch (generic)
+		{
+		case -1: types = &rules->PrerequisitePower; break;
+		case -2: types = &rules->PrerequisiteFactory; break;
+		case -3: types = &rules->PrerequisiteBarracks; break;
+		case -4: types = &rules->PrerequisiteRadar; break;
+		case -5: types = &rules->PrerequisiteTech; break;
+		case -6: types = &rules->PrerequisiteProc; break;
+		default: return false;
+		}
+		if (types)
+		{
+			for (int index : *types)
+			{
+				if (index >= 0 && index < BuildingTypeClass::Array->Count
+					&& ownsSpecific(BuildingTypeClass::Array->Items[index]))
+				{
+					return true;
+				}
+			}
+		}
+		if (generic == -6 && rules->PrerequisiteProcAlternate
+			&& house->CountOwnedNow(rules->PrerequisiteProcAlternate) > 0)
+		{
+			return true;
+		}
+		return false;
+	};
+	auto ownsName = [&](const std::string& name) -> bool
+	{
+		const std::string key = uppercase(name);
+		if (BuildingTypeClass* type = BuildingTypeClass::Find(key.c_str()))
+		{
+			return ownsSpecific(type);
+		}
+		static const std::map<std::string, int> generics{
+			{"POWER", -1}, {"FACTORY", -2}, {"BARRACKS", -3},
+			{"RADAR", -4}, {"TECH", -5}, {"PROC", -6}};
+		auto it = generics.find(key);
+		return it != generics.end() && ownsGeneric(it->second);
+	};
+	auto ownsAny = [&](const std::vector<std::string>& items) -> bool
+	{
+		for (const std::string& item : items)
+		{
+			if (ownsName(item))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	// Same order as Ares: Negative forbids first, Override bypasses the lists.
+	if (ownsAny(negatives))
+	{
+		return false;
+	}
+	if (ownsAny(overrides))
+	{
+		return true;
+	}
+	if (lists.empty())
+	{
+		return true;
+	}
+	for (const auto& list : lists)
+	{
+		bool all = true;
+		for (const std::string& item : list)
+		{
+			if (!ownsName(item))
+			{
+				all = false;
+				break;
+			}
+		}
+		if (all)
+		{
+			return true;
+		}
+	}
+	return false;
+}
 bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int availableMoney)
 {
 	if (!data || !this->pTechno)
@@ -2778,6 +2922,11 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 	if (!data || !this->pTechno || !this->pTechno->Owner)
 	{
 		return data ? data->DefaultAvailability : SkillAvailability::Available;
+	}
+	if (!this->CheckPrerequisites(data->PrerequisiteLists,
+		data->PrerequisiteOverrides, data->PrerequisiteNegatives))
+	{
+		return SkillAvailability::Hide;
 	}
 
 	HouseClass* house = this->pTechno->Owner;
@@ -3118,6 +3267,13 @@ bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
 		{
 			return false;
 		}
+		for (const CellStruct& footprintCell : preview.Cells)
+		{
+			if (!IsLandAllowed(data, footprintCell))
+			{
+				return false;
+			}
+		}
 		if (!preview.TerrainOrOverlayCells.empty()
 			|| (!data->Cast.KillOccupying && !preview.BuildingCells.empty()))
 		{
@@ -3171,6 +3327,13 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		{
 			return;
 		}
+		for (const CellStruct& footprintCell : preview.Cells)
+		{
+			if (!IsLandAllowed(data, footprintCell))
+			{
+				return;
+			}
+		}
 		if (!preview.TerrainOrOverlayCells.empty()
 			|| (!killOccupying && !preview.BuildingCells.empty()))
 		{
@@ -3200,7 +3363,7 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(spawned))
 		{
 			ae->Attach(attachEffects, {}, false,
-				this->pTechno, this->pTechno->Owner);
+				this->pTechno, this->pTechno->Owner, CoordStruct::Empty, -1, false, data->Id);
 		}
 	}
 
@@ -3682,7 +3845,8 @@ void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector
 	{
 		if (AttachEffect* ae = GetAEManager<TechnoExt>(aeTarget))
 		{
-			ae->Attach(effects, {}, false, this->pTechno, this->pTechno->Owner);
+			ae->Attach(effects, {}, false, this->pTechno, this->pTechno->Owner,
+				CoordStruct::Empty, -1, false, data->Id);
 		}
 	}
 }
@@ -3737,6 +3901,18 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 				|| (data->AllowGround && targetKind == 1)
 				|| (data->UseOnSelf && targetKind == 0)));
 	if (!kindOk)
+	{
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
+		return;
+	}
+	if (data->Type == SkillType::Target && targetKind != 0
+		&& !this->IsCellAllowed(skillId, cell))
+	{
+		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
+		return;
+	}
+	if (data->Type == SkillType::Self && this->pTechno
+		&& !IsLandAllowed(data, CellClass::Coord2Cell(this->pTechno->GetCoords())))
 	{
 		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
@@ -4027,6 +4203,10 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 	{
 		return false;
 	}
+	if (!this->IsCellAllowed(skillId, CellClass::Coord2Cell(techno->GetCoords())))
+	{
+		return false;
+	}
 
 	if (data->HasBuildingEffect())
 	{
@@ -4102,6 +4282,199 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 		}
 	}
 
+	return true;
+}
+bool SkillStatus::IsLandAllowed(const SkillTypeData* data, const CellStruct& cell)
+{
+	if (!data || data->NotAffectLands.empty())
+	{
+		return true;
+	}
+	CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+	if (!pCell)
+	{
+		return false;
+	}
+	LandType land = pCell->LandType;
+	if (land == LandType::Water && (pCell->Flags & CellFlags::Bridge))
+	{
+		land = LandType::Road;
+	}
+	return !data->IsLandBlocked(land);
+}
+
+bool SkillStatus::IsCellAllowed(uint64_t skillId, const CellStruct& cell)
+{
+	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || !this->pTechno || !this->pTechno->Owner)
+	{
+		return false;
+	}
+	if (!IsLandAllowed(data, cell))
+	{
+		return false;
+	}
+	if (!data->SubjectToCliffs && !data->SubjectToWalls)
+	{
+		return true;
+	}
+	CellClass* target = MapClass::Instance->TryGetCellAt(cell);
+	CellClass* source = MapClass::Instance->TryGetCellAt(this->pTechno->GetCoords());
+	if (!source || !target)
+	{
+		return false;
+	}
+	const CellStruct start = CellClass::Coord2Cell(this->pTechno->GetCoords());
+	int x0 = static_cast<int>(start.X);
+	int y0 = static_cast<int>(start.Y);
+	const int x1 = static_cast<int>(cell.X);
+	const int y1 = static_cast<int>(cell.Y);
+	const int dx = std::abs(x1 - x0);
+	const int sx = x0 < x1 ? 1 : -1;
+	const int dy = -std::abs(y1 - y0);
+	const int sy = y0 < y1 ? 1 : -1;
+	int err = dx + dy;
+	CellClass* previous = source;
+	while (x0 != x1 || y0 != y1)
+	{
+		const int e2 = 2 * err;
+		if (e2 >= dy)
+		{
+			err += dy;
+			x0 += sx;
+		}
+		if (e2 <= dx)
+		{
+			err += dx;
+			y0 += sy;
+		}
+		CellClass* current = MapClass::Instance->TryGetCellAt(
+			CellStruct{ static_cast<short>(x0), static_cast<short>(y0) });
+		if (!current)
+		{
+			continue;
+		}
+		if (data->SubjectToCliffs && previous
+			&& current != source
+			&& TrajectoryHelper::IsCliffHit(source, previous, current))
+		{
+			return false;
+		}
+		if (data->SubjectToWalls
+			&& TrajectoryHelper::IsWallHit(source, current, target, this->pTechno->Owner))
+		{
+			return false;
+		}
+		previous = current;
+	}
+	return true;
+}
+
+bool SkillStatus::ForceCast(uint64_t skillId, uint8_t targetKind,
+	CellStruct cell, TargetClass target)
+{
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || !this->pTechno || !this->pTechno->IsAlive || this->pTechno->InLimbo)
+	{
+		return false;
+	}
+	if (data->Type == SkillType::Production)
+	{
+		return false;
+	}
+	const bool kindOk =
+		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
+		|| (data->Type == SkillType::Target
+			&& (targetKind == 2
+				|| (data->AllowGround && targetKind == 1)
+				|| (data->UseOnSelf && targetKind == 0)));
+	if (!kindOk)
+	{
+		return false;
+	}
+	if (data->HasBuildingEffect()
+		&& (targetKind != 2 || !abstract_cast<BuildingClass*>(target.As_Object())))
+	{
+		return false;
+	}
+	if (data->HasOwnerTransfer() && targetKind != 2)
+	{
+		return false;
+	}
+	if (data->Type == SkillType::Target && targetKind == 2
+		&& !this->IsValidTarget(skillId, target.As_Object()))
+	{
+		return false;
+	}
+	if (data->Type == SkillType::Target && targetKind != 0
+		&& !this->IsCellAllowed(skillId, cell))
+	{
+		return false;
+	}
+	if (data->Type == SkillType::Self
+		&& !IsLandAllowed(data, CellClass::Coord2Cell(this->pTechno->GetCoords())))
+	{
+		return false;
+	}
+
+	// Forced cast: no cost, cooldown, charge, range, aiming or UI event.
+	// It reuses the skill's stage effects and target validation only.
+	this->ApplyTeleport(data, data->Cast, cell);
+	this->ApplyStageHooks(data, data->Cast.Hooks, true, target, cell, data->Cast.Settings);
+	for (const SkillChannelWeaponData& weapon : data->Cast.Weapons)
+	{
+		this->ApplyWeaponEffect(data, weapon.Weapon, target, cell, data->Cast.Settings);
+	}
+	for (const SkillChannelAttachData& effect : data->Cast.AttachEffects)
+	{
+		this->ApplyAttachEffect(data, { effect.Effect }, target, cell, data->Cast.Settings);
+	}
+	this->FinishStage(data, data->Cast, cell, target, true, true);
+	return true;
+}
+
+bool SkillStatus::ForceCastAttackTarget(uint64_t sourceSkillId)
+{
+	if (!this->pTechno || !this->pTechno->IsAlive || this->pTechno->InLimbo
+		|| sourceSkillId == 0)
+	{
+		return false;
+	}
+	SkillTypeData* data = SkillTypeRegistry::Get(sourceSkillId);
+	if (!data || data->Type != SkillType::Target)
+	{
+		return false;
+	}
+	AbstractClass* attackTarget = this->pTechno->Target;
+	if (!attackTarget)
+	{
+		return false;
+	}
+	if (data->HasBuildingEffect()
+		&& !abstract_cast<BuildingClass*>(attackTarget))
+	{
+		return false;
+	}
+	if (!this->IsValidTarget(sourceSkillId, attackTarget))
+	{
+		return false;
+	}
+	const CellStruct cell = CellClass::Coord2Cell(attackTarget->GetCoords());
+	if (!this->IsCellAllowed(sourceSkillId, cell))
+	{
+		return false;
+	}
+	TargetClass target(attackTarget);
+	// External skill: no ownership/pending check. Build a fresh pending and
+	// aim it at the engine attack target of the AE victim.
+	this->Pending = {};
+	this->Pending.Active = true;
+	this->Pending.SkillId = sourceSkillId;
+	this->Pending.Kind = 2;
+	this->Pending.Cell = cell;
+	this->Pending.Target = target;
+	this->Pending.AutoCast = true;
+	this->StartCast(data, 2, cell, target, true);
 	return true;
 }
 bool SkillStatus::IsAutoCastEnabled(uint64_t skillId)

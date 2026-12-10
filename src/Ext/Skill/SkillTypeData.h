@@ -191,8 +191,8 @@ struct SkillStageData
 	std::vector<SkillChannelAttachData> AttachEffects{};
 	std::vector<SkillChannelAttachData> RemoveEffects{};
 	std::vector<SkillSpawnData> Spawns{};
-	std::string SpawnUnitPreviewSHP{};
-	std::string SpawnUnitPreviewPalette{};
+	std::string PreviewSHP{};
+	std::string PreviewPalette{};
 	int PreviewHigh = 0;
 	int PreviewLow = 0;
 	int AnimRate = 1;
@@ -220,6 +220,14 @@ struct SkillTypeData
 	bool AllowGroundTarget = true;
 	bool UseOnSelf = false;
 	bool SetTarget = false;
+	bool SubjectToCliffs = false;
+	bool SubjectToWalls = false;
+	std::vector<LandType> NotAffectLands{};
+	bool IsLandBlocked(LandType land) const
+	{
+		return std::find(this->NotAffectLands.begin(), this->NotAffectLands.end(), land)
+			!= this->NotAffectLands.end();
+	}
 	int Range = 0;
 	int MinRange = 0;
 	bool GlobalRange = false;
@@ -280,6 +288,9 @@ struct SkillTypeData
 	FilterData TargetFilter{};
 	bool Repeat = false;
 
+	std::vector<std::vector<std::string>> PrerequisiteLists{};
+	std::vector<std::string> PrerequisiteOverrides{};
+	std::vector<std::string> PrerequisiteNegatives{};
 	std::vector<std::string> RequireAE{};
 	std::vector<std::string> RequireMark{};
 	SkillRequireMode RequireMode = SkillRequireMode::All;

@@ -124,6 +124,36 @@ void SkillEffect::OnStart()
 		}
 	}
 
+	TechnoClass* victim = abstract_cast<TechnoClass*, true>(pObject);
+	TechnoClass* source = this->AE ? this->AE->pSource : nullptr;
+	SkillStatus* victimStatus = victim ? GetStatus(victim) : nullptr;
+	SkillStatus* sourceStatus = source ? GetStatus(source) : nullptr;
+	auto forceCast = [&](SkillStatus* caster, TechnoClass* targetTechno, const std::string& skill)
+	{
+		if (!caster || !targetTechno || targetTechno->InLimbo)
+		{
+			return;
+		}
+		SkillTypeData* data = ResolveSkill(skill);
+		if (!data)
+		{
+			return;
+		}
+		const CellStruct cell = CellClass::Coord2Cell(targetTechno->GetCoords());
+		caster->ForceCast(data->Id, 2, cell, TargetClass(targetTechno));
+	};
+
+	// ForceCastToSource: the AE source casts at the attached object (victim).
+	forceCast(sourceStatus, victim, Data->ForceCastToSource);
+	// ForceCastToVictim: the attached object casts at the AE source.
+	forceCast(victimStatus, source, Data->ForceCastToVictim);
+	// ForceCastToTarget: the attached object casts its current aiming skill
+	// at its current cell/unit target.
+	if (Data->ForceCastToTarget && victimStatus && this->AE)
+	{
+		victimStatus->ForceCastAttackTarget(this->AE->SourceSkillId);
+	}
+
 	++this->_count;
 	if (Data->TriggeredTimes > 0 && this->_count >= Data->TriggeredTimes)
 	{

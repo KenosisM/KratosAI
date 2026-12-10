@@ -231,8 +231,16 @@ namespace
 	void ReadStagePreview(INIBufferReader* reader, const std::string& stage, SkillStageData& out)
 	{
 		const std::string prefix = stage + ".";
-		out.SpawnUnitPreviewSHP = ReadString(reader, (prefix + "SpawnUnitPreviewSHP").c_str(), "");
-		out.SpawnUnitPreviewPalette = ReadString(reader, (prefix + "SpawnUnitPreviewPalette").c_str(), "");
+		out.PreviewSHP = ReadString(reader, (prefix + "PreviewSHP").c_str(), "");
+		if (out.PreviewSHP.empty())
+		{
+			out.PreviewSHP = ReadString(reader, (prefix + "SpawnUnitPreviewSHP").c_str(), "");
+		}
+		out.PreviewPalette = ReadString(reader, (prefix + "PreviewPalette").c_str(), "");
+		if (out.PreviewPalette.empty())
+		{
+			out.PreviewPalette = ReadString(reader, (prefix + "SpawnUnitPreviewPalette").c_str(), "");
+		}
 		out.PreviewHigh = ReadInt(reader, (prefix + "PreviewHigh").c_str(), 0);
 		out.PreviewLow = ReadInt(reader, (prefix + "PreviewLow").c_str(), 0);
 		out.AnimRate = ReadInt(reader, (prefix + "AnimRate").c_str(), 1);
@@ -324,6 +332,8 @@ namespace
 			data.AllowGroundTarget = reader->Get("Skill.Target.AllowGroundTarget", true);
 			data.UseOnSelf = reader->Get("Skill.UseOnSelf", false);
 			data.SetTarget = reader->Get("Skill.SetTarget", false);
+			data.SubjectToCliffs = reader->Get("Skill.SubjectToCliffs", false);
+			data.SubjectToWalls = reader->Get("Skill.SubjectToWalls", false);
 		}
 		else
 		{
@@ -435,6 +445,28 @@ namespace
 		data.PreviewRange = ReadInt(reader, "PreviewRange", 0);
 		data.RangeCircle = reader->Get("Skill.RangeCircle", false);
 		data.RangeCircleCombine = reader->Get("Skill.RangeCircle.Combine", false);
+		{
+			static const std::map<std::string, LandType> landNames{
+				{"CLEAR", LandType::Clear}, {"ROAD", LandType::Road},
+				{"WATER", LandType::Water}, {"ROCK", LandType::Rock},
+				{"WALL", LandType::Wall}, {"TIBERIUM", LandType::Tiberium},
+				{"BEACH", LandType::Beach}, {"ROUGH", LandType::Rough},
+				{"ICE", LandType::Ice}, {"RAILROAD", LandType::Railroad},
+				{"TUNNEL", LandType::Tunnel}, {"WEEDS", LandType::Weeds}};
+			std::vector<std::string> parts{};
+			std::string lands = ReadString(reader, "Skill.NotAffectLands", "");
+			split(lands, ",", &parts);
+			for (std::string part : parts)
+			{
+				trim(part);
+				const std::string key = uppercase(part);
+				auto it = landNames.find(key);
+				if (it != landNames.end())
+				{
+					data.NotAffectLands.push_back(it->second);
+				}
+			}
+		}
 		data.AutoCast = reader->Get("Skill.AutoCast", false);
 		data.AutoCastDefaultEnabled = reader->Get("Skill.AutoCast.DefaultEnabled", true);
 		data.AutoCastRange = ReadInt(reader, "AutoCast.Range", 0);
@@ -447,6 +479,31 @@ namespace
 		data.TargetFilter.Read(reader, "Skill.Target.");
 
 
+		data.PrerequisiteLists.clear();
+		data.PrerequisiteLists.push_back(reader->GetList<std::string>("Skill.Prerequisite", {}));
+		const int extraPrerequisiteLists = reader->Get<int>("Skill.Prerequisite.Lists", 0);
+		if (extraPrerequisiteLists > 0)
+		{
+			data.PrerequisiteLists.resize(extraPrerequisiteLists + 1);
+		}
+		for (int i = 0; i <= extraPrerequisiteLists; ++i)
+		{
+			const std::string key = "Skill.Prerequisite.List" + std::to_string(i);
+			auto list = reader->GetList<std::string>(key, {});
+			if (!list.empty())
+			{
+				data.PrerequisiteLists[i] = std::move(list);
+			}
+		}
+		for (auto& list : data.PrerequisiteLists)
+		{
+			for (std::string& item : list) trim(item);
+			list.erase(std::remove(list.begin(), list.end(), ""), list.end());
+		}
+		data.PrerequisiteOverrides = reader->GetList<std::string>("Skill.PrerequisiteOverride", {});
+		data.PrerequisiteNegatives = reader->GetList<std::string>("Skill.Prerequisite.Negative", {});
+		for (std::string& item : data.PrerequisiteOverrides) trim(item);
+		for (std::string& item : data.PrerequisiteNegatives) trim(item);
 		data.RequireAE = reader->GetList<std::string>("Skill.RequireAE", {});
 		data.RequireMark = reader->GetList<std::string>("Skill.RequireMark", {});
 		data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"

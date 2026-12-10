@@ -230,6 +230,9 @@ public:
 
 	/// <summary>按钮/Set 级 RequireAE/Mark 检查，不涉及技能本身。</summary>
 	bool CheckRequirements(const std::vector<std::string>& requireAE, const std::vector<std::string>& requireMark, SkillRequireMode mode);
+	bool CheckPrerequisites(const std::vector<std::vector<std::string>>& lists,
+		const std::vector<std::string>& overrides,
+		const std::vector<std::string>& negatives);
 
 	/// <summary>前置条件失败时按 OnFail 决定按钮是否还显示。</summary>
 	bool IsVisible(uint64_t skillId);
@@ -248,6 +251,10 @@ public:
 	bool KillChanneling(const SkillChannelingFilter& filter);
 	bool IsAutoCastEnabled(uint64_t skillId);
 	bool IsValidTarget(uint64_t skillId, AbstractClass* target);
+	static bool IsLandAllowed(const SkillTypeData* data, const CellStruct& cell);
+	bool IsCellAllowed(uint64_t skillId, const CellStruct& cell);
+	bool ForceCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target);
+	bool ForceCastAttackTarget(uint64_t sourceSkillId);
 	void SetAutoCastEnabled(uint64_t skillId, bool enabled);
 	void CancelPendingCast(bool report = true);
 	void OnNewOrder();

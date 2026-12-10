@@ -71,13 +71,13 @@ namespace
 
 	SHPStruct* GetSkillPreviewImage(const SkillStageData* stage)
 	{
-		if (!stage || stage->SpawnUnitPreviewSHP.empty())
+		if (!stage || stage->PreviewSHP.empty())
 		{
 			return nullptr;
 		}
-		if (g_SkillPreviewResources.FileName != stage->SpawnUnitPreviewSHP)
+		if (g_SkillPreviewResources.FileName != stage->PreviewSHP)
 		{
-			g_SkillPreviewResources.FileName = stage->SpawnUnitPreviewSHP;
+			g_SkillPreviewResources.FileName = stage->PreviewSHP;
 			g_SkillPreviewResources.PreviewImage = nullptr;
 			g_SkillPreviewResources.PreviewAttempted = false;
 		}
@@ -633,7 +633,18 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 static void FilterCasterUnits(const SkillTypeData* skill,
 	std::vector<TechnoClass*>& units, const CellStruct& cell)
 {
-	if (!skill || skill->SelectCaster != SkillSelectCaster::Nearest || units.size() < 2)
+	if (!skill)
+	{
+		return;
+	}
+	units.erase(std::remove_if(units.begin(), units.end(),
+		[&](TechnoClass* unit)
+		{
+			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			return !status || !status->IsCellAllowed(skill->Id, cell);
+		}), units.end());
+	if (skill->SelectCaster != SkillSelectCaster::Nearest || units.size() < 2)
 	{
 		return;
 	}
@@ -5914,6 +5925,17 @@ void SkillUIManager::ProcessTargetingInput()
 						{
 							accepted = false;
 						}
+						if (accepted)
+						{
+							for (const CellStruct& footprintCell : preview.Cells)
+							{
+								if (!SkillStatus::IsLandAllowed(placementSkill, footprintCell))
+								{
+									accepted = false;
+									break;
+								}
+							}
+						}
 					}
 				}
 			if (!accepted)
@@ -6509,32 +6531,31 @@ void SkillUIManager::DrawPlacementPreview()
 	const uint64_t skillId = this->PlacementMode
 		? this->PlacementSkill : this->TargetingSkill;
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data)
+	{
+		return;
+	}
 	const std::string& buildingType = ResolveProductionBuildingType(data);
-	if (!data || buildingType.empty())
-	{
-		return;
-	}
-
-	if (!this->PlacementMode && data->SpawnType.empty())
-	{
-		return;
-	}
-
 	const SkillStageData* previewStage = nullptr;
-	if (data)
+	if (!data->Cast.PreviewSHP.empty())
 	{
-		if (!data->Cast.SpawnUnitPreviewSHP.empty())
-		{
-			previewStage = &data->Cast;
-		}
-		else if (!data->Channel.SpawnUnitPreviewSHP.empty())
-		{
-			previewStage = &data->Channel;
-		}
-		else if (!data->Windup.SpawnUnitPreviewSHP.empty())
-		{
-			previewStage = &data->Windup;
-		}
+		previewStage = &data->Cast;
+	}
+	else if (!data->Channel.PreviewSHP.empty())
+	{
+		previewStage = &data->Channel;
+	}
+	else if (!data->Windup.PreviewSHP.empty())
+	{
+		previewStage = &data->Windup;
+	}
+	if (buildingType.empty() && !previewStage)
+	{
+		return;
+	}
+	if (!this->PlacementMode && data->SpawnType.empty() && !previewStage)
+	{
+		return;
 	}
 	TechnoTypeClass* previewType = TechnoTypeClass::Find(buildingType.c_str());
 	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
@@ -6571,7 +6592,8 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
-		const CellStruct origin = PlacementManager::GetBuildingAnchor(type, cell);
+		const CellStruct origin = type
+			? PlacementManager::GetBuildingAnchor(type, cell) : cell;
 		if (type)
 		{
 			// Same anchor as actual placement; custom preview owns its footprint.
@@ -6597,8 +6619,8 @@ void SkillUIManager::DrawPlacementPreview()
 			animFrame = (animFrame + 1) % (high - low + 1);
 		}
 		const int frame = low + animFrame;
-		ConvertClass* palette = previewStage->SpawnUnitPreviewPalette.empty()
-			? nullptr : GetPanelPalette(previewStage->SpawnUnitPreviewPalette);
+		ConvertClass* palette = previewStage->PreviewPalette.empty()
+			? nullptr : GetPanelPalette(previewStage->PreviewPalette);
 		if (!palette)
 		{
 			DynamicVectorClass<ColorScheme*>* palettes = previewType

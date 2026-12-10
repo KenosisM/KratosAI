@@ -55,6 +55,9 @@ public:
 	std::vector<SkillValueOp> Charges{};
 	std::vector<std::string> Grants{};
 	std::vector<std::string> CommandSetGrants{};
+	std::string ForceCastToSource{};
+	std::string ForceCastToVictim{};
+	bool ForceCastToTarget = false;
 	std::vector<std::string> Removes{};
 	std::vector<std::string> GrantTechs{};
 	std::vector<std::string> RemoveTechs{};
@@ -79,6 +82,11 @@ public:
 		Charges = ReadValueOps(reader, title + "Charge");
 		Grants = reader->GetList<std::string>(title + "Grant", std::vector<std::string>{});
 		CommandSetGrants = reader->GetList<std::string>(title + "CommandSetGrant", std::vector<std::string>{});
+		ForceCastToSource = reader->Get<std::string>(title + "ForceCastToSource", "");
+		ForceCastToVictim = reader->Get<std::string>(title + "ForceCastToVictim", "");
+		ForceCastToTarget = reader->Get<bool>(title + "ForceCastToTarget", false);
+		trim(ForceCastToSource);
+		trim(ForceCastToVictim);
 		Removes = reader->GetList<std::string>(title + "Remove", std::vector<std::string>{});
 		KillChannelingSkills = reader->GetList<std::string>(title + "KillChanneling", std::vector<std::string>{});
 		KillChannelingMarks = reader->GetList<std::string>(title + "KillChannelingMarks", std::vector<std::string>{});
@@ -97,7 +105,9 @@ public:
 		Removes.erase(std::remove(Removes.begin(), Removes.end(), ""), Removes.end());
 
 		Enable = !Cooldowns.empty() || !Charges.empty() || !Grants.empty()
-			|| !CommandSetGrants.empty() || !Removes.empty()
+			|| !CommandSetGrants.empty() || !ForceCastToSource.empty()
+			|| !ForceCastToVictim.empty() || ForceCastToTarget
+			|| !Removes.empty()
 			|| !KillChannelingSkills.empty() || !KillChannelingMarks.empty()
 			|| !KillAffectTypes.empty() || !KillNotAffectTypes.empty()
 			|| !KillAffectMarks.empty() || !KillNotAffectMarks.empty() || KillAll
@@ -171,6 +181,9 @@ public:
 			.Process(this->Charges)
 			.Process(this->Grants)
 			.Process(this->CommandSetGrants)
+			.Process(this->ForceCastToSource)
+			.Process(this->ForceCastToVictim)
+			.Process(this->ForceCastToTarget)
 			.Process(this->Removes)
 			.Process(this->KillChannelingSkills)
 			.Process(this->KillChannelingMarks)
