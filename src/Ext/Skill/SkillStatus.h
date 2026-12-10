@@ -337,6 +337,8 @@ public:
 
 	int LastKnownAmmo = -2;
 	bool Reported = false;
+	mutable bool WorkCacheValid = false;
+	mutable bool WorkCache = false;
 	int AutoCastEnabledCount = 0;
 	bool LastLimbo = false;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
@@ -447,6 +449,8 @@ private:
 		SkillStageRuntime& runtime, TargetClass target, CellStruct cell, bool consumeReady);
 	void PlayEVA(const char* name);
 	bool HasPendingWork() const;
+	bool ScanPendingWork() const;
+	void InvalidateWorkCache() const;
 	void ProcessRuntimeRemaining();
 	void ProcessPendingCast();
 	void UpdateProductions();

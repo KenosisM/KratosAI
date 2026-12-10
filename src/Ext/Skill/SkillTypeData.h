@@ -218,6 +218,7 @@ struct SkillTypeData
 	bool AllowAir = true;
 	bool AllowGroundTarget = true;
 	bool UseOnSelf = false;
+	bool SetTarget = false;
 	int Range = 0;
 	int MinRange = 0;
 	bool GlobalRange = false;

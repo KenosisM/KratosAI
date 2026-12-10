@@ -18,6 +18,8 @@
 
 #include <Common/EventSystems/EventSystem.h>
 #include <Ext/Skill/SkillTypeData.h>
+
+enum class SkillUiChangeKind : uint8_t;
 struct SkillPanel;
 
 void SkillOwnerHook_Install(TechnoClass* unit);
@@ -206,6 +208,21 @@ class CooldownView : public CooldownStore
 {
 };
 
+enum class SkillInvalidateBit : uint8_t
+{
+	Local = 1 << 0,
+	Display = 1 << 1
+};
+
+enum class SkillInvalidateReason : uint8_t
+{
+	LocalGroups,
+	GlobalGroups,
+	HouseConditions,
+	DisplayCycle,
+	All
+};
+
 enum class SkillUiEventType : uint8_t
 {
 	SelectionChanged,
@@ -228,6 +245,13 @@ struct SkillUiEvent
 	int NewValue = 0;
 	bool Structural = false;
 	const char* Source = nullptr;
+	SkillUiChangeKind Kind = static_cast<SkillUiChangeKind>(0);
+	bool HasOwner = false;
+	HouseClass* OldOwner = nullptr;
+	HouseClass* NewOwner = nullptr;
+	bool HasSelection = false;
+	std::vector<TechnoClass*> OldSelection{};
+	std::vector<TechnoClass*> NewSelection{};
 };
 
 struct ButtonPreset
@@ -398,7 +422,8 @@ public:
 	void SortGroupSets(GroupRuntime& group);
 	static UnitKey MakeUnitKey(TechnoClass* unit);
 	void EnsureGlobalCarrierIndex();
-	void RefreshGlobalForUnit(TechnoClass* unit, bool collect = true);
+	void RefreshGlobalForUnit(TechnoClass* unit, bool collect = true,
+		int eligibleOverride = -1);
 	static void RegisterGlobalUnit(TechnoClass* unit);
 	static void UnregisterGlobalUnit(TechnoClass* unit);
 	void RebuildGlobalIndex();
@@ -408,6 +433,8 @@ public:
 	bool CollectGroupsForUnits(const std::vector<TechnoClass*>& units, bool global,
 		const std::set<std::string>* onlyGroups = nullptr);
 	void ApplyGroups(bool fullGlobalRefresh);
+	void Invalidate(SkillInvalidateReason reason,
+		const std::string& groupId = {});
 	void MarkHouseConditionsDirty();
 	void RefreshDirtyButtons();
 	void SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
@@ -433,12 +460,12 @@ public:
 	void RegisterButton(SkillButton* button);
 	void UnregisterButton(SkillButton* button);
 	void ReindexButtonUnits(SkillButton* button);
-	void CancelPendingForUnits();
+	void CancelPendingForUnits(const std::vector<TechnoClass*>* scope = nullptr);
 	void RefreshHoverButton();
 	void ProcessHotkeys();
 	void ClearPanel(SkillPanel& panel);
 	bool BuildPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
-		TechnoClass* anchorUnit, const std::vector<TechnoClass*>& units);
+		const std::vector<TechnoClass*>& units);
 	bool BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSet,
 		const std::vector<CommandSetData*>& sets,
 		const std::vector<PanelSlotEntry>& entries,
@@ -447,20 +474,24 @@ public:
 		const std::vector<TechnoClass*>& units);
 	static void RequestPlayerTargeting(uint64_t skillId, uint8_t targetKind,
 		const std::vector<TechnoClass*>& casters);
-	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural = false);
+	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural,
+		SkillUiChangeKind kind);
 	static void NotifySelectionChanged();
 	static void NotifyUnitRemoved(TechnoClass* unit);
-	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit);
+	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit,
+		HouseClass* oldOwner = nullptr, HouseClass* newOwner = nullptr,
+		int oldValue = 0, int newValue = 0);
 	static void NotifyHouseTechChanged(HouseClass* house);
 	static void NotifyHouseInventoryChanged(HouseClass* house);
 	static void NotifyUnitAvailabilityChanged(TechnoClass* unit);
 	void FlushSkillUiEvents();
-	void ApplySelectionFromEngine();
+	void ApplySelectionFromEngine(const SkillUiEvent* payload = nullptr);
 	void RemoveUnit(TechnoClass* unit);
 	static bool IsUnitReported(TechnoClass* unit);
 	static bool ShouldReport(TechnoClass* unit, uint64_t skillId);
 	static void EnqueueReport(TechnoClass* unit, uint64_t skillId,
-		int oldValue, int newValue, bool structural, const char* source);
+		int oldValue, int newValue, bool structural, const char* source,
+		SkillUiChangeKind kind);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
 	static void OnGadgetDestroyed(GadgetClass* gadget);
 
@@ -469,10 +500,11 @@ public:
 	void OpenSet(const std::string& id,
 		const std::vector<TechnoClass*>& scope);
 	void Back();
-	void Cancel();
+	void Cancel(const std::vector<TechnoClass*>* scope = nullptr);
 	void BeginTargeting(uint64_t skillId, uint8_t targetKind, bool singleCaster = false,
 		const std::vector<TechnoClass*>* casters = nullptr);
-	void BeginPlacement(uint64_t skillId, TechnoClass* exclude = nullptr);
+	void BeginPlacement(uint64_t skillId, TechnoClass* exclude = nullptr,
+		const std::vector<TechnoClass*>* casters = nullptr);
 	void EndPlacement();
 	void CancelTargeting();
 	void EndTargeting();
@@ -498,13 +530,17 @@ public:
 	std::deque<SkillUiEvent> SkillUiEvents{};
 	std::set<UnitKey> RetiredUnits{};
 	std::map<UnitKey, std::vector<std::string>> GlobalCarrierIndex{};
+	inline static const std::string GlobalAllGroupsKey{ "\x01ALL" };
 	std::set<std::string> DirtyGlobalGroups{};
+	bool IsGlobalIndexReady() const
+	{
+		return this->DirtyGlobalGroups.find(this->GlobalAllGroupsKey)
+			== this->DirtyGlobalGroups.end();
+	}
 	std::vector<SkillSetOverride> ActiveOverrides{};
 	SkillButton* CurrentButton = nullptr;
 	bool GlobalSetsReady = false;
-	bool GlobalIndexReady = false;
-	bool LocalApplyRequested = false;
-	bool DisplayCycleRequested = false;
+	uint8_t InvalidateMask = 0;
 	std::string DisplayedGroup{};
 	int FocusKey = 0xC0;
 	int LastSelectedCount = -1;
@@ -542,7 +578,6 @@ private:
 		SkillButton* Button = nullptr;
 	};
 
-	void PruneDeadUnits();
 	void ResetTargetingState();
 	void RefreshTargetingCounters();
 	void Hide();
@@ -559,5 +594,6 @@ private:
 	std::vector<SkillButton*> ButtonsForSkill(uint64_t skillId) const;
 	std::vector<SkillButton*> ButtonsForUnit(TechnoClass* unit) const;
 	std::vector<TechnoClass*> ButtonUnits(SkillButton* button) const;
+	std::vector<TechnoClass*> ButtonScope(SkillButton* button) const;
 	uint64_t NextPanelId = 1;
 };

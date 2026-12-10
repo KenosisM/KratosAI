@@ -193,6 +193,7 @@ void SkillStatus::EnsureAmmoInitialized()
 
 void SkillStatus::Awake()
 {
+	this->InvalidateWorkCache();
 	static bool counterSubscribed = false;
 	if (!counterSubscribed)
 	{
@@ -262,6 +263,22 @@ void SkillStatus::ProcessRuntimeRemaining()
 
 bool SkillStatus::HasPendingWork() const
 {
+	if (this->WorkCacheValid)
+	{
+		return this->WorkCache;
+	}
+	this->WorkCache = this->ScanPendingWork();
+	this->WorkCacheValid = true;
+	return this->WorkCache;
+}
+
+void SkillStatus::InvalidateWorkCache() const
+{
+	this->WorkCacheValid = false;
+}
+
+bool SkillStatus::ScanPendingWork() const
+{
 	if (this->ActionActive || this->ActionOneShot
 		|| this->Pending.Active
 		|| this->ChainNextSkill != 0 || this->AutoCastEnabledCount > 0)
@@ -301,10 +318,8 @@ bool SkillStatus::HasPendingWork() const
 
 void SkillStatus::OnUnInit()
 {
-	if (this->pTechno)
-	{
-		SkillUIManager::NotifyUnitRemoved(this->pTechno);
-	}
+	// Object removal is owned by SkillUIManager::OnObjectUnInit, the single
+	// object-lifecycle entry. RemoveUnit is idempotent for late notifications.
 	TechnoScript::OnUnInit();
 }
 
@@ -317,9 +332,11 @@ void SkillStatus::OnUpdate()
 		const bool limbo = this->pTechno->InLimbo;
 		if (limbo != this->LastLimbo)
 		{
+			const bool oldLimbo = this->LastLimbo;
 			this->LastLimbo = limbo;
 			SkillUIManager::EnqueueSkillUiEvent(
-				SkillUiEventType::UnitLimboChanged, this->pTechno);
+				SkillUiEventType::UnitLimboChanged, this->pTechno,
+				nullptr, nullptr, oldLimbo ? 1 : 0, limbo ? 1 : 0);
 			SkillUIManager::NotifySelectionChanged();
 		}
 	}
@@ -349,6 +366,7 @@ void SkillStatus::OnUpdate()
 		perfFinish();
 		return;
 	}
+	this->InvalidateWorkCache();
 	this->ProcessRuntimeRemaining();
 	if (this->ActionActive)
 	{
@@ -531,6 +549,12 @@ void SkillStatus::ProcessNext()
 		}
 		if (nextTargetMode == SkillNextTarget::Retarget)
 		{
+			SkillRuntime* nextRuntime = this->GetRuntime(nextId);
+			if (nextRuntime && nextRuntime->AutoCastEnabled)
+			{
+				// Auto continuation picks its own target through ProcessAutoCast.
+				return;
+			}
 			std::vector<TechnoClass*> casters{ this->pTechno };
 			SkillUIManager::RequestPlayerTargeting(
 				nextId, next->AllowGround ? 3 : 2, casters);
@@ -753,7 +777,8 @@ void SkillStatus::OnPut(CoordStruct* pCoords, DirType faceDir)
 		this->LastLimbo = false;
 		SkillUIManager::RegisterGlobalUnit(this->pTechno);
 		SkillUIManager::EnqueueSkillUiEvent(
-			SkillUiEventType::UnitLimboChanged, this->pTechno);
+			SkillUiEventType::UnitLimboChanged, this->pTechno,
+			nullptr, nullptr, 0, 0);
 	}
 	TechnoScript::OnPut(pCoords, faceDir);
 }
@@ -765,13 +790,15 @@ void SkillStatus::OnRemove()
 	{
 		this->LastLimbo = true;
 		SkillUIManager::EnqueueSkillUiEvent(
-			SkillUiEventType::UnitLimboChanged, this->pTechno);
+			SkillUiEventType::UnitLimboChanged, this->pTechno,
+			nullptr, nullptr, 0, 1);
 	}
 	TechnoScript::OnRemove();
 }
 
 void SkillStatus::Clean()
 {
+	this->InvalidateWorkCache();
 	TechnoScript::Clean();
 	this->CancelPendingCast(false);
 
@@ -816,6 +843,7 @@ void SkillStatus::Clean()
 
 void SkillStatus::RebuildRuntimes()
 {
+	this->InvalidateWorkCache();
 	if (this->RuntimesInitialized)
 	{
 		return;
@@ -859,6 +887,7 @@ void SkillStatus::RebuildRuntimes()
 
 void SkillStatus::RebindAfterLoad()
 {
+	this->InvalidateWorkCache();
 	this->RuntimesInitialized = !this->Runtimes.empty();
 	this->AutoCastEnabledCount = 0;
 	for (auto& [skillId, runtime] : this->Runtimes)
@@ -1790,6 +1819,7 @@ bool SkillStatus::HasAnySkill() const
 void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 	int oldValue, int newValue, const char* source, bool structural)
 {
+	this->InvalidateWorkCache();
 	const bool subscribed =
 		SkillUIManager::ShouldReport(this->pTechno, skillId);
 	const bool selected =
@@ -1811,7 +1841,7 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 		SkillUIManager::Instance.RefreshGlobalForUnit(this->pTechno);
 	}
 	SkillUIManager::EnqueueReport(this->pTechno, skillId,
-		oldValue, newValue, structural, source);
+		oldValue, newValue, structural, source, kind);
 }
 
 void SkillStatus::RefreshCostAffordability(bool checkMoney, bool checkCounter,
@@ -2898,9 +2928,11 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		}
 	}
 
+	bool deferred = false;
 	TechnoClass* spawned = CreateAndPutTechno(
 		type, this->pTechno->Owner, pCell->GetCoordsWithBridge(), pCell,
-		false, killOccupying, nullptr, nullptr, &placementCell);
+		false, killOccupying, nullptr, &deferred, &placementCell,
+		false, data->Cast.PlacementWaitFrames);
 	if (!spawned)
 	{
 
@@ -2919,6 +2951,33 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 			ae->Attach(attachEffects, {}, false,
 				this->pTechno, this->pTechno->Owner);
 		}
+	}
+
+	if (deferred)
+	{
+		// Building delivery is queued; Ready ownership transfers only after
+		// PlacementManager confirms the building was actually placed.
+		if (consumeReady)
+		{
+			const uint64_t nextSkillId = data->Id;
+			if (!PlacementManager::SetCallbacks(
+				static_cast<BuildingClass*>(spawned),
+				[this, nextSkillId](BuildingClass*)
+				{
+					this->MarkReadyNextConsumed(nextSkillId);
+				},
+				[](BuildingClass* failed)
+				{
+					if (failed && failed->InLimbo)
+					{
+						failed->UnInit();
+					}
+				}))
+			{
+				// No queue entry: do not consume Ready without a placement.
+			}
+		}
+		return;
 	}
 
 	if (consumeReady)
@@ -3479,6 +3538,19 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	if (this->Pending.Active && this->Pending.SkillId != skillId)
 	{
 		this->CancelPendingCast();
+	}
+	if (data->SetTarget && targetKind != 0)
+	{
+		AbstractClass* attackTarget = target.As_Object();
+		if (!attackTarget)
+		{
+			attackTarget = MapClass::Instance->GetCellAt(cell);
+		}
+		if (attackTarget)
+		{
+			this->pTechno->SetTarget(attackTarget);
+			this->pTechno->QueueMission(Mission::Attack, false);
+		}
 	}
 	const bool announcePending = !this->Pending.Active;
 

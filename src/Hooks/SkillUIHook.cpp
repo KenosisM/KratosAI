@@ -45,7 +45,8 @@ namespace
 		{
 			SkillUIManager::NotifyHouseInventoryChanged(oldOwner);
 			SkillUIManager::NotifyHouseInventoryChanged(unit->Owner);
-			SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitOwnerChanged, unit);
+			SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitOwnerChanged,
+			unit, oldOwner, unit->Owner);
 		}
 		return result;
 	}
