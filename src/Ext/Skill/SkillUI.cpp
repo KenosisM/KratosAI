@@ -4970,30 +4970,17 @@ void SkillUIManager::Update()
 		if (skill && !skill->GlobalRange && skill->Range > 0
 			&& skill->Type != SkillType::Self)
 		{
-			CellStruct targetCell{};
-			bool haveCell = false;
+			CellStruct targetCell = ResolveClickCellFromMouse();
+			bool haveCell = MapClass::Instance->TryGetCellAt(targetCell) != nullptr;
 			ObjectClass* hoverObject = nullptr;
-			if (WWMouseClass* mouse = WWMouseClass::Instance)
+			if (haveCell && (this->TargetingKind == 2 || this->TargetingKind == 3))
 			{
-				Point2D point{};
-				if (mouse->GetCoords(&point))
+				if (CellClass* pCell = MapClass::Instance->GetCellAt(targetCell))
 				{
-					if (TacticalClass* tactical = TacticalClass::Instance)
+					hoverObject = pCell->GetContent();
+					if (hoverObject)
 					{
-						const CoordStruct world = tactical->ClientToCoords(point);
-						targetCell = CellClass::Coord2Cell(world);
-						haveCell = true;
-						if (this->TargetingKind == 2 || this->TargetingKind == 3)
-						{
-							if (CellClass* pCell = MapClass::Instance->GetCellAt(targetCell))
-							{
-								hoverObject = pCell->GetContent();
-								if (hoverObject)
-								{
-									targetCell = CellClass::Coord2Cell(hoverObject->GetCoords());
-								}
-							}
-						}
+						targetCell = CellClass::Coord2Cell(hoverObject->GetCoords());
 					}
 				}
 			}
