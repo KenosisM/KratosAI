@@ -6,6 +6,7 @@
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillTypeData.h>
 #include <Ext/Skill/SkillUI.h>
+#include <Ext/Skill/OriginalSidebar.h>
 #include <Ext/Skill/SkillStatus.h>
 #include <Extension/TechnoExt.h>
 #include <Utilities/Macro.h>

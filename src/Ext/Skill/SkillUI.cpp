@@ -1,5 +1,6 @@
 #include <GameClasses.h>
 #include "SkillUI.h"
+#include "OriginalSidebar.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -1644,6 +1645,12 @@ static SHPStruct* LoadedPanelDarken(CommandSetData* set)
 
 bool SkillButton::Draw(bool forced)
 {
+	const int drawX = this->X - this->SurfaceOffsetX;
+	const int drawY = this->Y - this->SurfaceOffsetY;
+	if (!this->LayoutVisible)
+	{
+		return false;
+	}
 	if (this->Panel && !this->Panel->Global
 		&& !SkillUIManager::Instance.DisplayedGroup.empty()
 		&& this->Panel->Group != SkillUIManager::Instance.DisplayedGroup)
@@ -1694,18 +1701,18 @@ bool SkillButton::Draw(bool forced)
 			|| prodState == SkillProductionState::OnHoldNoFunds);
 	int totalOrders = aggregate ? aggregate->TotalOrders : 0;
 	int totalReady = aggregate ? aggregate->TotalReady : 0;
-	DSurface* surface = DSurface::Composite;
+	DSurface* surface = this->SidebarSurface ? DSurface::Sidebar : DSurface::Composite;
 	if (!surface)
 	{
 		return false;
 	}
-	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
+	RectangleStruct rect{ drawX, drawY, this->Width, this->Height };
 	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
 	if (!this->Button->Icon.empty())
 	{
 		if (this->Button->IconSHP)
 		{
-			Point2D location{ this->X, this->Y };
+			Point2D location{ drawX, drawY };
 			RectangleStruct bounds = surface->GetRect();
 			surface->DrawSHP(FileSystem::CAMEO_PAL, this->Button->IconSHP,
 				this->Button->IconFrame, &location, &bounds,
@@ -1717,7 +1724,7 @@ bool SkillButton::Draw(bool forced)
 	{
 		if (this->Button->IconSurface)
 		{
-			RectangleStruct iconRect{ this->X, this->Y, this->Width, this->Height };
+			RectangleStruct iconRect{ drawX, drawY, this->Width, this->Height };
 			PCX::Instance->BlitToSurface(&iconRect, surface, this->Button->IconSurface);
 		}
 	}
@@ -1728,9 +1735,9 @@ bool SkillButton::Draw(bool forced)
 		SHPStruct* darken = LoadedPanelDarken(panelSet);
 		if (darken)
 		{
-			Point2D location{ this->X, this->Y };
+			Point2D location{ drawX, drawY };
 			RectangleStruct bounds{ 0, 0,
-				this->X + this->Width, this->Y + this->Height };
+				drawX + this->Width, drawY + this->Height };
 			surface->DrawSHP(FileSystem::SIDEBAR_PAL, darken, 0, &location, &bounds,
 				BlitterFlags::bf_400 | BlitterFlags::Darken, 0, 0,
 				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
@@ -1757,9 +1764,9 @@ bool SkillButton::Draw(bool forced)
 			const int frame = std::clamp(
 				1 + static_cast<int>(progress * static_cast<float>(lastFrame - 1)),
 				1, lastFrame);
-			Point2D location{ this->X, this->Y };
+			Point2D location{ drawX, drawY };
 			RectangleStruct bounds{ 0, 0,
-				this->X + this->Width, this->Y + this->Height };
+				drawX + this->Width, drawY + this->Height };
 			surface->DrawSHP(FileSystem::SIDEBAR_PAL, clockSHP, frame,
 				&location, &bounds, BlitterFlags::bf_400 | BlitterFlags::TransLucent50,
 				0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
@@ -1786,7 +1793,7 @@ bool SkillButton::Draw(bool forced)
 		if (label)
 		{
 			RectangleStruct fullBounds = surface->GetRect();
-			Point2D labelPos{ this->X + 2, this->Y + this->Height - 14 };
+			Point2D labelPos{ drawX + 2, drawY + this->Height - 14 };
 			surface->DrawText(label, &fullBounds, &labelPos, color, 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);
 		}
@@ -1802,7 +1809,7 @@ bool SkillButton::Draw(bool forced)
 	if (cast && clock.Remain > 0)
 	{
 		std::wstring cooldown = std::to_wstring(clock.Remain);
-		Point2D cooldownPos{ this->X + 2, this->Y + this->Height - 14 };
+		Point2D cooldownPos{ drawX + 2, drawY + this->Height - 14 };
 		surface->DrawText(cooldown.c_str(), &bounds, &cooldownPos,
 			Drawing::RGB_To_Int(255, 220, 120), 0,
 			TextPrintType::Point8 | TextPrintType::FullShadow);
@@ -1812,7 +1819,7 @@ bool SkillButton::Draw(bool forced)
 	{
 		std::wstring charges = L"x" + std::to_wstring(totalCharges);
 		const int boxWidth = 6 * static_cast<int>(charges.size()) + 4;
-		RectangleStruct bg{ this->X + this->Width - boxWidth - 2, this->Y + this->Height - 14, boxWidth, 12 };
+		RectangleStruct bg{ drawX + this->Width - boxWidth - 2, drawY + this->Height - 14, boxWidth, 12 };
 		surface->FillRect(&bg, Drawing::RGB_To_Int(0, 0, 0));
 		Point2D chargesPos{ bg.X + 2, bg.Y + 1 };
 		RectangleStruct fullBounds = surface->GetRect();
@@ -1830,7 +1837,7 @@ bool SkillButton::Draw(bool forced)
 		if (total > 1 || (total == 1 && !productionBuilding))
 		{
 			std::wstring count = std::to_wstring(total);
-			Point2D countPos{ this->X + this->Width - 14, this->Y + 2 };
+			Point2D countPos{ drawX + this->Width - 14, drawY + 2 };
 			surface->DrawText(count.c_str(), &fullBounds, &countPos,
 				Drawing::RGB_To_Int(255, 255, 0), 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);
@@ -1839,9 +1846,9 @@ bool SkillButton::Draw(bool forced)
 		{
 			std::wstring ready = std::to_wstring(totalReady);
 			const int boxWidth = 6 * static_cast<int>(ready.size()) + 4;
-			RectangleStruct bg{ this->X + 2, this->Y + 5, boxWidth, 12 };
+			RectangleStruct bg{ drawX + 2, drawY + 5, boxWidth, 12 };
 			surface->FillRect(&bg, Drawing::RGB_To_Int(0, 0, 0));
-			Point2D readyPos{ bg.X + 2, this->Y + 2 };
+			Point2D readyPos{ bg.X + 2, drawY + 2 };
 			surface->DrawText(ready.c_str(), &fullBounds, &readyPos,
 				Drawing::RGB_To_Int(80, 255, 80), 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);
@@ -1851,7 +1858,7 @@ bool SkillButton::Draw(bool forced)
 		&& aggregate && aggregate->TotalAutoCast > 0;
 	if (autoCastOn)
 	{
-		RectangleStruct dot{ this->X + 4, this->Y + this->Height - 8, 4, 4 };
+		RectangleStruct dot{ drawX + 4, drawY + this->Height - 8, 4, 4 };
 		surface->FillRect(&dot, Drawing::RGB_To_Int(80, 255, 80));
 	}
 
@@ -1937,6 +1944,10 @@ void SkillButton::OnMouseLeave()
 
 bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 {
+	if (!this->LayoutVisible)
+	{
+		return false;
+	}
 	if (!SkillUIManager::Instance.Visible
 		&& !(this->Panel && this->Panel->Global))
 	{
@@ -2051,6 +2062,23 @@ namespace
 
 bool SkillBar::Draw(bool forced)
 {
+	if (this->SidebarSurface)
+	{
+		static bool loggedDraw = false;
+		if (!loggedDraw)
+		{
+			loggedDraw = true;
+			Debug::Log("[OriginalSidebar] bar draw x=%d y=%d offX=%d offY=%d drawX=%d drawY=%d "
+				"sidebar=%dx%d disabled=%d gscreen=%d visible=%d\n",
+				this->X, this->Y, this->SurfaceOffsetX, this->SurfaceOffsetY,
+				this->X - this->SurfaceOffsetX, this->Y - this->SurfaceOffsetY,
+				DSurface::Sidebar ? DSurface::Sidebar->Width : -1,
+				DSurface::Sidebar ? DSurface::Sidebar->Height : -1,
+				this->Disabled, this->InGScreen, SkillUIManager::Instance.Visible);
+		}
+	}
+	const int drawX = this->X - this->SurfaceOffsetX;
+	const int drawY = this->Y - this->SurfaceOffsetY;
 	if (this->Panel && !this->Panel->Global
 		&& !SkillUIManager::Instance.DisplayedGroup.empty()
 		&& this->Panel->Group != SkillUIManager::Instance.DisplayedGroup)
@@ -2069,20 +2097,20 @@ bool SkillBar::Draw(bool forced)
 #ifdef _DEBUG
 	const auto drawStart = std::chrono::steady_clock::now();
 #endif
-	DSurface* surface = DSurface::Composite;
-	RectangleStruct rect{ this->X, this->Y, this->Width, this->Height };
+	DSurface* surface = this->SidebarSurface ? DSurface::Sidebar : DSurface::Composite;
+	RectangleStruct rect{ drawX, drawY, this->Width, this->Height };
 	CommandSetData* set = this->Panel ? this->Panel->Set : nullptr;
 	bool drewBackground = false;
 	if (set && set->BackgroundSHP)
 	{
-		Point2D location{ this->X, this->Y };
+		Point2D location{ drawX, drawY };
 		RectangleStruct bounds = surface->GetRect();
 		surface->DrawSHP(LookupPanelPalette(set->Palette), set->BackgroundSHP, 0,
 			&location, &bounds, BlitterFlags::bf_400, 0, 0,
 			ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 		drewBackground = true;
 	}
-	if (!drewBackground)
+	if (!drewBackground && !this->SidebarSurface)
 	{
 		surface->FillRect(&rect, Drawing::RGB_To_Int(18, 18, 18));
 		surface->DrawRect(&rect, Drawing::RGB_To_Int(80, 80, 80));
@@ -2418,7 +2446,7 @@ void SkillUIManager::RefreshHoverButton()
 
 	auto over = [&](SkillButton* button) -> bool
 	{
-		return button && button->Button && !button->Disabled
+		return button && button->Button && button->LayoutVisible && !button->Disabled
 			&& point.X >= button->X && point.X < button->X + button->Width
 			&& point.Y >= button->Y && point.Y < button->Y + button->Height;
 	};
@@ -5040,6 +5068,7 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 
 void SkillUIManager::Update()
 {
+	OriginalSidebar::ProcessPendingClick();
 #ifdef _DEBUG
 	++SkillPerf::UIRenderTicks;
 #endif
@@ -5217,6 +5246,24 @@ void SkillUIManager::Update()
 	this->RefreshDirtyButtons();
 	this->UpdateUnitAnchoredPanels();
 	this->RefreshHoverButton();
+	OriginalSidebar::Rebuild();
+}
+
+const std::list<SkillPanel>& SkillUIManager::GetPanels() const
+{
+	return this->Panels;
+}
+
+SkillPanel* SkillUIManager::FindPanel(const std::string& group)
+{
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (panel.Group == group)
+		{
+			return &panel;
+		}
+	}
+	return nullptr;
 }
 
 void SkillUIManager::OnButtonClick(SkillButton* button)

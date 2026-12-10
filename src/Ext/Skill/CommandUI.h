@@ -79,6 +79,9 @@ struct CommandButtonData
 	std::vector<std::string> RequireMark{};
 	SkillRequireMode RequireMode = SkillRequireMode::All;
 	SkillOnFail OnFail = SkillOnFail::Hide;
+
+	// -1 = follow Group's OriginalTab; 0..3 = force this Sidebar tab.
+	int OverrideGoTo = -1;
 };
 
 /// <summary>
@@ -114,6 +117,7 @@ struct CommandSetData
 	bool DarkenLoaded = false;
 
 	std::string Group{};
+	std::string GroupSection{};
 	bool Combine = false;
 	CommandStackMode StackMode = CommandStackMode::Replace;
 	Point2D StackOffset{ 0, 0 };
@@ -125,6 +129,29 @@ struct CommandSetData
 /// <summary>
 /// 引用即注册：CommandSet/CommandButton 都不需要额外的类型列表。
 /// </summary>
+struct SkillGroupData
+{
+	std::string ID{};
+	bool HasSection = false;
+	bool OverrideOriginal = false;
+	int OriginalTab = -1;
+	int MaxVisible = 0;
+	int ScrollMode = 0;
+	bool HasNonGlobalMember = false;
+};
+
+class SkillGroupRegistry
+{
+public:
+	static SkillGroupData* GetOrRegister(const std::string& id);
+	static SkillGroupData* Find(const std::string& id);
+	static const std::map<std::string, SkillGroupData>& GetAll();
+	static void Clear();
+
+private:
+	inline static std::map<std::string, SkillGroupData> _groups{};
+};
+
 class CommandSetRegistry
 {
 public:

@@ -74,6 +74,40 @@ namespace
 		if (layout == "VERTICAL") return CommandLayout::Vertical;
 		return CommandLayout::Grid;
 	}
+
+	int ParseTabIndex(const std::string& value)
+	{
+		std::string key = uppercase(value);
+		trim(key);
+		if (key.empty())
+		{
+			return -1;
+		}
+		if (key.size() == 1 && key[0] >= '0' && key[0] <= '3')
+		{
+			return key[0] - '0';
+		}
+		if (key == "STRUCTURES" || key == "STRUCTURE" || key == "TECH"
+			|| key == "RESOURCE" || key == "RESOURE" || key == "POWER"
+			|| key == "INFRASTRUCTURE" || key == "DONTCARE")
+		{
+			return 0;
+		}
+		if (key == "DEFENSES" || key == "DEFENCE" || key == "DEFENSES"
+			|| key == "DEFENSE" || key == "COMBAT")
+		{
+			return 1;
+		}
+		if (key == "INFANTRY")
+		{
+			return 2;
+		}
+		if (key == "UNITS" || key == "UNIT" || key == "AIRCRAFT")
+		{
+			return 3;
+		}
+		return -1;
+	}
 }
 
 CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
@@ -135,7 +169,9 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.Palette = ReadString(reader, "Palette", "");
 	data.Cloak = ReadString(reader, "Cloak", "gclock2.shp");
 	data.Darken = ReadString(reader, "Darken", "darken.shp");
-	const std::string rawGroup = uppercase(ReadString(reader, "Group", ""));
+	const std::string groupText = ReadString(reader, "Group", "");
+	data.GroupSection = groupText;
+	const std::string rawGroup = uppercase(groupText);
 	data.Group = !rawGroup.empty() ? rawGroup : "THISPANELISBLESSEDBYKENOSIS";
 	const std::string combine = uppercase(ReadString(reader, "Combine", "No"));
 	data.Combine = combine == "YES" || combine == "TRUE" || combine == "1";
@@ -162,7 +198,81 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	}
 
 	_invalidSets.erase(canonical);
+	const std::string& groupSection = inserted->second.GroupSection.empty()
+		? inserted->second.Group : inserted->second.GroupSection;
+	if (SkillGroupData* group = SkillGroupRegistry::GetOrRegister(groupSection))
+	{
+		if (group->OverrideOriginal && !inserted->second.IsGlobal)
+		{
+			group->HasNonGlobalMember = true;
+			Debug::Log("[SkillUI] group [%s] has OverrideOriginal but set [%s] is not global; "
+				"the set will be ignored by the original sidebar\n",
+				group->ID.c_str(), inserted->second.ID.c_str());
+		}
+	}
 	return &inserted->second;
+}
+
+SkillGroupData* SkillGroupRegistry::GetOrRegister(const std::string& id)
+{
+	const std::string canonical = Canonical(id);
+	if (canonical.empty())
+	{
+		return nullptr;
+	}
+	auto existing = _groups.find(canonical);
+	if (existing != _groups.end())
+	{
+		return &existing->second;
+	}
+
+	SkillGroupData data{};
+	data.ID = canonical;
+	std::string section = id;
+	trim(section);
+	INIBufferReader* reader = section.empty() ? nullptr : INI::GetSection(INI::Rules, section.c_str());
+	if (reader)
+	{
+		std::string probe;
+		INILinkedBuffer* linked = reader->GetLinkedBuffer();
+		const bool hasGroupKey = linked && (linked->GetUnparsed("UI.OverrideOriginal", probe)
+			|| linked->GetUnparsed("UI.OriginalTab", probe)
+			|| linked->GetUnparsed("UI.MaxVisible", probe)
+			|| linked->GetUnparsed("UI.ScrollMode", probe));
+		if (hasGroupKey)
+		{
+			data.HasSection = true;
+			data.OverrideOriginal = reader->Get("UI.OverrideOriginal", false);
+			data.OriginalTab = ParseTabIndex(ReadString(reader, "OriginalTab", ""));
+			data.MaxVisible = ReadInt(reader, "MaxVisible", 0);
+			data.ScrollMode = ReadInt(reader, "ScrollMode", 0);
+			const std::string sectionGroup = uppercase(ReadString(reader, "Group", ""));
+			if (!sectionGroup.empty() && sectionGroup != canonical)
+			{
+				Debug::Log("[SkillUI] group section [%s] declares UI.Group=%s; ignored, section name wins\n",
+					section.c_str(), sectionGroup.c_str());
+			}
+		}
+	}
+	auto [inserted, ok] = _groups.emplace(canonical, std::move(data));
+	return ok ? &inserted->second : nullptr;
+}
+
+SkillGroupData* SkillGroupRegistry::Find(const std::string& id)
+{
+	const std::string canonical = Canonical(id);
+	auto it = _groups.find(canonical);
+	return it == _groups.end() ? nullptr : &it->second;
+}
+
+const std::map<std::string, SkillGroupData>& SkillGroupRegistry::GetAll()
+{
+	return _groups;
+}
+
+void SkillGroupRegistry::Clear()
+{
+	_groups.clear();
 }
 
 CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
@@ -226,6 +336,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 		? SkillRequireMode::Any : SkillRequireMode::All;
 	data.OnFail = uppercase(ReadString(reader, "OnFail", "Hide")) == "DISABLE"
 		? SkillOnFail::Disable : SkillOnFail::Hide;
+	data.OverrideGoTo = ParseTabIndex(ReadString(reader, "OverrideGoTo", ""));
 
 	if (!data.Skill.empty())
 	{
@@ -262,6 +373,7 @@ const std::map<std::string, CommandButtonData>& CommandSetRegistry::GetAllButton
 
 void CommandSetRegistry::Clear()
 {
+	SkillGroupRegistry::Clear();
 	_sets.clear();
 	_buttons.clear();
 	_invalidSets.clear();

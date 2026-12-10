@@ -353,6 +353,10 @@ public:
 	CommandButtonData* Button = nullptr;
 	CommandSetData* Set = nullptr;
 	bool CastDisabled = false;
+	bool LayoutVisible = true;
+	bool SidebarSurface = false;
+	int SurfaceOffsetX = 0;
+	int SurfaceOffsetY = 0;
 	bool GlobalPanel = false;
 	bool InGScreen = false;
 	bool LeftPressed = false;
@@ -372,6 +376,9 @@ public:
 
 	bool GlobalPanel = false;
 	bool InGScreen = false;
+	bool SidebarSurface = false;
+	int SurfaceOffsetX = 0;
+	int SurfaceOffsetY = 0;
 	SkillPanel* Panel = nullptr;
 };
 
@@ -412,6 +419,8 @@ public:
 	void InitIO();
 	void Update();
 	void RebuildGroupPresets();
+	const std::list<SkillPanel>& GetPanels() const;
+	SkillPanel* FindPanel(const std::string& group);
 	GroupRuntime* FindOrCreateGroup(const std::string& groupId, bool global,
 		CommandSetData* seedSet = nullptr);
 	TechnoClass* GroupFocus(const std::string& groupId) const;
