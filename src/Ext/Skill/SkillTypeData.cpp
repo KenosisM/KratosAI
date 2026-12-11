@@ -457,6 +457,8 @@ namespace
 		data.Factory.SpawnCell = reader->Get("Skill.Factory.SpawnCell", CellStruct{});
 		data.Factory.ExitFLH = reader->Get("Skill.Factory.ExitFLH", CoordStruct::Empty);
 		data.Factory.MoveTime = std::max(0, ReadInt(reader, "Factory.MoveTime", 0));
+		data.Factory.ArcHeight = ReadInt(reader, "Factory.ArcHeight", 0);
+		data.Factory.ArcPeakPercent = reader->Get("Skill.Factory.ArcPeakPercent", 50.0);
 		data.Factory.DoorTime = std::max(1, ReadInt(reader, "Factory.DoorTime", 1));
 		data.Factory.HideBody = reader->Get("Skill.Factory.HideBody", false);
 		data.Factory.HideBib = reader->Get("Skill.Factory.HideBib", false);

@@ -106,6 +106,8 @@ struct SkillFactoryData
 	CellStruct SpawnCell{};
 	CoordStruct ExitFLH{};
 	int MoveTime = 0;
+	int ArcHeight = 0;
+	double ArcPeakPercent = 50.0;
 	int DoorTime = 0;
 	bool HideBody = false;
 	bool HideBib = false;

@@ -373,6 +373,10 @@ public:
 		DWORD FactoryId = 0;
 		int Elapsed = 0;
 		int MoveTime = 0;
+		CoordStruct StartCoords{};
+		CoordStruct TargetCoords{};
+		int ArcHeight = 0;
+		double ArcPeakPercent = 0.5;
 		bool Active = false;
 	};
 

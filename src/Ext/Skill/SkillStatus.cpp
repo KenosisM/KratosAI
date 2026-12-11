@@ -50,6 +50,7 @@ namespace SkillUiReport
 
 #include <Ext/EffectType/Effect/CounterData.h>
 #include <Ext/EffectType/Effect/CounterEffect.h>
+#include <Ext/EffectType/Effect/VectorEffect.h>
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Gift.h>
 #include <Ext/Helper/Physics.h>
@@ -1071,6 +1072,7 @@ namespace
 		runtime.OverAnim = nullptr;
 	}
 
+
 	TechnoClass* FindTechnoById(DWORD id)
 	{
 		if (!TechnoClass::Array)
@@ -2066,11 +2068,11 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 	}
 
 	CoordStruct exitCoords = unit->GetCoords() + data->Factory.ExitFLH;
-	if (CellClass* exitCell = MapClass::Instance->TryGetCellAt(exitCoords))
-	{
-		unit->SetDestination(exitCell, true);
-		unit->QueueMission(Mission::Move, true);
-	}
+	const bool onBridge = unit->OnBridge;
+	unit->UpdatePlacement(PlacementType::Remove);
+	unit->OnBridge = onBridge;
+	unit->SetDestination(nullptr, false);
+	unit->StopMoving();
 
 	SkillFactoryDoor door = data->Factory.Door;
 	if (door == SkillFactoryDoor::Auto)
@@ -2084,6 +2086,14 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 	runtime.FactoryId = factory->UniqueID;
 	runtime.Elapsed = 0;
 	runtime.MoveTime = std::max(0, data->Factory.MoveTime);
+	runtime.StartCoords = unit->GetCoords();
+	runtime.TargetCoords = exitCoords;
+	runtime.ArcHeight = data->Factory.ArcHeight;
+	runtime.ArcPeakPercent = data->Factory.ArcPeakPercent / 100.0;
+	if (runtime.ArcPeakPercent <= 0.0 || runtime.ArcPeakPercent >= 1.0)
+	{
+		runtime.ArcPeakPercent = 0.5;
+	}
 	runtime.Active = true;
 	this->FactoryRuntimes[runtime.UnitId] = runtime;
 
@@ -2100,6 +2110,7 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 		std::max(0, data->Factory.MoveTime), static_cast<int>(door));
 	return true;
 }
+
 
 void SkillStatus::UpdateFactoryUnitRuntimes()
 {
@@ -2123,11 +2134,28 @@ void SkillStatus::UpdateFactoryUnitRuntimes()
 		}
 
 		++runtime.Elapsed;
-		if (runtime.Elapsed < runtime.MoveTime)
+		const int duration = std::max(1, runtime.MoveTime);
+		const int step = std::min(runtime.Elapsed, duration);
+		const double t = static_cast<double>(step) / duration;
+		CoordStruct pos = runtime.StartCoords;
+		pos.X += static_cast<int>((runtime.TargetCoords.X - runtime.StartCoords.X) * t);
+		pos.Y += static_cast<int>((runtime.TargetCoords.Y - runtime.StartCoords.Y) * t);
+		pos.Z += static_cast<int>((runtime.TargetCoords.Z - runtime.StartCoords.Z) * t);
+		pos.Z += static_cast<int>(VectorEffect::CalcArcOffsetAt(
+			runtime.ArcHeight, runtime.ArcPeakPercent, t));
+		const bool onBridge = unit->OnBridge;
+		unit->SetLocation(pos);
+		unit->OnBridge = onBridge;
+
+		if (step < duration)
 		{
 			++it;
 			continue;
 		}
+
+		unit->SetLocation(runtime.TargetCoords);
+		unit->OnBridge = onBridge;
+		unit->UpdatePlacement(PlacementType::Put);
 
 		AbstractClass* focus = factory->Focus;
 		CellClass* rallyCell = abstract_cast<CellClass*>(focus);
