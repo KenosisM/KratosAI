@@ -242,15 +242,18 @@ namespace
 		}
 		const RectangleStruct& view = DSurface::ViewBounds.get();
 		const std::string anchor = uppercase(set->ScreenAnchor);
+		constexpr int TopAnchorOffsetY = 8;
 		x = view.X + set->X;
 		y = view.Y + set->Y;
 		if (anchor == "TOPLEFT")
 		{
+			y += TopAnchorOffsetY;
 			return true;
 		}
 		if (anchor == "TOPRIGHT")
 		{
 			x = view.X + view.Width + set->X - width;
+			y += TopAnchorOffsetY;
 			return true;
 		}
 		if (anchor == "BOTTOMLEFT")
@@ -267,6 +270,7 @@ namespace
 		if (anchor == "TOPCENTER")
 		{
 			x = view.X + (view.Width - width) / 2 + set->X;
+			y += TopAnchorOffsetY;
 			return true;
 		}
 		if (anchor == "BOTTOMCENTER")
