@@ -457,6 +457,24 @@ namespace
 		data.Factory.SpawnCell = reader->Get("Skill.Factory.SpawnCell", CellStruct{});
 		data.Factory.ExitFLH = reader->Get("Skill.Factory.ExitFLH", CoordStruct::Empty);
 		data.Factory.MoveTime = std::max(0, ReadInt(reader, "Factory.MoveTime", 0));
+		data.Factory.SpawnInitialDelay = std::max(0, ReadInt(reader, "Factory.SpawnInitialDelay", 0));
+		const std::string spawnFacing = uppercase(ReadString(reader, "Factory.SpawnFacing", "E"));
+		int spawnFacingValue = 64;
+		if (!spawnFacing.empty())
+		{
+			if (spawnFacing == "NONE" || spawnFacing == "DEFAULT" || spawnFacing == "-1") spawnFacingValue = -1;
+			else if (spawnFacing == "N" || spawnFacing == "NORTH") spawnFacingValue = 0;
+			else if (spawnFacing == "NE" || spawnFacing == "NORTHEAST") spawnFacingValue = 32;
+			else if (spawnFacing == "E" || spawnFacing == "EAST") spawnFacingValue = 64;
+			else if (spawnFacing == "SE" || spawnFacing == "SOUTHEAST") spawnFacingValue = 96;
+			else if (spawnFacing == "S" || spawnFacing == "SOUTH") spawnFacingValue = 128;
+			else if (spawnFacing == "SW" || spawnFacing == "SOUTHWEST") spawnFacingValue = 160;
+			else if (spawnFacing == "W" || spawnFacing == "WEST") spawnFacingValue = 192;
+			else if (spawnFacing == "NW" || spawnFacing == "NORTHWEST") spawnFacingValue = 224;
+			else spawnFacingValue = std::atoi(spawnFacing.c_str());
+		}
+		data.Factory.SpawnFacing = std::clamp(spawnFacingValue, -1, 255);
+		data.Factory.MoveToExit = reader->Get("Skill.Factory.MoveToExit", true);
 		data.Factory.ArcHeight = ReadInt(reader, "Factory.ArcHeight", 0);
 		data.Factory.ArcPeakPercent = reader->Get("Skill.Factory.ArcPeakPercent", 50.0);
 		data.Factory.DoorTime = std::max(1, ReadInt(reader, "Factory.DoorTime", 1));

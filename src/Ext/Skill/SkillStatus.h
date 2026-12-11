@@ -267,7 +267,11 @@ public:
 	struct ProductionRuntime;
 	void StartProduction(uint64_t skillId);
 	bool StartFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod);
+	bool SpawnFactoryUnit(uint64_t skillId, const SkillTypeData* data,
+		BuildingClass* factory, CellClass* spawnCell);
+	void UpdateFactoryPendingSpawns();
 	void UpdateFactoryUnitRuntimes();
+	void UpdateFactoryRuntime();
 	void StopFactoryProduction(uint64_t skillId);
 	void TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId, const SkillTypeData* data);
 	void UpdateFactoryDoors();
@@ -366,6 +370,15 @@ public:
 		bool Active = false;
 	};
 
+	struct FactoryPendingSpawn
+	{
+		uint64_t SkillId = 0;
+		DWORD FactoryId = 0;
+		CellStruct SpawnCell{};
+		int Elapsed = 0;
+		int Delay = 0;
+	};
+
 	struct FactoryRuntime
 	{
 		uint64_t SkillId = 0;
@@ -373,6 +386,7 @@ public:
 		DWORD FactoryId = 0;
 		int Elapsed = 0;
 		int MoveTime = 0;
+		bool MoveToExit = true;
 		CoordStruct StartCoords{};
 		CoordStruct TargetCoords{};
 		int ArcHeight = 0;
@@ -499,6 +513,7 @@ public:
 	std::vector<std::string> GrantedCommandSets{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	std::map<DWORD, FactoryRuntime> FactoryRuntimes{};
+	std::vector<FactoryPendingSpawn> FactoryPendingSpawns{};
 	std::map<DWORD, FactoryDoorRuntime> FactoryDoors{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};

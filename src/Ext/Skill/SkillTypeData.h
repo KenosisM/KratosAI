@@ -106,6 +106,9 @@ struct SkillFactoryData
 	CellStruct SpawnCell{};
 	CoordStruct ExitFLH{};
 	int MoveTime = 0;
+	int SpawnInitialDelay = 0;
+	int SpawnFacing = 64;
+	bool MoveToExit = true;
 	int ArcHeight = 0;
 	double ArcPeakPercent = 50.0;
 	int DoorTime = 0;

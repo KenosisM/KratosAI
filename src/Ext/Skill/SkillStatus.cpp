@@ -317,8 +317,7 @@ bool SkillStatus::ScanPendingWork() const
 {
 	if (this->ActionActive || this->ActionOneShot
 		|| this->Pending.Active
-		|| !this->CastQueue.empty() || this->AutoCastEnabledCount > 0
-		|| !this->FactoryRuntimes.empty() || !this->FactoryDoors.empty())
+		|| !this->CastQueue.empty() || this->AutoCastEnabledCount > 0)
 	{
 		return true;
 	}
@@ -417,6 +416,8 @@ void SkillStatus::OnUpdate()
 		perfFinish();
 		return;
 	}
+	this->UpdateFactoryRuntime();
+
 	if (!this->HasPendingWork())
 	{
 		this->RefreshLimboTimerWatcher();
@@ -1156,6 +1157,7 @@ void SkillStatus::Clean()
 	}
 	this->FactoryDoors.clear();
 	this->FactoryRuntimes.clear();
+	this->FactoryPendingSpawns.clear();
 	this->Productions.clear();
 	this->ProductionQueues.clear();
 	this->Pending = {};
@@ -2045,7 +2047,45 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 		return fail();
 	}
 
-	TechnoClass* created = CreateAndPutTechno(type, this->pTechno->Owner,
+	if (data->Factory.SpawnInitialDelay > 0)
+	{
+		FactoryPendingSpawn pending{};
+		pending.SkillId = skillId;
+		pending.FactoryId = factory->UniqueID;
+		pending.SpawnCell = spawn;
+		pending.Delay = data->Factory.SpawnInitialDelay;
+		this->FactoryPendingSpawns.push_back(pending);
+		prod.ProducingActive = false;
+		prod.State = SkillProductionState::Idle;
+		this->StartNextInQueue(data->QueueName);
+		return true;
+	}
+
+	if (!this->SpawnFactoryUnit(skillId, data, factory, spawnCell))
+	{
+		return fail();
+	}
+
+	prod.ProducingActive = false;
+	prod.State = SkillProductionState::Idle;
+	this->StartNextInQueue(data->QueueName);
+	return true;
+}
+
+bool SkillStatus::SpawnFactoryUnit(uint64_t skillId, const SkillTypeData* data,
+	BuildingClass* factory, CellClass* spawnCell)
+{
+	if (!data || !factory || !spawnCell)
+	{
+		return false;
+	}
+	TechnoTypeClass* type = TechnoTypeClass::Find(data->Factory.UnitType.c_str());
+	if (!type || type->WhatAmI() == AbstractType::BuildingType)
+	{
+		return false;
+	}
+
+	TechnoClass* created = CreateAndPutTechno(type, factory->Owner,
 		spawnCell->GetCoordsWithBridge(), spawnCell,
 		true, false, nullptr, nullptr, nullptr, true, 0);
 	FootClass* unit = abstract_cast<FootClass*>(created);
@@ -2055,7 +2095,18 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 		{
 			created->UnInit();
 		}
-		return fail();
+		return false;
+	}
+
+	if (data->Factory.SpawnFacing >= 0)
+	{
+		const DirStruct facing(static_cast<DirType>(
+			static_cast<unsigned char>(data->Factory.SpawnFacing)));
+		unit->PrimaryFacing.SetCurrent(facing);
+		if (unit->HasTurret())
+		{
+			unit->SecondaryFacing.SetCurrent(facing);
+		}
 	}
 
 	if (!data->Factory.AttachEffects.empty())
@@ -2086,6 +2137,7 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 	runtime.FactoryId = factory->UniqueID;
 	runtime.Elapsed = 0;
 	runtime.MoveTime = std::max(0, data->Factory.MoveTime);
+	runtime.MoveToExit = data->Factory.MoveToExit;
 	runtime.StartCoords = unit->GetCoords();
 	runtime.TargetCoords = exitCoords;
 	runtime.ArcHeight = data->Factory.ArcHeight;
@@ -2099,18 +2151,40 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 
 	this->TriggerFactoryDoor(factory, skillId, data);
 	this->InvalidateWorkCache();
-
-	prod.ProducingActive = false;
-	prod.State = SkillProductionState::Idle;
 	this->PlayEVA("EVA_UnitReady");
-	this->StartNextInQueue(data->QueueName);
-	Debug::Log("[FactoryProduction] start this=%p skill=%llu unit=%s factory=%s move=%d door=%d\n",
+	Debug::Log("[FactoryProduction] spawn this=%p skill=%llu unit=%s factory=%s move=%d door=%d\n",
 		this,
 		static_cast<unsigned long long>(skillId), type->ID, factory->Type->ID,
 		std::max(0, data->Factory.MoveTime), static_cast<int>(door));
 	return true;
 }
 
+void SkillStatus::UpdateFactoryPendingSpawns()
+{
+	for (auto it = this->FactoryPendingSpawns.begin(); it != this->FactoryPendingSpawns.end();)
+	{
+		FactoryPendingSpawn& pending = *it;
+		++pending.Elapsed;
+		if (pending.Elapsed < pending.Delay)
+		{
+			++it;
+			continue;
+		}
+
+		const SkillTypeData* data = SkillTypeRegistry::Get(pending.SkillId);
+		BuildingClass* factory = FindBuildingById(pending.FactoryId);
+		if (data && factory && factory->IsAlive && !factory->InLimbo)
+		{
+			CellClass* spawnCell = MapClass::Instance->TryGetCellAt(pending.SpawnCell);
+			if (spawnCell)
+			{
+				this->SpawnFactoryUnit(pending.SkillId, data, factory, spawnCell);
+			}
+		}
+		it = this->FactoryPendingSpawns.erase(it);
+		this->InvalidateWorkCache();
+	}
+}
 
 void SkillStatus::UpdateFactoryUnitRuntimes()
 {
@@ -2137,24 +2211,34 @@ void SkillStatus::UpdateFactoryUnitRuntimes()
 		const int duration = std::max(1, runtime.MoveTime);
 		const int step = std::min(runtime.Elapsed, duration);
 		const double t = static_cast<double>(step) / duration;
-		CoordStruct pos = runtime.StartCoords;
-		pos.X += static_cast<int>((runtime.TargetCoords.X - runtime.StartCoords.X) * t);
-		pos.Y += static_cast<int>((runtime.TargetCoords.Y - runtime.StartCoords.Y) * t);
-		pos.Z += static_cast<int>((runtime.TargetCoords.Z - runtime.StartCoords.Z) * t);
-		pos.Z += static_cast<int>(VectorEffect::CalcArcOffsetAt(
-			runtime.ArcHeight, runtime.ArcPeakPercent, t));
 		const bool onBridge = unit->OnBridge;
-		unit->SetLocation(pos);
-		unit->OnBridge = onBridge;
 
-		if (step < duration)
+		if (runtime.MoveToExit)
+		{
+			CoordStruct pos = runtime.StartCoords;
+			pos.X += static_cast<int>((runtime.TargetCoords.X - runtime.StartCoords.X) * t);
+			pos.Y += static_cast<int>((runtime.TargetCoords.Y - runtime.StartCoords.Y) * t);
+			pos.Z += static_cast<int>((runtime.TargetCoords.Z - runtime.StartCoords.Z) * t);
+			pos.Z += static_cast<int>(VectorEffect::CalcArcOffsetAt(
+				runtime.ArcHeight, runtime.ArcPeakPercent, t));
+			unit->SetLocation(pos);
+			unit->OnBridge = onBridge;
+
+			if (step < duration)
+			{
+				++it;
+				continue;
+			}
+
+			unit->SetLocation(runtime.TargetCoords);
+			unit->OnBridge = onBridge;
+		}
+		else if (step < duration)
 		{
 			++it;
 			continue;
 		}
 
-		unit->SetLocation(runtime.TargetCoords);
-		unit->OnBridge = onBridge;
 		unit->UpdatePlacement(PlacementType::Put);
 
 		AbstractClass* focus = factory->Focus;
@@ -2340,15 +2424,19 @@ void SkillStatus::FinalizePlacedProduction(uint64_t skillId)
 		it->second.ReadyCount + 1, it->second.ReadyCount, "place");
 }
 
+void SkillStatus::UpdateFactoryRuntime()
+{
+	this->UpdateFactoryDoors();
+	this->UpdateFactoryPendingSpawns();
+	this->UpdateFactoryUnitRuntimes();
+}
+
 void SkillStatus::UpdateProductions()
 {
 	if (!this->pTechno)
 	{
 		return;
 	}
-	this->UpdateFactoryDoors();
-	this->UpdateFactoryUnitRuntimes();
-
 	for (auto& [skillId, prod] : this->Productions)
 	{
 		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
