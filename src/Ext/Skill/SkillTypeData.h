@@ -89,20 +89,14 @@ enum class SkillFactoryDoor : int
 
 struct FactoryAnimData
 {
-	std::string SHP{};
-	int StartFrame = 0;
-	int CountFrames = 0;
-	int FrameRate = 1;
-	bool Loop = false;
+	std::string Anim{};
+	std::string AnimDamaged{};
 	int ZAdjust = 0;
 	int YSort = 0;
-	int OffsetX = 0;
-	int OffsetY = 0;
-	std::string Palette{};
 
 	bool IsValid() const
 	{
-		return !SHP.empty();
+		return !Anim.empty();
 	}
 };
 
@@ -112,6 +106,10 @@ struct SkillFactoryData
 	CellStruct SpawnCell{};
 	CoordStruct ExitFLH{};
 	int MoveTime = 0;
+	int DoorTime = 0;
+	bool HideBody = false;
+	bool HideBib = false;
+	bool HideIdleAnim = false;
 	SkillFactoryDoor Door = SkillFactoryDoor::Auto;
 	std::vector<std::string> AttachEffects{};
 	FactoryAnimData GroundUnder{};

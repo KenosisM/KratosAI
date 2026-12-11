@@ -316,7 +316,8 @@ bool SkillStatus::ScanPendingWork() const
 {
 	if (this->ActionActive || this->ActionOneShot
 		|| this->Pending.Active
-		|| !this->CastQueue.empty() || this->AutoCastEnabledCount > 0)
+		|| !this->CastQueue.empty() || this->AutoCastEnabledCount > 0
+		|| !this->FactoryRuntimes.empty() || !this->FactoryDoors.empty())
 	{
 		return true;
 	}
@@ -999,6 +1000,95 @@ void SkillStatus::OnRemove()
 	TechnoScript::OnRemove();
 }
 
+namespace
+{
+	bool IsLiveAnim(AnimClass* pAnim)
+	{
+		if (!pAnim || !AnimClass::Array)
+		{
+			return false;
+		}
+		for (int i = 0; i < AnimClass::Array->Count; ++i)
+		{
+			if (AnimClass::Array->Items[i] == pAnim)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	AnimClass* CreateFactoryDoorAnim(BuildingClass* factory, const FactoryAnimData& animData)
+	{
+		if (!factory || !animData.IsValid())
+		{
+			return nullptr;
+		}
+		const std::string& animName = (!factory->IsGreenHP() && !animData.AnimDamaged.empty())
+			? animData.AnimDamaged : animData.Anim;
+		AnimTypeClass* animType = AnimTypeClass::Find(animName.c_str());
+		if (!animType)
+		{
+			return nullptr;
+		}
+		AnimClass* pAnim = GameCreate<AnimClass>(animType,
+			factory->GetRenderCoords(), 0, 1, 0x600, animData.ZAdjust);
+		if (pAnim)
+		{
+			pAnim->SetOwnerObject(factory);
+			pAnim->IsBuildingAnim = true;
+			pAnim->ZAdjust = animData.ZAdjust;
+			pAnim->YSortAdjust = animData.YSort;
+			if (factory->Owner)
+			{
+				const int colorIndex = std::clamp(factory->Owner->ColorSchemeIndex, 0, 15);
+				ColorScheme* scheme = ColorScheme::Array->Items[colorIndex];
+				if (scheme && scheme->LightConvert)
+				{
+					pAnim->LightConvert = scheme->LightConvert;
+					pAnim->LightConvertIndex = colorIndex;
+				}
+			}
+			if (CellClass* pCell = factory->GetCell())
+			{
+				pAnim->TintColor = std::clamp(static_cast<int>(pCell->Intensity_Normal), 0, 2000);
+			}
+		}
+		return pAnim;
+	}
+
+	void StopFactoryDoorAnims(SkillStatus::FactoryDoorRuntime& runtime)
+	{
+		if (IsLiveAnim(runtime.UnderAnim))
+		{
+			runtime.UnderAnim->UnInit();
+		}
+		runtime.UnderAnim = nullptr;
+		if (IsLiveAnim(runtime.OverAnim))
+		{
+			runtime.OverAnim->UnInit();
+		}
+		runtime.OverAnim = nullptr;
+	}
+
+	void MarkFactoryDirty(BuildingClass* factory)
+	{
+		if (!factory || !factory->Type || !TacticalClass::Instance)
+		{
+			return;
+		}
+		RectangleStruct bounds{ -64, -96, 128, 128 };
+		if (SHPStruct* image = factory->Type->GetImage())
+		{
+			bounds = image->GetFrameBounds(0);
+		}
+		const Point2D pos = TacticalClass::Instance->CoordsToClient(factory->GetRenderCoords());
+		const RectangleStruct area{ pos.X + bounds.X, pos.Y + bounds.Y,
+			bounds.Width, bounds.Height };
+		TacticalClass::Instance->RegisterDirtyArea(area, false);
+	}
+}
+
 void SkillStatus::Clean()
 {
 	// Clean runs from ComponentPool::Acquire before _extData is attached.
@@ -1017,6 +1107,18 @@ void SkillStatus::Clean()
 	this->SkillEffectStacks.clear();
 	this->CommandSetEffectStacks.clear();
 	this->NextEffectStackSequence = 1;
+	for (auto& [factory, runtime] : this->FactoryDoors)
+	{
+		if (factory)
+		{
+			if (AnimClass* pIdle = factory->GetAnim(BuildingAnimSlot::Idle))
+			{
+				pIdle->Invisible = false;
+			}
+		}
+		StopFactoryDoorAnims(runtime);
+	}
+	this->FactoryDoors.clear();
 	this->FactoryRuntimes.clear();
 	this->Productions.clear();
 	this->ProductionQueues.clear();
@@ -1870,7 +1972,7 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 		prod.ProducingActive = false;
 		prod.State = SkillProductionState::Idle;
 		this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange, 1, 0, "factory-failed");
-		this->StartNextInQueue(data ? data->QueueName : std::string{});
+		this->StartNextInQueue(data->QueueName);
 		return false;
 	};
 
@@ -1936,14 +2038,16 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 	runtime.Factory = factory;
 	runtime.Elapsed = 0;
 	runtime.MoveTime = std::max(0, data->Factory.MoveTime);
-	runtime.DoorElapsed = 0;
 	runtime.Door = door;
-	runtime.DoorActive = true;
 	runtime.Active = true;
 	this->FactoryRuntimes[skillId] = runtime;
+	this->TriggerFactoryDoor(factory, skillId, data);
+	this->InvalidateWorkCache();
 
-	prod.ProducingActive = true;
-	prod.State = SkillProductionState::Producing;
+	this->StartNextInQueue(data->QueueName);
+
+	prod.ProducingActive = false;
+	prod.State = SkillProductionState::Idle;
 	Debug::Log("[FactoryProduction] start this=%p skill=%llu unit=%s factory=%s move=%d door=%d\n",
 		this,
 		static_cast<unsigned long long>(skillId), type->ID, factory->Type->ID,
@@ -1983,6 +2087,7 @@ void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData*
 			factory->MarkForRedraw();
 		}
 		this->FactoryRuntimes.erase(it);
+		this->InvalidateWorkCache();
 		prod.ProducingActive = false;
 		prod.State = SkillProductionState::Idle;
 		this->StartNextInQueue(data ? data->QueueName : std::string{});
@@ -1990,7 +2095,6 @@ void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData*
 	}
 
 	++runtime.Elapsed;
-	++runtime.DoorElapsed;
 	if (factory->Type && factory->Type->FoundationData)
 	{
 		const CellStruct base = factory->GetMapCoords();
@@ -2004,6 +2108,11 @@ void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData*
 				pCell->MarkForRedraw();
 			}
 		}
+	}
+	if (factory)
+	{
+		factory->MarkForRedraw();
+		MarkFactoryDirty(factory);
 	}
 	if (runtime.Elapsed == 1)
 	{
@@ -2031,7 +2140,6 @@ void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData*
 			unit, unit->Destination, static_cast<int>(unit->CurrentMission));
 	}
 
-	runtime.DoorActive = false;
 	if (factory && factory->Type && factory->Type->FoundationData)
 	{
 		const CellStruct base = factory->GetMapCoords();
@@ -2051,6 +2159,7 @@ void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData*
 		factory->MarkForRedraw();
 	}
 	this->FactoryRuntimes.erase(it);
+	this->InvalidateWorkCache();
 	prod.ProducingActive = false;
 	prod.State = SkillProductionState::Idle;
 	this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange, 1, 0, "factory-done");
@@ -2087,156 +2196,111 @@ void SkillStatus::StopFactoryProduction(uint64_t skillId)
 		factory->MarkForRedraw();
 	}
 	this->FactoryRuntimes.erase(it);
+	this->InvalidateWorkCache();
 }
 
-namespace
-{
-	std::map<std::string, ConvertClass*>& FactoryPaletteCache()
-	{
-		static std::map<std::string, ConvertClass*> cache{};
-		return cache;
-	}
 
-	ConvertClass* GetFactoryPalette(const std::string& name)
-	{
-		if (name.empty())
-		{
-			return nullptr;
-		}
-		auto& cache = FactoryPaletteCache();
-		auto it = cache.find(name);
-		if (it != cache.end())
-		{
-			return it->second;
-		}
-		BytePalette* raw = FileSystem::AllocatePalette(name.c_str());
-		ConvertClass* convert = nullptr;
-		if (raw)
-		{
-			convert = GameCreate<ConvertClass>(*raw, *raw, DSurface::Primary, 1, false);
-			GameDelete(raw);
-		}
-		cache[name] = convert;
-		return convert;
-	}
-}
-
-void SkillStatus::DrawFactoryDoor(TechnoClass* building, bool over)
+void SkillStatus::TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId,
+	const SkillTypeData* data)
 {
-	static thread_local bool drawingNative = false;
-	if (!building || drawingNative)
+	if (!factory || !data)
 	{
 		return;
 	}
-	Debug::Log("[FactoryDoor] visit this=%p building=%p entries=%zu over=%d\n",
-		this, building, this->FactoryRuntimes.size(), over ? 1 : 0);
-	for (const auto& [skillId, runtime] : this->FactoryRuntimes)
+
+	FactoryDoorRuntime oldRuntime{};
+	bool hadExisting = false;
+	auto existing = this->FactoryDoors.find(factory);
+	if (existing != this->FactoryDoors.end())
 	{
-		if (!runtime.Active || !runtime.DoorActive || runtime.Factory != building)
-		{
-			continue;
-		}
-		const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-		if (!data)
-		{
-			continue;
-		}
-		const FactoryAnimData* anim = runtime.Door == SkillFactoryDoor::Air
-			? (over ? &data->Factory.AirOver : &data->Factory.AirUnder)
-			: (over ? &data->Factory.GroundOver : &data->Factory.GroundUnder);
-		Debug::Log("[FactoryDoor] active building=%p door=%d over=%d anim=%s\n",
-			building, static_cast<int>(runtime.Door), over ? 1 : 0,
-			anim ? anim->SHP.c_str() : "");
-		if (!anim || !anim->IsValid())
-		{
-			continue;
-		}
-		SHPStruct* image = nullptr;
-		if (anim->IsValid())
-		{
-			AnimTypeClass* type = AnimTypeClass::Find(anim->SHP.c_str());
-			if (type)
-			{
-				image = type->Image ? type->Image : type->LoadImage();
-			}
-		}
-		if (!image)
-		{
-			BuildingClass* factory = abstract_cast<BuildingClass*>(building);
-			if (!factory || !factory->Type)
-			{
-				continue;
-			}
-			if (runtime.Door == SkillFactoryDoor::Air)
-			{
-				image = over ? factory->Type->RoofDeployingAnim : factory->Type->UnderRoofDoorAnim;
-			}
-			else
-			{
-				image = over ? factory->Type->DeployingAnim : factory->Type->UnderDoorAnim;
-			}
-		}
-		if (!image)
-		{
-			continue;
-		}
-		const int frames = anim->CountFrames > 0 ? anim->CountFrames : image->Frames;
-		if (frames <= 0)
-		{
-			continue;
-		}
-		int offset = runtime.DoorElapsed / std::max(1, anim->FrameRate);
-		if (anim->Loop)
-		{
-			offset %= frames;
-		}
-		else
-		{
-			offset = std::clamp(offset, 0, frames - 1);
-		}
-
-		CoordStruct coords = building->GetRenderCoords();
-		Point2D pos = ToClientPos(coords);
-		pos.X += anim->OffsetX;
-		pos.Y += anim->OffsetY + anim->YSort;
-		RectangleStruct bounds = DSurface::Temp->GetRect();
-
-		ConvertClass* palette = GetFactoryPalette(anim->Palette);
-		if (!palette)
-		{
-			BuildingClass* factory = abstract_cast<BuildingClass*>(building);
-			if (factory && factory->Owner)
-			{
-				const int colorIndex = std::clamp(factory->Owner->ColorSchemeIndex, 0, 15);
-				ColorScheme* scheme = ColorScheme::Array->Items[colorIndex];
-				palette = scheme ? scheme->LightConvert : nullptr;
-			}
-		}
-		if (!palette)
-		{
-			palette = building->GetDrawer();
-		}
-		if (!palette)
-		{
-			palette = FileSystem::PALETTE_PAL;
-		}
-		int brightness = 1000;
-		if (CellClass* pCell = building->GetCell())
-		{
-			brightness = pCell->Intensity_Normal;
-		}
-		brightness = std::clamp(brightness, 0, 2000);
-		using DrawObjectFn = void(__thiscall*)(TechnoClass*, SHPStruct*, int, Point2D*,
-			RectangleStruct*, int, int, int, ZGradient, int, int, int,
-			SHPStruct*, int, int, int, int);
-		drawingNative = true;
-		const int zAdjust = anim->ZAdjust;
-		reinterpret_cast<DrawObjectFn>(0x705E00)(building, image,
-			anim->StartFrame + offset, &pos, &bounds,
-			0, 0, zAdjust, ZGradient::Ground, 0, brightness, 0,
-			nullptr, 0, anim->OffsetX, anim->OffsetY, 0);
-		drawingNative = false;
+		oldRuntime = existing->second;
+		hadExisting = true;
 	}
+
+	FactoryDoorRuntime runtime{};
+	runtime.Factory = factory;
+	runtime.SkillId = skillId;
+	runtime.Elapsed = 0;
+	runtime.Duration = std::max(1, data->Factory.DoorTime);
+	runtime.Active = true;
+	const SkillFactoryDoor door = data->Factory.Door == SkillFactoryDoor::Air
+		? SkillFactoryDoor::Air : SkillFactoryDoor::Ground;
+	if (door == SkillFactoryDoor::Air)
+	{
+		runtime.UnderAnim = CreateFactoryDoorAnim(factory, data->Factory.AirUnder);
+		runtime.OverAnim = CreateFactoryDoorAnim(factory, data->Factory.AirOver);
+	}
+	else
+	{
+		runtime.UnderAnim = CreateFactoryDoorAnim(factory, data->Factory.GroundUnder);
+		runtime.OverAnim = CreateFactoryDoorAnim(factory, data->Factory.GroundOver);
+	}
+	this->FactoryDoors[factory] = runtime;
+	this->InvalidateWorkCache();
+	if (hadExisting)
+	{
+		StopFactoryDoorAnims(oldRuntime);
+	}
+	if (data->Factory.HideIdleAnim)
+	{
+		if (AnimClass* pIdle = factory->GetAnim(BuildingAnimSlot::Idle))
+		{
+			pIdle->Invisible = true;
+		}
+	}
+	MarkFactoryDirty(factory);
+	Debug::Log("[FactoryDoor] trigger skill=%llu factory=%p time=%d\n",
+		static_cast<unsigned long long>(skillId), factory, runtime.Duration);
+}
+
+void SkillStatus::UpdateFactoryDoors()
+{
+	for (auto it = this->FactoryDoors.begin(); it != this->FactoryDoors.end();)
+	{
+		FactoryDoorRuntime& runtime = it->second;
+		BuildingClass* factory = runtime.Factory;
+		if (!factory || !factory->IsAlive || factory->InLimbo || !runtime.Active)
+		{
+			StopFactoryDoorAnims(runtime);
+			it = this->FactoryDoors.erase(it);
+			this->InvalidateWorkCache();
+			continue;
+		}
+
+		++runtime.Elapsed;
+		if (runtime.Elapsed >= runtime.Duration)
+		{
+			StopFactoryDoorAnims(runtime);
+			if (AnimClass* pIdle = factory->GetAnim(BuildingAnimSlot::Idle))
+			{
+				pIdle->Invisible = false;
+			}
+			factory->MarkForRedraw();
+			MarkFactoryDirty(factory);
+			it = this->FactoryDoors.erase(it);
+			this->InvalidateWorkCache();
+			continue;
+		}
+		MarkFactoryDirty(factory);
+		++it;
+	}
+}
+
+bool SkillStatus::ShouldHideFactoryPart(TechnoClass* building, bool bib) const
+{
+	for (const auto& [factory, runtime] : this->FactoryDoors)
+	{
+		if (!runtime.Active || factory != building)
+		{
+			continue;
+		}
+		const SkillTypeData* data = SkillTypeRegistry::Get(runtime.SkillId);
+		if (data && (bib ? data->Factory.HideBib : data->Factory.HideBody))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void SkillStatus::FinalizePlacedProduction(uint64_t skillId)
@@ -2278,6 +2342,7 @@ void SkillStatus::UpdateProductions()
 	{
 		return;
 	}
+	this->UpdateFactoryDoors();
 
 	for (auto& [skillId, prod] : this->Productions)
 	{
@@ -2290,7 +2355,6 @@ void SkillStatus::UpdateProductions()
 		if (this->FactoryRuntimes.find(skillId) != this->FactoryRuntimes.end())
 		{
 			this->UpdateFactoryProduction(skillId, data, prod);
-			continue;
 		}
 
 		if (prod.PendingPlace)

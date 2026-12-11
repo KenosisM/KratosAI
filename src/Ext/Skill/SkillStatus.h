@@ -269,7 +269,9 @@ public:
 	bool StartFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod);
 	void UpdateFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod);
 	void StopFactoryProduction(uint64_t skillId);
-	void DrawFactoryDoor(TechnoClass* building, bool over);
+	void TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId, const SkillTypeData* data);
+	void UpdateFactoryDoors();
+	bool ShouldHideFactoryPart(TechnoClass* building, bool bib) const;
 	void AddProductionOrder(uint64_t skillId, bool announce = true);
 	void SuspendProduction(uint64_t skillId, bool manual);
 	void ResumeProduction(uint64_t skillId);
@@ -353,6 +355,17 @@ public:
 		}
 	};
 
+	struct FactoryDoorRuntime
+	{
+		BuildingClass* Factory = nullptr;
+		uint64_t SkillId = 0;
+		int Elapsed = 0;
+		int Duration = 1;
+		AnimClass* UnderAnim = nullptr;
+		AnimClass* OverAnim = nullptr;
+		bool Active = false;
+	};
+
 	struct FactoryRuntime
 	{
 		TechnoClass* Unit = nullptr;
@@ -361,6 +374,8 @@ public:
 		int MoveTime = 0;
 		int DoorElapsed = 0;
 		SkillFactoryDoor Door = SkillFactoryDoor::Ground;
+		AnimClass* UnderAnim = nullptr;
+		AnimClass* OverAnim = nullptr;
 		bool DoorActive = false;
 		bool Active = false;
 	};
@@ -484,6 +499,7 @@ public:
 	std::vector<std::string> GrantedCommandSets{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	std::map<uint64_t, FactoryRuntime> FactoryRuntimes{};
+	std::map<BuildingClass*, FactoryDoorRuntime> FactoryDoors{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
 	uint64_t PendingReadyProduction = 0;

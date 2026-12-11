@@ -8,51 +8,53 @@
 
 namespace
 {
-	thread_local TechnoClass* DrawingFactoryBuilding = nullptr;
-	thread_local int DrawingDepth = 0;
-}
-
-// TechnoClass::DrawObject after prologue: ESI = this.
-DEFINE_HOOK(0x705E15, TechnoClass_DrawObject_FactoryDoorUnder, 0x5)
-{
-	GET(TechnoClass*, pThis, ESI);
-
-	if (DrawingDepth == 0)
+	SkillStatus* GetSkillStatus(TechnoClass* pThis)
 	{
-		DrawingFactoryBuilding = pThis;
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pThis);
+		return ext ? ext->GetScript<SkillStatus>() : nullptr;
 	}
 
-	++DrawingDepth;
-
-	if (DrawingDepth == 1 && DrawingFactoryBuilding)
+	SHPStruct* GetInvisibleSHP()
 	{
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(DrawingFactoryBuilding);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
+		static SHPStruct* pSHP = nullptr;
+		static bool tried = false;
+		if (!tried)
 		{
-			status->DrawFactoryDoor(DrawingFactoryBuilding, false);
+			tried = true;
+			pSHP = FileSystem::LoadSHPFile("INVISO.shp");
+		}
+		return pSHP;
+	}
+}
+
+// BuildingClass::Draw body DrawObject call.
+DEFINE_HOOK(0x43D85F, BuildingClass_Draw_FactoryBodyHide, 0x5)
+{
+	GET(BuildingClass*, pThis, ESI);
+	SkillStatus* status = GetSkillStatus(pThis);
+	if (status && status->ShouldHideFactoryPart(pThis, false))
+	{
+		if (SHPStruct* pInvisible = GetInvisibleSHP())
+		{
+			R->Stack<SHPStruct*>(0, pInvisible);
+			R->Stack<int>(4, 0);
 		}
 	}
 	return 0;
 }
 
-// TechnoClass::DrawObject common epilogue: draw the over-layer after the body.
-DEFINE_HOOK(0x706606, TechnoClass_DrawObject_FactoryDoorOver, 0x6)
+// BuildingClass::Draw bib DrawObject call.
+DEFINE_HOOK(0x43D8E9, BuildingClass_Draw_FactoryBibHide, 0x5)
 {
-	if (DrawingDepth > 0)
+	GET(BuildingClass*, pThis, ESI);
+	SkillStatus* status = GetSkillStatus(pThis);
+	if (status && status->ShouldHideFactoryPart(pThis, true))
 	{
-		--DrawingDepth;
-	}
-
-	if (DrawingDepth == 0 && DrawingFactoryBuilding)
-	{
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(DrawingFactoryBuilding);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
+		if (SHPStruct* pInvisible = GetInvisibleSHP())
 		{
-			status->DrawFactoryDoor(DrawingFactoryBuilding, true);
+			R->Stack<SHPStruct*>(0, pInvisible);
+			R->Stack<int>(4, 0);
 		}
-		DrawingFactoryBuilding = nullptr;
 	}
 	return 0;
 }

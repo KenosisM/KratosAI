@@ -49,16 +49,10 @@ namespace
 	{
 		const std::string prefix = std::string(name) + ".";
 		FactoryAnimData data{};
-		data.SHP = ReadString(reader, (prefix + "SHP").c_str(), "");
-		data.StartFrame = ReadInt(reader, (prefix + "StartFrame").c_str(), 0);
-		data.CountFrames = ReadInt(reader, (prefix + "CountFrames").c_str(), 0);
-		data.FrameRate = std::max(1, ReadInt(reader, (prefix + "FrameRate").c_str(), 1));
-		data.Loop = reader->Get(("Skill." + prefix + "Loop").c_str(), false);
+		data.Anim = ReadString(reader, (prefix + "Anim").c_str(), "");
+		data.AnimDamaged = ReadString(reader, (prefix + "AnimDamaged").c_str(), "");
 		data.ZAdjust = ReadInt(reader, (prefix + "ZAdjust").c_str(), 0);
 		data.YSort = ReadInt(reader, (prefix + "YSort").c_str(), 0);
-		data.OffsetX = ReadInt(reader, (prefix + "OffsetX").c_str(), 0);
-		data.OffsetY = ReadInt(reader, (prefix + "OffsetY").c_str(), 0);
-		data.Palette = ReadString(reader, (prefix + "Palette").c_str(), "");
 		return data;
 	}
 
@@ -463,6 +457,10 @@ namespace
 		data.Factory.SpawnCell = reader->Get("Skill.Factory.SpawnCell", CellStruct{});
 		data.Factory.ExitFLH = reader->Get("Skill.Factory.ExitFLH", CoordStruct::Empty);
 		data.Factory.MoveTime = std::max(0, ReadInt(reader, "Factory.MoveTime", 0));
+		data.Factory.DoorTime = std::max(1, ReadInt(reader, "Factory.DoorTime", 1));
+		data.Factory.HideBody = reader->Get("Skill.Factory.HideBody", false);
+		data.Factory.HideBib = reader->Get("Skill.Factory.HideBib", false);
+		data.Factory.HideIdleAnim = reader->Get("Skill.Factory.HideIdleAnim", false);
 		const std::string factoryDoor = uppercase(ReadString(reader, "Factory.Door", "Auto"));
 		data.Factory.Door = factoryDoor == "GROUND" ? SkillFactoryDoor::Ground
 			: (factoryDoor == "AIR" ? SkillFactoryDoor::Air : SkillFactoryDoor::Auto);
