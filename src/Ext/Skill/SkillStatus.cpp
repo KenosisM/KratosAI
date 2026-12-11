@@ -2233,7 +2233,7 @@ void SkillStatus::DrawFactoryDoor(TechnoClass* building, bool over)
 		const int zAdjust = anim->ZAdjust;
 		reinterpret_cast<DrawObjectFn>(0x705E00)(building, image,
 			anim->StartFrame + offset, &pos, &bounds,
-			0, 0, zAdjust, ZGradient::Ground, 0, 1000, 0,
+			0, 0, zAdjust, ZGradient::Ground, 0, brightness, 0,
 			nullptr, 0, anim->OffsetX, anim->OffsetY, 0);
 		drawingNative = false;
 	}
