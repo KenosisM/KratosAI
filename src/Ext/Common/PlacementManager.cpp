@@ -405,7 +405,7 @@ bool PlacementManager::ForcePlace(BuildingClass* pBuilding, const CoordStruct& l
 	}
 	else
 	{
-		// 移除所有动画，重新播放建造动画
+		// 清工作动画，保留 Buildup；落成后补回 SuperAnim
 		pBuilding->DestroyNthAnim(BuildingAnimSlot::All);
 		pBuilding->BeginMode(BStateType::Construction);
 		pBuilding->IsReadyToCommence = false;

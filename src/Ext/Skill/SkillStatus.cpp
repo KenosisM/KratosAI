@@ -17,6 +17,8 @@ namespace SkillPerf
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Common/PlacementManager.h>
 #include <Ext/Common/CommonStatus.h>
+#include <Utilities/GeneralUtils.h>
+#include <Ext/Helper/Status.h>
 
 #include <algorithm>
 #include <cstring>
@@ -1633,6 +1635,10 @@ bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cel
 	{
 		return false;
 	}
+	if (!this->CanCastByDesignators(skillId, cell, true))
+	{
+		return false;
+	}
 
 	if (data->Range <= 0
 		|| this->IsInRange(cell, data->Range, data->MinRange))
@@ -1731,6 +1737,10 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	}
 
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!this->CanCastByDesignators(skillId, cell, true))
+	{
+		return false;
+	}
 	const std::string& buildingType = ResolveProductionBuildingType(data);
 	if (buildingType.empty())
 	{
@@ -3288,6 +3298,208 @@ SkillAvailability SkillStatus::EvaluateAvailability(const SkillTypeData* data)
 	return this->EvaluateAvailabilityRaw(data);
 }
 
+bool SkillStatus::CanCastByDesignators(uint64_t skillId, const CellStruct& cell, bool force)
+{
+	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || !this->pTechno || !this->pTechno->Owner)
+	{
+		return false;
+	}
+
+	const bool needDesignator = data->HasDesignatorRange && data->DesignatorRange >= 0;
+	const bool needInhibitor = data->HasInhibitorRange && data->InhibitorRange >= 0;
+	const bool needAdjacent = data->HasAdjacentRange && data->AdjacentRange >= 0;
+	if (!needDesignator && !needInhibitor && !needAdjacent)
+	{
+		return true;
+	}
+
+	const unsigned int designatorRange = needDesignator
+		? static_cast<unsigned int>(data->DesignatorRange) : 0u;
+	const unsigned int inhibitorRange = needInhibitor
+		? static_cast<unsigned int>(data->InhibitorRange) : 0u;
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	if (!force && this->LastDesignatorSkill == skillId
+		&& this->LastDesignatorCell == cell
+		&& frame - this->LastDesignatorFrame < 15)
+	{
+		return this->LastDesignatorAllowed;
+	}
+
+	auto matchesType = [](const std::vector<std::string>& types, TechnoClass* unit)
+	{
+		if (!unit || !unit->GetTechnoType())
+		{
+			return false;
+		}
+		const std::string id = unit->GetTechnoType()->ID;
+		for (const std::string& type : types)
+		{
+			if (id == type)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	auto validBase = [](TechnoClass* unit)
+	{
+		return unit && unit->IsAlive && unit->Health > 0
+			&& !unit->InLimbo && !unit->Deactivated;
+	};
+
+	auto houseMatches = [&](TechnoClass* unit,
+		const std::vector<SkillHouseFilter>& filters)
+	{
+		if (!unit || !unit->Owner)
+		{
+			return false;
+		}
+		HouseClass* owner = this->pTechno->Owner;
+		HouseClass* target = unit->Owner;
+		for (SkillHouseFilter filter : filters)
+		{
+			switch (filter)
+			{
+			case SkillHouseFilter::Owner:
+				if (target == owner) return true;
+				break;
+			case SkillHouseFilter::Allies:
+				if (owner->IsAlliedWith(target)) return true;
+				break;
+			case SkillHouseFilter::Team:
+				if (target != owner && owner->IsAlliedWith(target)) return true;
+				break;
+			case SkillHouseFilter::Enemy:
+				if (!owner->IsAlliedWith(target) && !target->IsNeutral()) return true;
+				break;
+			case SkillHouseFilter::Neutral:
+				if (target->IsNeutral()) return true;
+				break;
+			}
+		}
+		return false;
+	};
+
+	auto cellHas = [&](int range, bool inhibitor)
+	{
+		for (const CellStruct& offset : GeneralUtils::AdjacentCellsInRange(range))
+		{
+			const CellStruct search = cell + offset;
+			CellClass* pCell = MapClass::Instance->TryGetCellAt(search);
+			if (!pCell)
+			{
+				continue;
+			}
+			for (NextObject object(pCell->GetContent()); object; ++object)
+			{
+				TechnoClass* unit = abstract_cast<TechnoClass*>(*object);
+				if (!validBase(unit))
+				{
+					continue;
+				}
+				if (!inhibitor)
+				{
+					if (!houseMatches(unit, data->DesignatorHouses))
+					{
+						continue;
+					}
+					if (!data->AnyDesignator && !matchesType(data->Designators, unit))
+					{
+						continue;
+					}
+					return true;
+				}
+				if (!houseMatches(unit, data->InhibitorHouses))
+				{
+					continue;
+				}
+				if (BuildingClass* building = abstract_cast<BuildingClass*>(unit))
+				{
+					if (!building->IsPowerOnline())
+					{
+						continue;
+					}
+				}
+				if (!data->AnyInhibitor && !matchesType(data->Inhibitors, unit))
+				{
+					continue;
+				}
+				return true;
+			}
+		}
+		return false;
+	};
+
+	auto hasBaseNormal = [&]()
+	{
+		const int range = data->AdjacentRange;
+		const int houseIndex = this->pTechno->Owner->ArrayIndex;
+		const int minX = cell.X - range;
+		const int maxX = cell.X + range;
+		const int minY = cell.Y - range;
+		const int maxY = cell.Y + range;
+		for (const auto& [unit, eligible] : TechnoExt::BaseUnitArray)
+		{
+			if (CanBeBase(unit, eligible, houseIndex, minX, maxX, minY, maxY))
+			{
+				return true;
+			}
+		}
+		if (CombatDamage::Data()->AllowStandAsBaseNormal)
+		{
+			for (const auto& [unit, eligible] : TechnoExt::BaseStandArray)
+			{
+				if (CanBeBase(unit, eligible, houseIndex, minX, maxX, minY, maxY))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+
+	bool allowed = true;
+	if (needDesignator)
+	{
+		if (!data->AnyDesignator && data->Designators.empty())
+		{
+			allowed = false;
+		}
+		else
+		{
+			allowed = cellHas(static_cast<int>(designatorRange), false);
+		}
+	}
+	if (allowed && needInhibitor)
+	{
+		if (!data->AnyInhibitor && data->Inhibitors.empty())
+		{
+			allowed = false;
+		}
+		else
+		{
+			allowed = !cellHas(static_cast<int>(inhibitorRange), true);
+		}
+	}
+	if (allowed && needAdjacent)
+	{
+		allowed = hasBaseNormal();
+	}
+
+	this->LastDesignatorSkill = skillId;
+	this->LastDesignatorCell = cell;
+	this->LastDesignatorFrame = frame;
+	this->LastDesignatorAllowed = allowed;
+	return allowed;
+}
+
+bool SkillStatus::PollDesignators(uint64_t skillId, const CellStruct& cell)
+{
+	return this->CanCastByDesignators(skillId, cell, false);
+}
+
 bool SkillStatus::CanCast(uint64_t skillId)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
@@ -3578,7 +3790,8 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		return;
 	}
 
-	if (forceMission != Mission::None)
+	if (forceMission != Mission::None
+		&& !abstract_cast<BuildingClass*>(spawned))
 	{
 		spawned->QueueMission(forceMission, false);
 	}
@@ -4107,6 +4320,11 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	{
 		return;
 	}
+	if (!this->CanCastByDesignators(skillId, cell, true))
+	{
+		SkillStatus::PlayFailFeedback(data);
+		return;
+	}
 	if (data->HasBuildingEffect()
 		&& (targetKind != 2
 			|| !abstract_cast<BuildingClass*>(target.As_Object())))
@@ -4270,6 +4488,11 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	}
 	if (!data || !this->pTechno || !canCast)
 	{
+		return;
+	}
+	if (!this->CanCastByDesignators(skillId, cell, true))
+	{
+		SkillStatus::PlayFailFeedback(data);
 		return;
 	}
 
@@ -4599,6 +4822,10 @@ bool SkillStatus::ForceCast(uint64_t skillId, uint8_t targetKind,
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data || !this->pTechno || !this->pTechno->IsAlive || this->pTechno->InLimbo)
+	{
+		return false;
+	}
+	if (!this->CanCastByDesignators(skillId, cell, true))
 	{
 		return false;
 	}

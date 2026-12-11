@@ -351,6 +351,56 @@ namespace
 			data.Range = range.empty() ? 0 : std::atoi(range.c_str());
 		}
 		data.MinRange = ReadInt(reader, "MinRange", 0);
+		int designatorRange = 0;
+		if (reader->TryGet<int>("Skill.DesignatorRange", designatorRange))
+		{
+			data.HasDesignatorRange = true;
+			data.DesignatorRange = designatorRange;
+		}
+		data.Designators = reader->GetList<std::string>("Skill.Designators", {});
+		data.AnyDesignator = reader->Get("Skill.AnyDesignator", false);
+		std::string designatorHouses{};
+		if (reader->TryGet<std::string>("Skill.Designator.Houses", designatorHouses))
+		{
+			data.DesignatorHouses.clear();
+			for (const std::string& value : reader->GetList<std::string>("Skill.Designator.Houses", {}))
+			{
+				const std::string key = uppercase(value);
+				if (key == "OWNER") data.DesignatorHouses.push_back(SkillHouseFilter::Owner);
+				else if (key == "ALLIES" || key == "ALLY") data.DesignatorHouses.push_back(SkillHouseFilter::Allies);
+				else if (key == "TEAM") data.DesignatorHouses.push_back(SkillHouseFilter::Team);
+				else if (key == "ENEMY") data.DesignatorHouses.push_back(SkillHouseFilter::Enemy);
+				else if (key == "NEUTRAL") data.DesignatorHouses.push_back(SkillHouseFilter::Neutral);
+			}
+		}
+		int inhibitorRange = 0;
+		if (reader->TryGet<int>("Skill.InhibitorRange", inhibitorRange))
+		{
+			data.HasInhibitorRange = true;
+			data.InhibitorRange = inhibitorRange;
+		}
+		data.Inhibitors = reader->GetList<std::string>("Skill.Inhibitors", {});
+		data.AnyInhibitor = reader->Get("Skill.AnyInhibitor", false);
+		std::string inhibitorHouses{};
+		if (reader->TryGet<std::string>("Skill.Inhibitor.Houses", inhibitorHouses))
+		{
+			data.InhibitorHouses.clear();
+			for (const std::string& value : reader->GetList<std::string>("Skill.Inhibitor.Houses", {}))
+			{
+				const std::string key = uppercase(value);
+				if (key == "OWNER") data.InhibitorHouses.push_back(SkillHouseFilter::Owner);
+				else if (key == "ALLIES" || key == "ALLY") data.InhibitorHouses.push_back(SkillHouseFilter::Allies);
+				else if (key == "TEAM") data.InhibitorHouses.push_back(SkillHouseFilter::Team);
+				else if (key == "ENEMY") data.InhibitorHouses.push_back(SkillHouseFilter::Enemy);
+				else if (key == "NEUTRAL") data.InhibitorHouses.push_back(SkillHouseFilter::Neutral);
+			}
+		}
+		int adjacentRange = 0;
+		if (reader->TryGet<int>("Skill.Adjacent", adjacentRange))
+		{
+			data.HasAdjacentRange = true;
+			data.AdjacentRange = adjacentRange;
+		}
 		data.ApproachTarget = reader->Get("Skill.ApproachTarget", false);
 		data.OpportunityFire = reader->Get("Skill.OpportunityFire", false);
 		const std::string selectCaster = uppercase(ReadString(reader, "SelectCaster", "All"));

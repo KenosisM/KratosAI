@@ -450,3 +450,143 @@ DrawCastQueueLines:
   颜色 RGB(0,255,0)
   绘制层与 DrawRangeCircles 相同
 ```
+
+
+## 19. 2026-12-11 目标限制与 Collector
+
+状态：源码实现，待运行时验证。
+
+### Collector
+
+```ini
+[Collector]
+UI.Group=ProductionBuildings
+UI.Collect=Yes
+UI.CollectTags=ProductionBuilding
+UI.OverrideOriginal=No
+```
+
+```ini
+[Button]
+UI.Tags=ProductionBuilding
+UI.CollectPriority=100
+```
+
+唯一收集：
+
+```text
+NACNST SkillStatus 已拥有技能
+  -> CommandButtonRegistry
+  -> UI.Tags 匹配
+  -> CollectPriority 降序
+  -> 同优先级注册顺序
+  -> BuildPanelEntries
+```
+
+### 目标限制
+
+```ini
+Skill.DesignatorRange=
+Skill.Designators=
+Skill.AnyDesignator=
+
+Skill.InhibitorRange=
+Skill.Inhibitors=
+Skill.AnyInhibitor=
+
+Skill.Designator.Houses=owner
+Skill.Inhibitor.Houses=enemy
+Skill.Adjacent=
+```
+
+规则：
+
+```text
+Skill.Range 不参与
+Range 标签存在才启用
+Range < 0 直接通过
+类型列表空且 Any=No -> 失败
+目标格使用 placement 预览来源
+Designator/Inhibitor 查 CellSpread 内 Cell Content
+Adjacent 用 CanBeBase / BaseUnitArray / BaseStandArray
+```
+
+唯一门槛：
+
+```text
+RequestCast
+ExecuteCast
+ForceCast
+RequestPlaceProduction
+PlaceProductionAt
+  -> CanCastByDesignators
+```
+
+预览：
+
+```text
+CursorNoCast
+15 帧缓存
+点击强制重算
+```
+
+
+## 20. 2026-12-11 鼠标指针统一收口
+
+唯一入口：
+
+```text
+SkillUIManager::Update
+  PlacementMode -> 解析目标格 -> PollDesignators -> ResolveCursor
+  Targeting    -> 解析目标格 -> PollDesignators -> ResolveCursor
+  -> MouseClass::UpdateCursor
+```
+
+`PollDesignators` 返回 false 时：
+
+```text
+PlacementMode -> CursorNoCast
+Targeting     -> CursorNoCast
+```
+
+现有光标语义：
+
+```text
+Skill.Cursor.InRange      -> 可释放
+Skill.Cursor.OutOfRange   -> 射程外
+Skill.Cursor.NoCast       -> 禁止释放
+```
+
+覆盖来源：
+
+```text
+Skill.DesignatorRange
+Skill.InhibitorRange
+Skill.Adjacent
+```
+
+不再新增第二套指针/hover 判定。
+
+点击时仍：
+
+```text
+RequestCast / ExecuteCast / ForceCast
+RequestPlaceProduction / PlaceProductionAt
+  -> CanCastByDesignators(force=true)
+```
+
+预览轮询 15 帧缓存；点击强制重算。
+
+证据：
+
+```text
+src/Ext/Skill/SkillUI.cpp
+  PlacementMode cursor block
+  Targeting cursor block
+  PollDesignators
+  ResolveCursor
+
+src/Ext/Skill/SkillStatus.cpp
+  CanCastByDesignators
+  CanBeBase / BaseUnitArray / BaseStandArray
+```

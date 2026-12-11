@@ -5512,6 +5512,11 @@ void SkillUIManager::Update()
 				lastCanPlace = canPlace;
 			}
 		}
+		if (haveCell && skill && status
+			&& !status->PollDesignators(this->PlacementSkill, cell))
+		{
+			cursor = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
+		}
 		if (MouseClass* mouse = MouseClass::Instance)
 		{
 			mouse->UpdateCursor(cursor, false);
@@ -5577,6 +5582,19 @@ void SkillUIManager::Update()
 			else if (haveCell && casterStatus && !casterStatus->IsInRange(targetCell, skill->Range, skill->MinRange))
 			{
 				cursor = ResolveCursor(skill->CursorOutOfRange, MouseCursorType::AttackOutOfRange);
+			}
+		}
+		TechnoClass* representative = !this->TargetingPool.empty()
+			? this->TargetingPool.front() : this->ActivePanelFocus();
+		TechnoExt::ExtData* ext = representative
+			? TechnoExt::ExtMap.Find(representative) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (skill && status)
+		{
+			const CellStruct targetCell = ResolveClickCellFromMouse();
+			if (!status->PollDesignators(this->TargetingSkill, targetCell))
+			{
+				cursor = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
 			}
 		}
 		MouseClass::Instance->UpdateCursor(cursor, false);
@@ -6269,6 +6287,21 @@ void SkillUIManager::ProcessTargetingInput()
 	if (!this->Targeting && !this->PlacementMode)
 	{
 		return;
+	}
+
+	if (this->Targeting || this->PlacementMode)
+	{
+		TechnoClass* representative = !this->TargetingPool.empty()
+			? this->TargetingPool.front() : this->ActivePanelFocus();
+		TechnoExt::ExtData* ext = representative
+			? TechnoExt::ExtMap.Find(representative) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			const uint64_t skillId = this->PlacementMode
+				? this->PlacementSkill : this->TargetingSkill;
+			status->PollDesignators(skillId, ResolveClickCellFromMouse());
+		}
 	}
 
 	static bool leftWasDown = false;

@@ -58,6 +58,15 @@ enum class SkillNextTarget
 	Self
 };
 
+enum class SkillHouseFilter : int
+{
+	Owner = 0,
+	Allies,
+	Team,
+	Enemy,
+	Neutral,
+};
+
 enum class SkillSelectCaster
 {
 	All,
@@ -231,6 +240,18 @@ struct SkillTypeData
 	int Range = 0;
 	int MinRange = 0;
 	bool GlobalRange = false;
+	bool HasDesignatorRange = false;
+	int DesignatorRange = 0;
+	std::vector<std::string> Designators{};
+	bool AnyDesignator = false;
+	std::vector<SkillHouseFilter> DesignatorHouses{ SkillHouseFilter::Owner };
+	bool HasInhibitorRange = false;
+	int InhibitorRange = 0;
+	std::vector<std::string> Inhibitors{};
+	bool AnyInhibitor = false;
+	std::vector<SkillHouseFilter> InhibitorHouses{ SkillHouseFilter::Enemy };
+	bool HasAdjacentRange = false;
+	int AdjacentRange = 0;
 	bool ApproachTarget = false;
 	bool OpportunityFire = false;
 	SkillSelectCaster SelectCaster = SkillSelectCaster::All;
