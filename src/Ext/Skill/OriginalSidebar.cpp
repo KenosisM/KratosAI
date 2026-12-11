@@ -311,7 +311,7 @@ namespace OriginalSidebar
 					&& point.X >= button->X && point.X < button->X + button->Width
 					&& point.Y >= button->Y && point.Y < button->Y + button->Height)
 				{
-					SkillUIManager::Instance.CurrentButton = button;
+					SkillUIManager::Instance.CurrentButtonId = button->ButtonId;
 					return true;
 				}
 			}
@@ -478,7 +478,7 @@ void OriginalSidebar::SyncSkillTooltip()
 			return;
 		}
 		static ToolTip tip{};
-		SkillButton* current = SkillUIManager::Instance.CurrentButton;
+		SkillButton* current = SkillUIManager::Instance.GetCurrentButton();
 		if (!current || !current->Button)
 		{
 			toolTip->CurrentToolTip = nullptr;

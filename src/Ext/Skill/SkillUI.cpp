@@ -308,10 +308,10 @@ namespace
 		{
 			currentOver = nullptr;
 		}
-		if (SkillUIManager::Instance.CurrentButton
+		if (SkillUIManager::Instance.GetCurrentButton()
 			== reinterpret_cast<SkillButton*>(gadget))
 		{
-			SkillUIManager::Instance.CurrentButton = nullptr;
+			SkillUIManager::Instance.CurrentButtonId = 0;
 		}
 	}
 	MouseCursorType BuiltinCursor(const std::string& name)
@@ -1893,7 +1893,7 @@ bool SkillButton::Draw(bool forced)
 	}
 	surface->DrawRect(&rect, (noCharges || castBlocked)
 		? Drawing::RGB_To_Int(90, 90, 90)
-		: (SkillUIManager::Instance.CurrentButton == this
+		: (SkillUIManager::Instance.GetCurrentButton() == this
 			? Drawing::RGB_To_Int(240, 220, 120)
 			: Drawing::RGB_To_Int(180, 180, 180)));
 
@@ -2040,7 +2040,7 @@ const wchar_t* SkillButton::GetTooltipText()
 
 void SkillButton::OnMouseEnter()
 {
-	SkillUIManager::Instance.CurrentButton = this;
+	SkillUIManager::Instance.CurrentButtonId = this->ButtonId;
 	if (CCToolTip* toolTip = CCToolTip::Instance)
 	{
 		toolTip->SaveTimerDelay();
@@ -2054,9 +2054,9 @@ void SkillButton::OnMouseEnter()
 
 void SkillButton::OnMouseLeave()
 {
-	if (SkillUIManager::Instance.CurrentButton == this)
+	if (SkillUIManager::Instance.GetCurrentButton() == this)
 	{
-		SkillUIManager::Instance.CurrentButton = nullptr;
+		SkillUIManager::Instance.CurrentButtonId = 0;
 	}
 	if (CCToolTip* toolTip = CCToolTip::Instance)
 	{
@@ -2331,7 +2331,7 @@ void SkillUIManager::InitClear()
 	this->RetiredUnits.clear();
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
-	this->CurrentButton = nullptr;
+	this->CurrentButtonId = 0;
 	for (SkillPanel& panel : this->Panels)
 	{
 		this->ReleasePanelButtons(panel);
@@ -2523,7 +2523,7 @@ void SkillUIManager::Hide()
 	{
 		if (panel.Global && panel.Set && panel.Bar && !panel.Buttons.empty())
 		{
-			this->ActivePanels.push_back(&panel);
+			this->ActivePanels.push_back(this->EnsurePanelId(panel));
 		}
 	}
 }
@@ -2549,8 +2549,9 @@ void SkillUIManager::ProcessHotkeys()
 			if (activeTab == tab && lastActiveTab == tab
 				&& !this->Targeting && !this->PlacementMode)
 			{
-				for (const SkillPanel* panel : this->ActivePanels)
+				for (uint64_t panelId : this->ActivePanels)
 				{
+					SkillPanel* panel = this->FindPanelById(panelId);
 					if (!panel || !panel->Global || !panel->Bar)
 					{
 						continue;
@@ -2598,8 +2599,9 @@ void SkillUIManager::ProcessHotkeys()
 			}
 		}
 	};
-	for (const SkillPanel* panel : this->ActivePanels)
+	for (uint64_t panelId : this->ActivePanels)
 	{
+		SkillPanel* panel = this->FindPanelById(panelId);
 		if (panel)
 		{
 			scan(*panel, !panel->Global);
@@ -2616,13 +2618,13 @@ void SkillUIManager::RefreshHoverButton()
 	WWMouseClass* mouse = WWMouseClass::Instance;
 	if (!mouse)
 	{
-		this->CurrentButton = nullptr;
+		this->CurrentButtonId = 0;
 		return;
 	}
 	Point2D point{};
 	if (!mouse->GetCoords(&point))
 	{
-		this->CurrentButton = nullptr;
+		this->CurrentButtonId = 0;
 		return;
 	}
 
@@ -2632,15 +2634,15 @@ void SkillUIManager::RefreshHoverButton()
 			&& point.X >= button->X && point.X < button->X + button->Width
 			&& point.Y >= button->Y && point.Y < button->Y + button->Height;
 	};
-	if (over(this->CurrentButton))
+	if (over(this->GetCurrentButton()))
 	{
 		return;
 	}
-	this->CurrentButton = nullptr;
+	this->CurrentButtonId = 0;
 
 	auto scan = [&](const std::vector<SkillButton*>& buttons)
 	{
-		if (this->CurrentButton)
+		if (this->GetCurrentButton())
 		{
 			return;
 		}
@@ -2648,13 +2650,14 @@ void SkillUIManager::RefreshHoverButton()
 		{
 			if (over(button))
 			{
-				this->CurrentButton = button;
+				this->CurrentButtonId = button->ButtonId;
 				return;
 			}
 		}
 	};
-	for (const SkillPanel* panel : this->ActivePanels)
+	for (uint64_t panelId : this->ActivePanels)
 	{
+		SkillPanel* panel = this->FindPanelById(panelId);
 		if (panel)
 		{
 			scan(panel->Buttons);
@@ -2847,6 +2850,27 @@ void SkillUIManager::RegisterButton(SkillButton* button)
 	this->SyncButtonSubscriptions(button);
 }
 
+SkillButton* SkillUIManager::GetCurrentButton() const
+{
+	return this->FindButtonById(this->CurrentButtonId);
+}
+
+SkillPanel* SkillUIManager::FindPanelById(uint64_t panelId) const
+{
+	if (!panelId)
+	{
+		return nullptr;
+	}
+	for (const SkillPanel& panel : this->Panels)
+	{
+		if (panel.Id == panelId)
+		{
+			return const_cast<SkillPanel*>(&panel);
+		}
+	}
+	return nullptr;
+}
+
 SkillButton* SkillUIManager::FindButtonById(uint64_t buttonId) const
 {
 	if (!buttonId)
@@ -2917,6 +2941,27 @@ void SkillUIManager::ReleasePanelButtons(SkillPanel& panel)
 	}
 }
 
+void SkillUIManager::ValidatePanelOwnership(const SkillPanel& panel) const
+{
+#ifdef _DEBUG
+	if (!panel.Id)
+	{
+		return;
+	}
+	if (panel.Bar)
+	{
+		assert(panel.Bar->PanelId == panel.Id);
+	}
+	for (const SkillButton* button : panel.Buttons)
+	{
+		if (button)
+		{
+			assert(button->PanelId == panel.Id);
+		}
+	}
+#endif
+}
+
 void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
 
@@ -2928,6 +2973,7 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 	}
 	panel.Set = nullptr;
 	panel.Sets.clear();
+	this->ValidatePanelOwnership(panel);
 }
 
 static bool IsPanelUnit(TechnoClass* unit)
@@ -4037,6 +4083,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 	}
 
 	this->RegisterPanelSubscriptions(panel);
+	this->ValidatePanelOwnership(panel);
 	return !panel.Buttons.empty();
 }
 
@@ -5276,7 +5323,7 @@ void SkillUIManager::RebuildActivePanels()
 			continue;
 		}
 		activate(panel);
-		this->ActivePanels.push_back(&panel);
+		this->ActivePanels.push_back(this->EnsurePanelId(panel));
 	}
 	this->Visible = !this->ActivePanels.empty();
 }
@@ -7110,8 +7157,9 @@ bool SkillUIManager::IsMouseOver() const
 		return false;
 	}
 
-	for (const SkillPanel* active : this->ActivePanels)
+	for (uint64_t activeId : this->ActivePanels)
 	{
+		SkillPanel* active = this->FindPanelById(activeId);
 		if (!active)
 		{
 			continue;
@@ -7621,15 +7669,19 @@ void SkillUIManager::DrawRangeCircles()
 		skill = SkillTypeRegistry::Get(this->TargetingSkill);
 		units = ResolveUnitKeys(this->TargetingPool);
 	}
-	else if (this->CurrentButton && this->CurrentButton->Button
-		&& this->CurrentButton->Button->Action == CommandAction::CastSkill)
+	else if (SkillButton* currentButton = this->GetCurrentButton())
 	{
-		skill = SkillTypeRegistry::Get(this->CurrentButton->Button->SkillId);
-		for (TechnoClass* unit : this->ButtonUnits(this->CurrentButton))
+		if (!currentButton->Button
+			|| currentButton->Button->Action != CommandAction::CastSkill)
+		{
+			return;
+		}
+		skill = SkillTypeRegistry::Get(currentButton->Button->SkillId);
+		for (TechnoClass* unit : this->ButtonUnits(currentButton))
 		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (unitStatus && unitStatus->HasSkill(this->CurrentButton->Button->SkillId))
+			if (unitStatus && unitStatus->HasSkill(currentButton->Button->SkillId))
 			{
 				units.push_back(unit);
 			}

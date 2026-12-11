@@ -144,7 +144,7 @@ DEFINE_HOOK(0x4AE51E, DisplayClass_GetToolTip_SkillUI, 0x6)
 {
 	enum { ApplyToolTip = 0x4AE69D };
 
-	SkillButton* button = SkillUIManager::Instance.CurrentButton;
+	SkillButton* button = SkillUIManager::Instance.GetCurrentButton();
 	if (button && button->Button)
 	{
 		R->EAX(reinterpret_cast<unsigned int>(button->GetTooltipText()));

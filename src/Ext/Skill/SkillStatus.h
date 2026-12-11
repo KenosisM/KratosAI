@@ -61,7 +61,7 @@ struct SkillUiChangeReport
 	int OldExpire = 0;
 	int NewExpire = 0;
 	bool Structural = false;
-	const char* Source = "";
+	std::string Source{};
 };
 
 namespace SkillUiReport

@@ -237,7 +237,7 @@ struct SkillUiEvent
 	int OldValue = 0;
 	int NewValue = 0;
 	bool Structural = false;
-	const char* Source = nullptr;
+	std::string Source{};
 	SkillUiChangeKind Kind = static_cast<SkillUiChangeKind>(0);
 	bool HasOwner = false;
 	DWORD OldOwnerId = 0;
@@ -478,6 +478,7 @@ public:
 	void RefreshHoverButton();
 	void ProcessHotkeys();
 	void ClearPanel(SkillPanel& panel);
+	void ValidatePanelOwnership(const SkillPanel& panel) const;
 	bool BuildPanel(SkillPanel& panel, const std::vector<CommandSetData*>& sets,
 		const std::vector<TechnoClass*>& units);
 	bool BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSet,
@@ -539,7 +540,7 @@ public:
 	static void OnLoadGame(EventSystem* sender, Event e, void* args);
 
 	std::list<SkillPanel> Panels{};
-	std::vector<SkillPanel*> ActivePanels{};
+	std::vector<uint64_t> ActivePanels{};
 	std::map<std::string, GroupPreset> GroupPresets{};
 	std::map<std::string, GroupRuntime> Groups{};
 	std::vector<std::string> GroupCreationOrder{};
@@ -557,7 +558,9 @@ public:
 			== this->DirtyGlobalGroups.end();
 	}
 	std::vector<SkillSetOverride> ActiveOverrides{};
-	SkillButton* CurrentButton = nullptr;
+	uint64_t CurrentButtonId = 0;
+	SkillButton* GetCurrentButton() const;
+	SkillPanel* FindPanelById(uint64_t panelId) const;
 	bool GlobalSetsReady = false;
 	uint8_t InvalidateMask = 0;
 	std::string DisplayedGroup{};
