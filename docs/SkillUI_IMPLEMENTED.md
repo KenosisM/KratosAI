@@ -371,3 +371,69 @@ LayoutPanels 里的 CCToolTip Add
 CCToolTip 条目不能在 LayoutPanels 注册（低频，hover 不触发）
 Cameo 栏 Draw(true) 会跳过 Process，必须在这里显式 CurrentToolTip + Process
 ```
+
+
+## 18. 2026-12-11 施法队列与指示线
+
+用户确认队列功能通过。
+
+### Queueable
+
+```text
+Skill.Queueable=No   -> 不进入施法队列，保留 caster 重选目标
+Skill.Queueable=Yes  -> 目标点击进入 CastQueue
+```
+
+入队唯一入口：
+
+```text
+SkillCastEvent::EnqueueBatch(queue=true)
+  -> SkillStatus::EnqueueCast
+```
+
+入队条件：
+
+```text
+HasSkill
+Queueable
+CanCast
+QueueLimit 容量
+```
+
+禁止：
+
+```text
+用 HasPendingCast 拒绝入队
+用 ChargeCount/MaxCharges 参与入队容量
+```
+
+### 队列容量
+
+```ini
+[General]
+QueueLimit=5
+```
+
+唯一容量来源。队列满后按 `CastQueueCursors` 原地覆盖下一个待执行任务，不是删除队头再 push 到队尾。
+
+### 失败切断
+
+```text
+ProcessNext 发现 CanCast 失败
+  -> CastQueue.clear()
+
+RequestCast 未被接受
+  -> CastQueue.clear()
+```
+
+### 指示线
+
+```text
+Skill.DrawIndicatorLine=No  默认
+Skill.DrawIndicatorLine=Yes 开启
+
+DrawCastQueueLines:
+  施法者 -> Pending.Cell -> CastQueue[].Cell
+  颜色 RGB(0,255,0)
+  绘制层与 DrawRangeCircles 相同
+```
