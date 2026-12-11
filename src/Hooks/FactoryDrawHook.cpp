@@ -9,18 +9,29 @@
 namespace
 {
 	thread_local TechnoClass* DrawingFactoryBuilding = nullptr;
+	thread_local int DrawingDepth = 0;
 }
 
 // TechnoClass::DrawObject after prologue: ESI = this.
 DEFINE_HOOK(0x705E15, TechnoClass_DrawObject_FactoryDoorUnder, 0x5)
 {
 	GET(TechnoClass*, pThis, ESI);
-	DrawingFactoryBuilding = pThis;
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pThis);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	if (status)
+
+	if (DrawingDepth == 0)
 	{
-		status->DrawFactoryDoor(pThis, false);
+		DrawingFactoryBuilding = pThis;
+	}
+
+	++DrawingDepth;
+
+	if (DrawingDepth == 1 && DrawingFactoryBuilding)
+	{
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(DrawingFactoryBuilding);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->DrawFactoryDoor(DrawingFactoryBuilding, false);
+		}
 	}
 	return 0;
 }
@@ -28,7 +39,12 @@ DEFINE_HOOK(0x705E15, TechnoClass_DrawObject_FactoryDoorUnder, 0x5)
 // TechnoClass::DrawObject common epilogue: draw the over-layer after the body.
 DEFINE_HOOK(0x706606, TechnoClass_DrawObject_FactoryDoorOver, 0x6)
 {
-	if (DrawingFactoryBuilding)
+	if (DrawingDepth > 0)
+	{
+		--DrawingDepth;
+	}
+
+	if (DrawingDepth == 0 && DrawingFactoryBuilding)
 	{
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(DrawingFactoryBuilding);
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;

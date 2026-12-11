@@ -1964,6 +1964,24 @@ void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData*
 	if (!unit || !factory || !unit->IsAlive || unit->InLimbo
 		|| !factory->IsAlive || factory->InLimbo)
 	{
+		if (factory && factory->Type && factory->Type->FoundationData)
+		{
+			const CellStruct base = factory->GetMapCoords();
+			for (const CellStruct* p = factory->Type->FoundationData;
+				p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+			{
+				const CellStruct cell{ static_cast<short>(base.X + p->X),
+					static_cast<short>(base.Y + p->Y) };
+				if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+				{
+					pCell->MarkForRedraw();
+				}
+			}
+		}
+		if (factory)
+		{
+			factory->MarkForRedraw();
+		}
 		this->FactoryRuntimes.erase(it);
 		prod.ProducingActive = false;
 		prod.State = SkillProductionState::Idle;
@@ -1977,7 +1995,7 @@ void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData*
 	{
 		const CellStruct base = factory->GetMapCoords();
 		for (const CellStruct* p = factory->Type->FoundationData;
-			p->X != -1 || p->Y != -1; ++p)
+			p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
 		{
 			const CellStruct cell{ static_cast<short>(base.X + p->X),
 				static_cast<short>(base.Y + p->Y) };
@@ -2014,6 +2032,24 @@ void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData*
 	}
 
 	runtime.DoorActive = false;
+	if (factory && factory->Type && factory->Type->FoundationData)
+	{
+		const CellStruct base = factory->GetMapCoords();
+		for (const CellStruct* p = factory->Type->FoundationData;
+			p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+		{
+			const CellStruct cell{ static_cast<short>(base.X + p->X),
+				static_cast<short>(base.Y + p->Y) };
+			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+			{
+				pCell->MarkForRedraw();
+			}
+		}
+	}
+	if (factory)
+	{
+		factory->MarkForRedraw();
+	}
 	this->FactoryRuntimes.erase(it);
 	prod.ProducingActive = false;
 	prod.State = SkillProductionState::Idle;
@@ -2030,6 +2066,25 @@ void SkillStatus::StopFactoryProduction(uint64_t skillId)
 	if (it == this->FactoryRuntimes.end())
 	{
 		return;
+	}
+	BuildingClass* factory = it->second.Factory;
+	if (factory && factory->Type && factory->Type->FoundationData)
+	{
+		const CellStruct base = factory->GetMapCoords();
+		for (const CellStruct* p = factory->Type->FoundationData;
+			p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+		{
+			const CellStruct cell{ static_cast<short>(base.X + p->X),
+				static_cast<short>(base.Y + p->Y) };
+			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+			{
+				pCell->MarkForRedraw();
+			}
+		}
+	}
+	if (factory)
+	{
+		factory->MarkForRedraw();
 	}
 	this->FactoryRuntimes.erase(it);
 }
@@ -2068,7 +2123,8 @@ namespace
 
 void SkillStatus::DrawFactoryDoor(TechnoClass* building, bool over)
 {
-	if (!building)
+	static thread_local bool drawingNative = false;
+	if (!building || drawingNative)
 	{
 		return;
 	}
@@ -2141,34 +2197,45 @@ void SkillStatus::DrawFactoryDoor(TechnoClass* building, bool over)
 
 		CoordStruct coords = building->GetRenderCoords();
 		Point2D pos = ToClientPos(coords);
-		pos.X += anim->OffsetX - image->Width / 2;
-		pos.Y += anim->OffsetY + anim->YSort - image->Height / 2;
+		pos.X += anim->OffsetX;
+		pos.Y += anim->OffsetY + anim->YSort;
 		RectangleStruct bounds = DSurface::Temp->GetRect();
 
 		ConvertClass* palette = GetFactoryPalette(anim->Palette);
+		if (!palette)
+		{
+			BuildingClass* factory = abstract_cast<BuildingClass*>(building);
+			if (factory && factory->Owner)
+			{
+				const int colorIndex = std::clamp(factory->Owner->ColorSchemeIndex, 0, 15);
+				ColorScheme* scheme = ColorScheme::Array->Items[colorIndex];
+				palette = scheme ? scheme->LightConvert : nullptr;
+			}
+		}
 		if (!palette)
 		{
 			palette = building->GetDrawer();
 		}
 		if (!palette)
 		{
-			BuildingClass* factory = abstract_cast<BuildingClass*>(building);
-			if (factory && factory->Type && factory->Owner)
-			{
-				const int colorIndex = std::clamp(factory->Owner->ColorSchemeIndex, 0, 15);
-				DynamicVectorClass<ColorScheme*>* palettes = factory->Type->Palette;
-				ColorScheme* scheme = palettes
-					? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
-				palette = scheme ? scheme->LightConvert : nullptr;
-			}
-		}
-		if (!palette)
-		{
 			palette = FileSystem::PALETTE_PAL;
 		}
-		DSurface::Temp->DrawSHP(palette, image,
-			anim->StartFrame + offset, &pos, &bounds, BlitterFlags(0x400),
-			0, anim->ZAdjust, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+		int brightness = 1000;
+		if (CellClass* pCell = building->GetCell())
+		{
+			brightness = pCell->Intensity_Normal;
+		}
+		brightness = std::clamp(brightness, 0, 2000);
+		using DrawObjectFn = void(__thiscall*)(TechnoClass*, SHPStruct*, int, Point2D*,
+			RectangleStruct*, int, int, int, ZGradient, int, int, int,
+			SHPStruct*, int, int, int, int);
+		drawingNative = true;
+		const int zAdjust = anim->ZAdjust;
+		reinterpret_cast<DrawObjectFn>(0x705E00)(building, image,
+			anim->StartFrame + offset, &pos, &bounds,
+			0, 0, zAdjust, ZGradient::Ground, 0, 1000, 0,
+			nullptr, 0, anim->OffsetX, anim->OffsetY, 0);
+		drawingNative = false;
 	}
 }
 
