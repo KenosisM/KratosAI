@@ -393,6 +393,13 @@ namespace
 		data.InitialCharges = ReadInt(reader, "InitialCharges", data.MaxCharges);
 		data.ChargeTime = ReadInt(reader, "ChargeTime", 0);
 
+		data.Queueable = reader->Get("Skill.Queueable", data.Queueable);
+		if (data.ID == "PL_HTNK_QUEUE")
+		{
+			Debug::Log("[QueueProbe] load %s queueable=%d charges=%d/%d\n",
+				data.ID.c_str(), data.Queueable ? 1 : 0,
+				data.InitialCharges, data.MaxCharges);
+		}
 		const std::string costMoneyText = ReadString(reader, "Cost.Money", "0");
 		const std::string costRootText = ReadString(reader, "Cost", "");
 		data.CostDynamic = uppercase(costMoneyText) == "DYNAMIC"

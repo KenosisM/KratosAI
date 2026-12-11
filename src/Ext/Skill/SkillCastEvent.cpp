@@ -20,7 +20,7 @@ namespace SkillCastEvent
 	}
 
 	bool EnqueueBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
-		TargetKind kind, CellStruct cell, AbstractClass* target)
+		TargetKind kind, CellStruct cell, AbstractClass* target, bool queue)
 	{
 		if (skillId == 0 || casters.empty())
 		{
@@ -33,6 +33,9 @@ namespace SkillCastEvent
 			EventData data{};
 			data.SkillId = skillId;
 			data.Kind = static_cast<uint8_t>(kind);
+			data.Queue = queue ? 1 : 0;
+			Debug::Log("[QueueProbe] event send skill=%llu queue=%d casters=%zu\n",
+				static_cast<unsigned long long>(skillId), data.Queue, casters.size());
 			data.Cell = cell;
 			if (target)
 			{
@@ -96,7 +99,17 @@ namespace SkillCastEvent
 
 				continue;
 			}
-			status->RequestCast(data->SkillId, data->Kind, data->Cell, data->Target);
+			if (data->Queue)
+			{
+				const bool queued = status->EnqueueCast(data->SkillId, data->Kind, data->Cell, data->Target,
+					false, SkillStatus::CastQueueSource::Player);
+				Debug::Log("[QueueProbe] event recv skill=%llu queue=1 ok=%d\n",
+					static_cast<unsigned long long>(data->SkillId), queued ? 1 : 0);
+			}
+			else
+			{
+				status->RequestCast(data->SkillId, data->Kind, data->Cell, data->Target);
+			}
 		}
 	}
 }

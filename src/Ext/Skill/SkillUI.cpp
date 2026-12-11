@@ -632,6 +632,33 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 	return candidates.front();
 }
 
+static TechnoClass* ChooseQueuedCaster(const SkillTypeData* skill,
+	const std::vector<TechnoClass*>& pool, const CellStruct& cell)
+{
+	std::vector<TechnoClass*> candidates{};
+	int bestLoad = INT_MAX;
+	for (TechnoClass* unit : pool)
+	{
+		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status || !status->CanEnqueueCast(skill))
+		{
+			continue;
+		}
+		const int load = status->GetQueuedCastCount(skill->Id);
+		if (load < bestLoad)
+		{
+			bestLoad = load;
+			candidates.clear();
+		}
+		if (load == bestLoad)
+		{
+			candidates.push_back(unit);
+		}
+	}
+	return candidates.empty() ? nullptr : PickNearestCaster(candidates, cell);
+}
+
 static void FilterCasterUnits(const SkillTypeData* skill,
 	std::vector<TechnoClass*>& units, const CellStruct& cell)
 {
@@ -5551,15 +5578,29 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 		}
 
 		SkillStatus* status = ext->GetScript<SkillStatus>();
-		if (!IsEligibleCaster(status, button->Button->SkillId))
+		const bool eligible = skill && skill->Queueable
+			? (status && status->CanEnqueueCast(skill))
+			: IsEligibleCaster(status, button->Button->SkillId);
+		if (!eligible)
 		{
 			continue;
 		}
 
 		selfCasters.push_back(unit);
 	}
+	const bool queueable = skill && skill->Queueable;
+	if (queueable && skill->SelectCaster == SkillSelectCaster::Nearest && selfCasters.size() > 1)
+	{
+		TechnoClass* chosen = ChooseQueuedCaster(skill, selfCasters,
+			CellClass::Coord2Cell(selfCasters.front()->GetCoords()));
+		selfCasters.clear();
+		if (chosen)
+		{
+			selfCasters.push_back(chosen);
+		}
+	}
 	SkillCastEvent::EnqueueBatch(selfCasters, button->Button->SkillId,
-		SkillCastEvent::TargetKind::Self, CellStruct{}, nullptr);
+		SkillCastEvent::TargetKind::Self, CellStruct{}, nullptr, queueable);
 }
 
 void SkillUIManager::OnButtonRightClick(SkillButton* button)
@@ -6312,12 +6353,18 @@ void SkillUIManager::ProcessTargetingInput()
 
 		std::vector<TechnoClass*> casters{};
 
+		const bool queueable = data && data->Queueable;
+		Debug::Log("[QueueProbe] target skill=%s queueable=%d pool=%zu pending=%d\n",
+			data ? data->ID.c_str() : "-", queueable ? 1 : 0,
+			this->TargetingPool.size(), this->TargetingSkill ? 1 : 0);
 		if (this->TargetingSingle)
 		{
-			TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
+			TechnoClass* chosen = queueable
+				? ChooseQueuedCaster(data, this->TargetingPool, cell)
+				: ChooseCasterFromPool(data, this->TargetingPool, cell, nullptr);
 			if (!chosen)
 			{
-				if (RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
+				if (!queueable && RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
 				{
 					this->TargetingWaitRelease = true;
 					this->SuppressNextClick = true;
@@ -6332,15 +6379,27 @@ void SkillUIManager::ProcessTargetingInput()
 		else
 		{
 			casters = this->TargetingPool;
-			if (kind != 0)
+			if (kind != 0 && data)
 			{
-				FilterCasterUnits(data, casters, cell);
+				if (queueable && data->SelectCaster == SkillSelectCaster::Nearest)
+				{
+					TechnoClass* chosen = ChooseQueuedCaster(data, casters, cell);
+					casters.clear();
+					if (chosen)
+					{
+						casters.push_back(chosen);
+					}
+				}
+				else
+				{
+					FilterCasterUnits(data, casters, cell);
+				}
 			}
 		}
 
 			if (casters.empty())
 			{
-				if (RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
+				if (!queueable && RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
 				{
 					this->TargetingWaitRelease = true;
 					this->SuppressNextClick = true;
@@ -6408,27 +6467,30 @@ void SkillUIManager::ProcessTargetingInput()
 		{
 			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
 			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (!IsEligibleCaster(status, this->TargetingSkill))
+			const bool eligible = queueable && data
+				? (status && status->CanEnqueueCast(data))
+				: IsEligibleCaster(status, this->TargetingSkill);
+			if (!eligible)
 			{
 				continue;
 			}
 
 			if (selfCaster && unit == selfCaster)
 			{
-				SkillCastEvent::Raise(unit, this->TargetingSkill,
+				SkillCastEvent::EnqueueBatch({ unit }, this->TargetingSkill,
 					SkillCastEvent::TargetKind::Self,
-					CellClass::Coord2Cell(unit->GetCoords()), unit);
+					CellClass::Coord2Cell(unit->GetCoords()), unit, queueable);
 				raised = true;
 				continue;
 			}
 			commonCasters.push_back(unit);
 		}
 		raised = SkillCastEvent::EnqueueBatch(commonCasters, this->TargetingSkill,
-			static_cast<SkillCastEvent::TargetKind>(kind), cell, commonTarget) || raised;
+			static_cast<SkillCastEvent::TargetKind>(kind), cell, commonTarget, queueable) || raised;
 
 		if (!raised)
 		{
-			if (RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
+			if (!queueable && RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
 			{
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
@@ -6438,10 +6500,11 @@ void SkillUIManager::ProcessTargetingInput()
 			this->SuppressNextClick = true;
 			return;
 		}
-		this->SuppressNextClick = true;
 		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 		const bool repeatMode = shiftHeld || (data && data->Repeat);
 		this->TargetingRepeat = repeatMode;
+		// Repeat targeting must not swallow the next target click.
+		this->SuppressNextClick = !repeatMode;
 		if (!repeatMode)
 		{
 			// Repeat=No: target choice is complete; the cast result is

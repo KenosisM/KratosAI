@@ -16,6 +16,7 @@ namespace SkillPerf
 #include <Ext/Skill/SkillUI.h>
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Common/PlacementManager.h>
+#include <Ext/Common/CommonStatus.h>
 
 #include <algorithm>
 #include <cstring>
@@ -308,7 +309,7 @@ bool SkillStatus::ScanPendingWork() const
 {
 	if (this->ActionActive || this->ActionOneShot
 		|| this->Pending.Active
-		|| this->ChainNextSkill != 0 || this->AutoCastEnabledCount > 0)
+		|| !this->CastQueue.empty() || this->AutoCastEnabledCount > 0)
 	{
 		return true;
 	}
@@ -495,10 +496,128 @@ SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
 	return &inserted.first->second;
 }
 
+int SkillStatus::ReservedCharges(uint64_t skillId) const
+{
+	int count = 0;
+	for (const QueuedCast& queued : this->CastQueue)
+	{
+		if (queued.SkillId == skillId)
+		{
+			count += std::max(1, queued.Remaining);
+		}
+	}
+	return count;
+}
+
+int SkillStatus::GetQueuedCastCount(uint64_t skillId) const
+{
+	int count = 0;
+	for (const QueuedCast& queued : this->CastQueue)
+	{
+		if (skillId == 0 || queued.SkillId == skillId)
+		{
+			count += std::max(1, queued.Remaining);
+		}
+	}
+	return count;
+}
+
+int SkillStatus::GetQueueCapacity(const SkillTypeData* data) const
+{
+	if (!data)
+	{
+		return 0;
+	}
+	return std::max(0, General::Data()->QueueLimit);
+}
+
+bool SkillStatus::CanEnqueueCast(const SkillTypeData* data)
+{
+	if (!data || !data->Queueable || !this->pTechno
+		|| !this->pTechno->IsAlive || this->pTechno->InLimbo
+		|| data->Type == SkillType::Production || !this->HasSkill(data->Id))
+	{
+		return false;
+	}
+	const int capacity = this->GetQueueCapacity(data);
+	if (capacity <= 0)
+	{
+		return false;
+	}
+	this->EnsureRuntime(data);
+	if (!this->CanCast(data->Id))
+	{
+		return false;
+	}
+	const bool hasSpace = this->GetQueuedCastCount() < capacity;
+	const bool canReplace = std::any_of(this->CastQueue.begin(), this->CastQueue.end(),
+		[&](const QueuedCast& queued) { return queued.SkillId == data->Id; });
+	return hasSpace || canReplace;
+}
+
+bool SkillStatus::EnqueueCast(uint64_t skillId, uint8_t kind, CellStruct cell,
+	TargetClass target, bool autoCast, CastQueueSource source)
+{
+	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data || !data->Queueable || !this->pTechno)
+	{
+		return false;
+	}
+	if (!this->CanEnqueueCast(data))
+	{
+		return false;
+	}
+	const int capacity = this->GetQueueCapacity(data);
+	if (capacity <= 0)
+	{
+		return false;
+	}
+	this->EnsureRuntime(data);
+	QueuedCast queued{};
+	queued.SkillId = skillId;
+	queued.Kind = kind;
+	queued.Cell = cell;
+	queued.Target = target;
+	queued.AutoCast = autoCast;
+	queued.Source = source;
+	queued.TargetMode = data->NextTarget;
+	queued.Delay = 0;
+	queued.Remaining = 1;
+
+	const bool hasSpace = this->GetQueuedCastCount() < capacity;
+	if (hasSpace)
+	{
+		this->CastQueue.push_back(queued);
+		this->CastQueueCursors[data->Id] = 0;
+		this->InvalidateWorkCache();
+		return true;
+	}
+
+	std::vector<size_t> matching{};
+	for (size_t i = 0; i < this->CastQueue.size(); ++i)
+	{
+		if (this->CastQueue[i].SkillId == data->Id)
+		{
+			matching.push_back(i);
+		}
+	}
+	if (matching.empty())
+	{
+		return false;
+	}
+
+	int& cursor = this->CastQueueCursors[data->Id];
+	const size_t slot = matching[static_cast<size_t>(cursor) % matching.size()];
+	this->CastQueue[slot] = queued;
+	cursor = static_cast<int>((static_cast<size_t>(cursor) + 1) % matching.size());
+	this->InvalidateWorkCache();
+	return true;
+}
+
 void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target)
 {
-	if (!data || data->NextSkill.empty())
+	if (!data || data->NextSkill.empty() || !this->pTechno)
 	{
 		return;
 	}
@@ -510,107 +629,150 @@ void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
 		return;
 	}
 
-	int remaining = data->NextCount - 1;
-	if (this->ChainActive && this->ChainNextSkill == nextId && data->Id == nextId)
+	const int limit = General::Data()->QueueLimit;
+	const int available = limit - this->GetQueuedCastCount();
+	if (available <= 0)
 	{
-		remaining = --this->ChainRemaining;
-	}
-	else
-	{
-		this->ChainActive = true;
-	}
-
-	if (nextId == data->Id && remaining <= 0)
-	{
-		this->ChainActive = false;
 		return;
 	}
 
-	this->ChainNextSkill = nextId;
-	this->ChainRemaining = remaining;
-	this->ChainDelay = std::max(0, data->NextDelay);
-	this->ChainNextTargetMode = data->NextTarget;
-	this->ChainKind = targetKind;
-	this->ChainCell = cell;
-	this->ChainTarget = target;
-
-
+	QueuedCast queued{};
+	queued.SkillId = nextId;
+	queued.Kind = targetKind;
+	queued.Cell = cell;
+	queued.Target = target;
+	queued.AutoCast = true;
+	queued.Source = CastQueueSource::Next;
+	queued.TargetMode = data->NextTarget;
+	queued.Delay = std::max(0, data->NextDelay);
+	queued.Remaining = std::min(std::max(1, data->NextCount), available);
+	this->CastQueue.push_back(queued);
+	this->InvalidateWorkCache();
 }
 
 void SkillStatus::ProcessNext()
 {
-	if (!this->ChainNextSkill)
+	if (this->CastQueue.empty() || this->Pending.Active)
 	{
 		return;
 	}
-	if (this->ChainDelay > 0)
+	if (SkillUIManager::Instance.PlacementMode)
 	{
-		--this->ChainDelay;
 		return;
 	}
 
-	const uint64_t nextId = this->ChainNextSkill;
-	SkillTypeData* next = SkillTypeRegistry::Get(nextId);
-	const uint8_t targetKind = this->ChainKind;
-	const CellStruct cell = this->ChainCell;
-	const TargetClass target = this->ChainTarget;
-	const SkillNextTarget nextTargetMode = this->ChainNextTargetMode;
-	this->ChainNextSkill = 0;
+	QueuedCast& front = this->CastQueue.front();
+	if (front.Delay > 0)
+	{
+		--front.Delay;
+		return;
+	}
 
+	SkillTypeData* next = SkillTypeRegistry::Get(front.SkillId);
 	if (!next || !this->pTechno)
 	{
+		this->CastQueue.pop_front();
 		return;
+	}
+
+	if (front.Kind == 2)
+	{
+		ObjectClass* target = front.Target.As_Object();
+		if (!target || !target->IsAlive || target->InLimbo)
+		{
+			this->CastQueue.pop_front();
+			return;
+		}
 	}
 
 	this->EnsureRuntime(next);
 
 	if (next->Type == SkillType::Production)
 	{
-		if (!this->HasProductionOrder(nextId) && this->GetProductionReadyCount(nextId) == 0)
+		const uint64_t skillId = front.SkillId;
+		this->CastQueue.pop_front();
+		if (!this->HasProductionOrder(skillId) && this->GetProductionReadyCount(skillId) == 0)
 		{
-			this->StartProduction(nextId);
+			this->StartProduction(skillId);
 		}
 		return;
 	}
+
+	if (!this->CanCast(front.SkillId))
+	{
+		if (next->MaxCharges > 0)
+		{
+			auto runtime = this->Runtimes.find(front.SkillId);
+			if (runtime != this->Runtimes.end() && runtime->second.ChargeCount <= 0)
+			{
+				this->CastQueue.clear();
+				this->InvalidateWorkCache();
+			}
+		}
+		return;
+	}
+
+	QueuedCast queued = front;
+	const uint64_t admissionBefore = this->CastAdmissionSerial;
+	bool admitted = false;
 
 	if (next->Type == SkillType::Self)
 	{
-		this->RequestCast(nextId, 0,
+		this->RequestCast(queued.SkillId, 0,
 			CellClass::Coord2Cell(this->pTechno->GetCoords()),
-			TargetClass(this->pTechno), true);
-		return;
+			TargetClass(this->pTechno), queued.AutoCast);
 	}
 
-	if (next->Type == SkillType::Target)
+	else if (next->Type == SkillType::Target)
 	{
-		if (nextTargetMode == SkillNextTarget::Self)
+		if (queued.TargetMode == SkillNextTarget::Self)
 		{
-			this->RequestCast(nextId, 2,
+			this->RequestCast(queued.SkillId, 2,
 				CellClass::Coord2Cell(this->pTechno->GetCoords()),
-				TargetClass(this->pTechno), true);
-			return;
+				TargetClass(this->pTechno), queued.AutoCast);
 		}
-		if (nextTargetMode == SkillNextTarget::Retarget)
+		else if (queued.TargetMode == SkillNextTarget::Retarget && queued.Source == CastQueueSource::Next)
 		{
-			SkillRuntime* nextRuntime = this->GetRuntime(nextId);
+			SkillRuntime* nextRuntime = this->GetRuntime(queued.SkillId);
 			if (nextRuntime && nextRuntime->AutoCastEnabled)
 			{
-				// Auto continuation picks its own target through ProcessAutoCast.
-				return;
+				admitted = true;
 			}
-			std::vector<TechnoClass*> casters{ this->pTechno };
-			SkillUIManager::RequestPlayerTargeting(
-				nextId, next->AllowGround ? 3 : 2, casters);
-			return;
+			else
+			{
+				std::vector<TechnoClass*> casters{ this->pTechno };
+				SkillUIManager::RequestPlayerTargeting(
+					queued.SkillId, next->AllowGround ? 3 : 2, casters);
+				admitted = SkillUIManager::Instance.Targeting;
+			}
 		}
-		if (targetKind == 0)
+		else if (queued.Kind != 0)
 		{
-			return;
+			this->RequestCast(queued.SkillId, queued.Kind, queued.Cell, queued.Target, queued.AutoCast);
 		}
-		this->RequestCast(nextId, targetKind, cell, target, true);
+	}
 
+	if (this->CastAdmissionSerial != admissionBefore || this->Pending.Active)
+	{
+		admitted = true;
+	}
+	if (admitted)
+	{
+		this->CastQueue.erase(this->CastQueue.begin());
+		if (queued.Remaining > 1)
+		{
+			QueuedCast remaining = queued;
+			--remaining.Remaining;
+			this->CastQueue.push_front(remaining);
+		}
+	}
+	else
+	{
+		this->CastQueue.clear();
+		this->InvalidateWorkCache();
 	}
 }
+
 void SkillStatus::ProcessAutoCast()
 {
 	if (!this->pTechno || this->Pending.Active || this->AutoCastEnabledCount <= 0)
@@ -846,15 +1008,8 @@ void SkillStatus::Clean()
 	this->Pending = {};
 	this->PendingReadyProduction = 0;
 
-	this->ChainNextSkill = 0;
-	this->ChainRemaining = 0;
-	this->ChainDelay = 0;
-	this->ChainDepth = 0;
-	this->ChainActive = false;
-	this->ChainKind = 0;
-	this->ChainCell = {};
-	this->ChainTarget = TargetClass();
-	this->ChainNextTargetMode = SkillNextTarget::Keep;
+	this->CastQueue.clear();
+	this->CastQueueCursors.clear();
 
 	this->ActionElapsed = 0;
 	this->ActionStartFrame = 0;
@@ -4092,9 +4247,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
 			0, 1, "execute-cast");
 	}
+	++this->CastAdmissionSerial;
 	this->StartChannel(data, targetKind, cell, target, autoCast);
-
-
 }
 
 void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)

@@ -346,6 +346,44 @@ public:
 		}
 	};
 
+	enum class CastQueueSource : uint8_t
+	{
+		Player = 0,
+		Next = 1,
+		Auto = 2
+	};
+
+	struct QueuedCast
+	{
+		uint64_t SkillId = 0;
+		uint8_t Kind = 0;
+		CellStruct Cell{};
+		TargetClass Target{};
+		bool AutoCast = false;
+		CastQueueSource Source = CastQueueSource::Player;
+		SkillNextTarget TargetMode = SkillNextTarget::Keep;
+		int Delay = 0;
+		int Remaining = 1;
+		int Failures = 0;
+
+		template <typename T>
+		bool Serialize(T& stream)
+		{
+			return stream
+				.Process(this->SkillId)
+				.Process(this->Kind)
+				.Process(this->Cell)
+				.Process(this->Target)
+				.Process(this->AutoCast)
+				.Process(this->Source)
+				.Process(this->TargetMode)
+				.Process(this->Delay)
+				.Process(this->Remaining)
+				.Process(this->Failures)
+				.Success();
+		}
+	};
+
 	struct PendingCastData
 	{
 		bool Active = false;
@@ -425,15 +463,9 @@ public:
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
 	uint64_t PendingReadyProduction = 0;
-	uint64_t ChainNextSkill = 0;
-	int ChainRemaining = 0;
-	int ChainDelay = 0;
-	int ChainDepth = 0;
-	bool ChainActive = false;
-	uint8_t ChainKind = 0;
-	CellStruct ChainCell{};
-	TargetClass ChainTarget{};
-	SkillNextTarget ChainNextTargetMode = SkillNextTarget::Keep;
+	std::deque<QueuedCast> CastQueue{};
+	std::map<uint64_t, int> CastQueueCursors{};
+	uint64_t CastAdmissionSerial = 0;
 
 #pragma region save/load
 	template <typename T>
@@ -449,15 +481,8 @@ public:
 			.Process(this->ProductionQueues)
 			.Process(this->Pending)
 			.Process(this->PendingReadyProduction)
-			.Process(this->ChainNextSkill)
-			.Process(this->ChainRemaining)
-			.Process(this->ChainDelay)
-			.Process(this->ChainDepth)
-			.Process(this->ChainActive)
-			.Process(this->ChainKind)
-			.Process(this->ChainCell)
-			.Process(this->ChainTarget)
-			.Process(this->ChainNextTargetMode)
+			.Process(this->CastQueue)
+			.Process(this->CastQueueCursors)
 			.Success();
 	}
 
@@ -479,6 +504,11 @@ public:
 public:
 	bool IsInRange(const CellStruct& targetCell, int range, int minRange = 0);
 	bool IsTooClose(const CellStruct& targetCell, int minRange);
+	bool CanEnqueueCast(const SkillTypeData* data);
+	bool EnqueueCast(uint64_t skillId, uint8_t kind, CellStruct cell, TargetClass target,
+		bool autoCast, CastQueueSource source);
+	int GetQueuedCastCount(uint64_t skillId = 0) const;
+	int GetQueueCapacity(const SkillTypeData* data) const;
 
 private:
 	std::map<uint64_t, std::vector<SkillEffectStackEntry>> SkillEffectStacks{};
@@ -527,6 +557,7 @@ private:
 	void ApplyRemoveEffectsEnd(const SkillStageData& stage);
 	void QueueNext(const SkillTypeData* data, uint8_t targetKind, CellStruct cell,
 		TargetClass target);
+	int ReservedCharges(uint64_t skillId) const;
 	SkillRuntime MakeRuntime(const SkillTypeData* data, int order) const;
 	SkillRuntime* EnsureRuntime(const SkillTypeData* data);
 	void ProcessNext();

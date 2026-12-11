@@ -84,6 +84,7 @@ namespace SkillCastEvent
 		TargetClass Casters[MaxCasters];
 		uint64_t SkillId;
 		uint8_t Kind;
+		uint8_t Queue;
 		CellStruct Cell;
 		TargetClass Target;
 
@@ -91,6 +92,7 @@ namespace SkillCastEvent
 			: Count(0)
 			, SkillId(0)
 			, Kind(0)
+			, Queue(0)
 			, Cell{}
 			, Target(nullptr)
 		{
@@ -103,6 +105,6 @@ namespace SkillCastEvent
 
 	void Raise(TechnoClass* caster, uint64_t skillId, TargetKind kind, CellStruct cell, AbstractClass* target);
 	bool EnqueueBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
-		TargetKind kind, CellStruct cell, AbstractClass* target);
+		TargetKind kind, CellStruct cell, AbstractClass* target, bool queue = false);
 	void Respond(SyncEventManager::Event* pEvent);
 }
