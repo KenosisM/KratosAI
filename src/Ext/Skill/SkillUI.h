@@ -399,6 +399,10 @@ struct SkillPanel
 	std::vector<CommandSetData*> Sets{};
 	SkillBar* Bar = nullptr;
 	std::vector<SkillButton*> Buttons{};
+	int LayoutX = 0;
+	int LayoutY = 0;
+	int VisibleStartRow = 0;
+	int VisibleStartColumn = 0;
 };
 
 struct SkillSetOverride
@@ -509,6 +513,8 @@ public:
 		int oldValue, int newValue, bool structural, const char* source,
 		SkillUiChangeKind kind);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
+	bool ApplyGroupViewport(SkillPanel& panel, int x, int y, int columns,
+		int width, int height, int spacing, bool useSlot);
 	static void OnGadgetDestroyed(GadgetClass* gadget);
 
 	void OnButtonClick(SkillButton* button);
@@ -530,6 +536,7 @@ public:
 	void ProcessTargetingInput();
 	bool IsTargeting() const;
 	bool ConsumeSuppressClick();
+	bool ScrollPanelAt(const Point2D& point, int direction);
 	bool IsMouseOver() const;
 
 	static void OnGScreenRender(EventSystem* sender, Event e, void* args);

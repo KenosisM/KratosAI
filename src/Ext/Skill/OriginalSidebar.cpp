@@ -21,12 +21,34 @@ namespace OriginalSidebar
 	{
 		std::array<TabState, 4> Tabs{};
 
-		int ResolveTab(const SkillGroupData* group, const CommandButtonData* button)
+		const CommandSetData* CollectorOf(const SkillPanel& panel)
+		{
+			return panel.Set && panel.Set->Collector ? panel.Set : nullptr;
+		}
+
+		bool PanelOverrideActive(const SkillPanel& panel)
+		{
+			const CommandSetData* collector = CollectorOf(panel);
+			if (collector && collector->OverrideOriginal)
+			{
+				return true;
+			}
+			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
+			return group && group->OverrideOriginal;
+		}
+
+		int ResolveTab(const SkillPanel& panel, const CommandButtonData* button)
 		{
 			if (button && button->OverrideGoTo >= 0 && button->OverrideGoTo < 4)
 			{
 				return button->OverrideGoTo;
 			}
+			const CommandSetData* collector = CollectorOf(panel);
+			if (collector && collector->OriginalTab >= 0 && collector->OriginalTab < 4)
+			{
+				return collector->OriginalTab;
+			}
+			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
 			if (group && group->OriginalTab >= 0 && group->OriginalTab < 4)
 			{
 				return group->OriginalTab;
@@ -51,9 +73,12 @@ namespace OriginalSidebar
 
 	bool TakeoverActive()
 	{
-		if (!AudioVisual::Data()->HijackCommandBar)
+		for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
 		{
-			return false;
+			if (set.Collector && set.OverrideOriginal)
+			{
+				return true;
+			}
 		}
 		for (const auto& [id, group] : SkillGroupRegistry::GetAll())
 		{
@@ -94,7 +119,7 @@ namespace OriginalSidebar
 				continue;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!group || !group->OverrideOriginal || group->HasNonGlobalMember)
+			if (!PanelOverrideActive(panel) || (group && group->HasNonGlobalMember))
 			{
 				continue;
 			}
@@ -102,7 +127,7 @@ namespace OriginalSidebar
 			{
 				panel.Bar->InGScreen = GScreenClass::Instance->AddButton(panel.Bar);
 			}
-			const int panelTab = ResolveTab(group, nullptr);
+			const int panelTab = ResolveTab(panel, nullptr);
 			if (Tabs[panelTab].Rect.Width <= 0)
 			{
 				const RectangleStruct sidebar = DSurface::SidebarBounds();
@@ -126,7 +151,7 @@ namespace OriginalSidebar
 					continue;
 				}
 				button->LayoutVisible = false;
-				const int tabIndex = ResolveTab(group, button->Button);
+				const int tabIndex = ResolveTab(panel, button->Button);
 				if (tabIndex != SidebarClass::Instance->ActiveTabIndex)
 				{
 					continue;
@@ -224,7 +249,7 @@ namespace OriginalSidebar
 				continue;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!group || !group->OverrideOriginal || group->HasNonGlobalMember)
+			if (!PanelOverrideActive(panel) || (group && group->HasNonGlobalMember))
 			{
 				continue;
 			}
@@ -276,7 +301,7 @@ namespace OriginalSidebar
 				continue;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!group || !group->OverrideOriginal || group->HasNonGlobalMember)
+			if (!PanelOverrideActive(panel) || (group && group->HasNonGlobalMember))
 			{
 				continue;
 			}
@@ -308,7 +333,7 @@ namespace OriginalSidebar
 				continue;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!group || !group->OverrideOriginal || group->HasNonGlobalMember)
+			if (!PanelOverrideActive(panel) || (group && group->HasNonGlobalMember))
 			{
 				continue;
 			}
@@ -380,11 +405,11 @@ namespace OriginalSidebar
 				continue;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!group || !group->OverrideOriginal)
+			if (!PanelOverrideActive(panel))
 			{
 				continue;
 			}
-			if (group->HasNonGlobalMember)
+			if (group && group->HasNonGlobalMember)
 			{
 				Debug::Log("[OriginalSidebar] group [%s] has non-global member; skipped\n",
 					panel.Group.c_str());
@@ -397,7 +422,7 @@ namespace OriginalSidebar
 				{
 					continue;
 				}
-				const int tabIndex = ResolveTab(group, button->Button);
+				const int tabIndex = ResolveTab(panel, button->Button);
 				Tabs[tabIndex].Active = true;
 				Tabs[tabIndex].Slots.push_back(Slot{
 					button->Button->SkillId, button->Button, button, tabIndex,
@@ -521,12 +546,20 @@ DEFINE_HOOK(0x6A9692, OriginalSidebar_SkipNativeCameoDraw, 0xE)
 DEFINE_HOOK(0x777991, OriginalSidebar_WheelScroll, 0x7)
 {
 	const int wParam = R->ECX();
+	const int delta = static_cast<short>(wParam >> 16);
 	if (OriginalSidebar::IsCursorOverSidebar())
 	{
-		const int delta = static_cast<short>(wParam >> 16);
 		if (delta != 0)
 		{
 			OriginalSidebar::ScrollActiveTab(delta > 0 ? -1 : 1);
+		}
+	}
+	else if (delta != 0 && WWMouseClass::Instance)
+	{
+		Point2D point{};
+		if (WWMouseClass::Instance->GetCoords(&point))
+		{
+			SkillUIManager::Instance.ScrollPanelAt(point, delta > 0 ? -1 : 1);
 		}
 	}
 	R->ECX(wParam);

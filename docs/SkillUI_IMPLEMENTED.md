@@ -229,29 +229,42 @@ SlotAt
 0x6AAD23 仍只是 native 点击入口；数据源已换成技能按钮自己的 Rect。
 
 
-## 13. 2026-12-10 HijackCommandBar 总开关
+## 13. 2026-12-11 技能侧栏激活条件（唯一）
 
-唯一配置：
+`HijackCommandBar` 已删除，不再有总开关。
 
-```ini
-[AudioVisual]
-HijackCommandBar=yes
-```
-
-默认 false。关闭/缺失时：
+唯一激活条件：
 
 ```text
-OriginalSidebar::TakeoverActive() -> false
-SkillUIManager::InitIO() 只 InitClear，不建立技能 UI
-所有 side bar hook 返回 native
+任意 Group:
+  UI.OverrideOriginal=yes
 ```
 
-代码位置：
+效果：
 
 ```text
-src/Ext/Common/CommonStatus.h  AudioVisualData::HijackCommandBar
+有 OverrideOriginal 的 Group:
+  OriginalSidebar::TakeoverActive() = true
+  该 Group 进入原版 Sidebar 接管路径
+
+没有 Group 激活:
+  TakeoverActive() = false
+  native Cameo 原样
+  常规 SkillPanel 仍可独立工作
+```
+
+代码：
+
+```text
 src/Ext/Skill/OriginalSidebar.cpp  TakeoverActive
-src/Ext/Skill/SkillUI.cpp  InitIO
+src/Ext/Skill/SkillUI.cpp          InitIO（已移除总开关门）
+src/Ext/Common/CommonStatus.h      HijackCommandBar 已删除
+```
+
+不再使用：
+
+```text
+[AudioVisual] HijackCommandBar
 ```
 
 ## 14. 当前 tooltip 状态（未通过，禁止当方案复用）
@@ -259,7 +272,7 @@ src/Ext/Skill/SkillUI.cpp  InitIO
 ```text
 0x6A92E8 / 0x478E30 仍是 native Cameo 文本劫持
 该方案已被用户驳回
-HijackCommandBar 只负责整套流程开关，不代表 tooltip 已解耦
+技能侧栏激活只由 OverrideOriginal 决定，不代表 tooltip 已解耦
 ```
 
 已确认但尚未落地的标准路径：

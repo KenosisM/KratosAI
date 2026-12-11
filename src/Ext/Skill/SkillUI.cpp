@@ -2326,10 +2326,6 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 void SkillUIManager::InitIO()
 {
 	this->InitClear();
-	if (!AudioVisual::Data()->HijackCommandBar)
-	{
-		return;
-	}
 
 	INIBufferReader* reader = INI::GetSection(INI::Rules, "SkillUI");
 	if (reader)
@@ -2826,6 +2822,43 @@ static bool SetHasVisibleContribution(TechnoClass* unit, CommandSetData* set)
 	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 	if (!status)
 	{
+		return false;
+	}
+	if (set->Collector)
+	{
+		auto tagMatches = [&](const CommandButtonData* button)
+		{
+			if (set->CollectTags.empty())
+			{
+				return true;
+			}
+			for (const std::string& tag : button->Tags)
+			{
+				const std::string normalized = uppercase(tag);
+				for (const std::string& wanted : set->CollectTags)
+				{
+					if (normalized == uppercase(wanted))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		};
+		CommandSetRegistry::EnsureAllButtonsRegistered();
+		for (const auto& [id, registered] : CommandSetRegistry::GetAllButtons())
+		{
+			CommandButtonData* button = const_cast<CommandButtonData*>(&registered);
+			if (!button || button->Action != CommandAction::CastSkill
+				|| button->SkillId == 0 || !tagMatches(button))
+			{
+				continue;
+			}
+			if (IsCommandButtonVisible(button, status, true))
+			{
+				return true;
+			}
+		}
 		return false;
 	}
 	auto visible = [&](const std::string& buttonId)
@@ -3396,6 +3429,72 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			ownerStatuses.push_back(unitStatus);
 		}
 	}
+	CommandSetData* collector = nullptr;
+	for (CommandSetData* candidate : activeSets)
+	{
+		if (candidate && candidate->Collector)
+		{
+			collector = candidate;
+			break;
+		}
+	}
+	if (collector)
+	{
+		CommandSetRegistry::EnsureAllButtonsRegistered();
+		std::vector<PanelSlotEntry> collected{};
+		std::set<CommandButtonData*> seen{};
+		auto tagMatches = [&](const CommandButtonData* button)
+		{
+			if (collector->CollectTags.empty())
+			{
+				return true;
+			}
+			for (const std::string& tag : button->Tags)
+			{
+				const std::string normalized = uppercase(tag);
+				for (const std::string& wanted : collector->CollectTags)
+				{
+					if (normalized == uppercase(wanted))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		};
+		for (const auto& [id, registered] : CommandSetRegistry::GetAllButtons())
+		{
+			CommandButtonData* button = const_cast<CommandButtonData*>(&registered);
+			if (!button || button->Action != CommandAction::CastSkill
+				|| button->SkillId == 0 || !tagMatches(button)
+				|| !seen.insert(button).second)
+			{
+				continue;
+			}
+			for (SkillStatus* ownerStatus : ownerStatuses)
+			{
+				if (ownerStatus && ownerStatus->HasSkill(button->SkillId)
+					&& IsCommandButtonVisible(button, ownerStatus, true))
+				{
+					collected.push_back(PanelSlotEntry{
+						button, collector, static_cast<int>(collected.size()) });
+					break;
+				}
+			}
+		}
+		std::stable_sort(collected.begin(), collected.end(),
+			[](const PanelSlotEntry& a, const PanelSlotEntry& b)
+			{
+				return a.Data->CollectPriority > b.Data->CollectPriority;
+			});
+		if (collected.empty())
+		{
+			ClearPanel(panel);
+			return false;
+		}
+		return BuildPanelEntries(panel, collector, activeSets, collected, scopedUnits);
+	}
+
 	auto add = [&](CommandSetData* set, CommandButtonData* button)
 	{
 		if (button && slot < this->MaxSlots)
@@ -3772,15 +3871,153 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 	return !panel.Buttons.empty();
 }
 
+bool SkillUIManager::ApplyGroupViewport(SkillPanel& panel, int x, int y,
+	int columns, int width, int height, int spacing, bool useSlot)
+{
+	SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
+	CommandSetData* collector = panel.Set && panel.Set->Collector ? panel.Set : nullptr;
+	if (!group && !collector)
+	{
+		return false;
+	}
+	for (SkillButton* button : panel.Buttons)
+	{
+		if (button)
+		{
+			button->LayoutVisible = true;
+		}
+	}
+	const bool useCameoLayout = (collector && collector->OverrideOriginal)
+		|| (group && group->OverrideOriginal);
+	if (useCameoLayout)
+	{
+		panel.VisibleStartRow = 0;
+		panel.VisibleStartColumn = 0;
+		return false;
+	}
+	const int groupMaxRows = group ? group->MaxRows : 0;
+	const int groupMaxColumns = group ? group->MaxColumns : 0;
+	const int groupScrollMode = group ? group->ScrollMode : 0;
+	const int groupScrollStep = group ? group->ScrollStep : 1;
+	const int maxRowsConfig = collector && collector->MaxRows > 0
+		? collector->MaxRows : groupMaxRows;
+	const int maxColumnsConfig = collector && collector->MaxColumns > 0
+		? collector->MaxColumns : groupMaxColumns;
+	const int scrollMode = collector && collector->ScrollMode != 0
+		? collector->ScrollMode : groupScrollMode;
+	const int scrollStep = collector && collector->ScrollStep > 0
+		? collector->ScrollStep : groupScrollStep;
+	(void)scrollStep;
+
+	if ((maxRowsConfig <= 0 && maxColumnsConfig <= 0 && scrollMode == 0)
+		|| columns <= 0 || panel.Buttons.empty())
+	{
+		panel.VisibleStartRow = 0;
+		panel.VisibleStartColumn = 0;
+		return false;
+	}
+
+	const int count = static_cast<int>(panel.Buttons.size());
+	const int fullRows = std::max(1, (count + columns - 1) / columns);
+	const int maxRows = maxRowsConfig > 0
+		? std::min(fullRows, maxRowsConfig) : fullRows;
+	const int maxColumns = maxColumnsConfig > 0
+		? std::min(columns, maxColumnsConfig) : columns;
+
+	int startRow = 0;
+	int startColumn = 0;
+	if (scrollMode == 1)
+	{
+		startRow = std::clamp(panel.VisibleStartRow, 0, std::max(0, fullRows - maxRows));
+	}
+	else if (scrollMode == 2)
+	{
+		startColumn = std::clamp(panel.VisibleStartColumn, 0,
+			std::max(0, columns - maxColumns));
+	}
+	panel.VisibleStartRow = startRow;
+	panel.VisibleStartColumn = startColumn;
+
+	const int visibleRows = std::min(maxRows, std::max(0, fullRows - startRow));
+	const int visibleColumns = std::min(maxColumns, std::max(0, columns - startColumn));
+	const int pitchX = width + spacing;
+	const int pitchY = height + spacing;
+
+	for (size_t i = 0; i < panel.Buttons.size(); ++i)
+	{
+		SkillButton* button = panel.Buttons[i];
+		if (!button)
+		{
+			continue;
+		}
+		const int slot = useSlot ? std::max(0, button->Slot - 1) : static_cast<int>(i);
+		const int row = slot / columns;
+		const int column = slot % columns;
+		const bool visible = row >= startRow && row < startRow + visibleRows
+			&& column >= startColumn && column < startColumn + visibleColumns;
+		button->LayoutVisible = visible;
+		if (visible)
+		{
+			button->SetPosition(x + (column - startColumn) * pitchX,
+				y + (row - startRow) * pitchY);
+		}
+	}
+
+	if (panel.Bar)
+	{
+		panel.Bar->SetPosition(x, y);
+		panel.Bar->SetDimension(
+			std::max(0, visibleColumns * pitchX - spacing),
+			std::max(0, visibleRows * pitchY - spacing));
+		panel.Bar->Disabled = visibleColumns <= 0 || visibleRows <= 0;
+	}
+	return true;
+}
+
 void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverride)
 {
 	(void)countOverride;
+	panel.LayoutX = x;
+	panel.LayoutY = y;
 	if (!panel.Bar)
 	{
 		return;
 	}
 
 	std::vector<CommandSetData*> sets = panel.Sets;
+	if (panel.Set && panel.Set->Collector)
+	{
+		CommandSetData* base = panel.Set;
+		const int width = ClampInt(base->ButtonWidth, 16, 128);
+		const int height = ClampInt(base->ButtonHeight, 16, 128);
+		const int spacing = ClampInt(base->Spacing, 0, 32);
+		const int count = static_cast<int>(panel.Buttons.size());
+		int columns = base->Columns > 0 ? base->Columns : std::max(1, count);
+		columns = std::max(1, std::min(columns, 32));
+		for (size_t i = 0; i < panel.Buttons.size(); ++i)
+		{
+			SkillButton* button = panel.Buttons[i];
+			if (!button)
+			{
+				continue;
+			}
+			const int col = static_cast<int>(i) % columns;
+			const int row = static_cast<int>(i) / columns;
+			button->SetPosition(x + col * (width + spacing),
+				y + row * (height + spacing));
+			button->SetDimension(width, height);
+		}
+		if (panel.Bar)
+		{
+			const int rows = std::max(1, (count + columns - 1) / columns);
+			panel.Bar->SetPosition(x, y);
+			panel.Bar->SetDimension(columns * (width + spacing) - spacing,
+				rows * (height + spacing) - spacing);
+			panel.Bar->Disabled = false;
+			ApplyGroupViewport(panel, x, y, columns, width, height, spacing, false);
+		}
+		return;
+	}
 	if (panel.Combine && panel.Set)
 	{
 		CommandSetData* base = panel.Set;
@@ -3810,6 +4047,7 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 			panel.Bar->SetDimension(columns * (width + spacing) - spacing,
 				rows * (height + spacing) - spacing);
 			panel.Bar->Disabled = false;
+			ApplyGroupViewport(panel, x, y, columns, width, height, spacing, true);
 		}
 		return;
 	}
@@ -3919,6 +4157,15 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 	panel.Bar->SetPosition(minX - 4, minY - 4);
 	panel.Bar->SetDimension(maxX - minX + 8, maxY - minY + 8);
 	panel.Bar->Disabled = false;
+	if (sets.size() == 1 && panel.Set && panel.Set->Layout == CommandLayout::Grid)
+	{
+		const int columns = panel.Set->Columns > 0
+			? panel.Set->Columns : std::max(1, static_cast<int>(panel.Buttons.size()));
+		const int width = ClampInt(panel.Set->ButtonWidth, 16, 128);
+		const int height = ClampInt(panel.Set->ButtonHeight, 16, 128);
+		const int spacing = ClampInt(panel.Set->Spacing, 0, 32);
+		ApplyGroupViewport(panel, x, y, columns, width, height, spacing, false);
+	}
 }
 
 void SkillUIManager::RegisterGlobalUnit(TechnoClass* unit)
@@ -6554,6 +6801,45 @@ void SkillUIManager::Back()
 	const std::set<std::string> groups{ NormalizeGroupId(set->Group) };
 	this->RebuildGroupsForUnits(units, false, &groups);
 	this->Invalidate(SkillInvalidateReason::LocalGroups);
+}
+
+bool SkillUIManager::ScrollPanelAt(const Point2D& point, int direction)
+{
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (!panel.Bar || panel.Bar->SidebarSurface || panel.Bar->Disabled)
+		{
+			continue;
+		}
+		SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
+		CommandSetData* collector = panel.Set && panel.Set->Collector ? panel.Set : nullptr;
+		const int scrollMode = collector && collector->ScrollMode != 0
+			? collector->ScrollMode : (group ? group->ScrollMode : 0);
+		if (scrollMode == 0)
+		{
+			continue;
+		}
+		if (point.X < panel.Bar->X || point.X >= panel.Bar->X + panel.Bar->Width
+			|| point.Y < panel.Bar->Y || point.Y >= panel.Bar->Y + panel.Bar->Height)
+		{
+			continue;
+		}
+
+		const int step = std::max(1, collector ? collector->ScrollStep
+			: (group ? group->ScrollStep : 1));
+		if (scrollMode == 1)
+		{
+			panel.VisibleStartRow = std::max(0, panel.VisibleStartRow + direction * step);
+		}
+		else
+		{
+			panel.VisibleStartColumn = std::max(0,
+				panel.VisibleStartColumn + direction * step);
+		}
+		LayoutPanel(panel, panel.LayoutX, panel.LayoutY, 0);
+		return true;
+	}
+	return false;
 }
 
 bool SkillUIManager::IsMouseOver() const

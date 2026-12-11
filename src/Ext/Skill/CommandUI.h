@@ -55,6 +55,8 @@ struct CommandButtonData
 	std::string Skill{};
 	uint64_t SkillId = 0;
 	std::string CommandSet{};
+	std::vector<std::string> Tags{};
+	int CollectPriority = 0;
 
 	std::string Icon{};
 	int IconFrame = 0;
@@ -92,6 +94,14 @@ struct CommandSetData
 	std::string ID{};
 
 	bool IsGlobal = false;
+	bool Collector = false;
+	std::vector<std::string> CollectTags{};
+	bool OverrideOriginal = false;
+	int OriginalTab = -1;
+	int MaxRows = 0;
+	int MaxColumns = 0;
+	int ScrollMode = 0;
+	int ScrollStep = 1;
 	int Priority = 0;
 
 	CommandAnchor Anchor = CommandAnchor::Screen;
@@ -135,8 +145,10 @@ struct SkillGroupData
 	bool HasSection = false;
 	bool OverrideOriginal = false;
 	int OriginalTab = -1;
-	int MaxVisible = 0;
-	int ScrollMode = 0;
+	int MaxRows = 0;
+	int MaxColumns = 0;
+	int ScrollMode = 0; // 0=None, 1=Rows, 2=Columns
+	int ScrollStep = 1;
 	bool HasNonGlobalMember = false;
 };
 
@@ -157,6 +169,7 @@ class CommandSetRegistry
 public:
 	static CommandSetData* GetOrRegister(const std::string& id);
 	static CommandButtonData* GetButton(const std::string& id);
+	static void EnsureAllButtonsRegistered();
 	static const std::map<std::string, CommandSetData>& GetAllSets();
 	static const std::map<std::string, CommandButtonData>& GetAllButtons();
 	static void Clear();

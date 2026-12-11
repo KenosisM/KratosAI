@@ -75,6 +75,20 @@ namespace
 		return CommandLayout::Grid;
 	}
 
+	int ParseGroupScrollMode(const std::string& value)
+	{
+		const std::string mode = uppercase(value);
+		if (mode == "ROWS" || mode == "ROW")
+		{
+			return 1;
+		}
+		if (mode == "COLUMNS" || mode == "COLUMN" || mode == "COLS" || mode == "COL")
+		{
+			return 2;
+		}
+		return 0;
+	}
+
 	int ParseTabIndex(const std::string& value)
 	{
 		std::string key = uppercase(value);
@@ -146,7 +160,10 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	if (!linked
 		|| (!linked->GetUnparsed("UI.Buttons", probe)
 			&& !linked->GetUnparsed("UI.Slot1", probe)
-			&& !linked->GetUnparsed("UI.Layout", probe)))
+			&& !linked->GetUnparsed("UI.Layout", probe)
+			&& !linked->GetUnparsed("UI.Collect", probe)
+			&& !linked->GetUnparsed("UI.CollectTags", probe)
+			&& !linked->GetUnparsed("UI.OverrideOriginal", probe)))
 	{
 		return nullptr;
 	}
@@ -154,6 +171,14 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	CommandSetData data{};
 	data.ID = section;
 	data.IsGlobal = reader->Get("UI.IsGlobal", false);
+	data.Collector = reader->Get("UI.Collect", false);
+	data.CollectTags = reader->GetList<std::string>("UI.CollectTags", {});
+	data.OverrideOriginal = reader->Get("UI.OverrideOriginal", false);
+	data.OriginalTab = ParseTabIndex(ReadString(reader, "OriginalTab", ""));
+	data.MaxRows = std::max(0, ReadInt(reader, "MaxRows", 0));
+	data.MaxColumns = std::max(0, ReadInt(reader, "MaxColumns", 0));
+	data.ScrollMode = ParseGroupScrollMode(ReadString(reader, "ScrollMode", "None"));
+	data.ScrollStep = std::max(1, ReadInt(reader, "ScrollStep", 1));
 	data.Priority = ReadInt(reader, "Priority", 0);
 	data.Anchor = ParseAnchor(ReadString(reader, "Anchor", "Screen"));
 	data.ScreenAnchor = ReadString(reader, "ScreenAnchor", "BottomRight");
@@ -237,15 +262,19 @@ SkillGroupData* SkillGroupRegistry::GetOrRegister(const std::string& id)
 		INILinkedBuffer* linked = reader->GetLinkedBuffer();
 		const bool hasGroupKey = linked && (linked->GetUnparsed("UI.OverrideOriginal", probe)
 			|| linked->GetUnparsed("UI.OriginalTab", probe)
-			|| linked->GetUnparsed("UI.MaxVisible", probe)
-			|| linked->GetUnparsed("UI.ScrollMode", probe));
+			|| linked->GetUnparsed("UI.MaxRows", probe)
+			|| linked->GetUnparsed("UI.MaxColumns", probe)
+			|| linked->GetUnparsed("UI.ScrollMode", probe)
+			|| linked->GetUnparsed("UI.ScrollStep", probe));
 		if (hasGroupKey)
 		{
 			data.HasSection = true;
 			data.OverrideOriginal = reader->Get("UI.OverrideOriginal", false);
 			data.OriginalTab = ParseTabIndex(ReadString(reader, "OriginalTab", ""));
-			data.MaxVisible = ReadInt(reader, "MaxVisible", 0);
-			data.ScrollMode = ReadInt(reader, "ScrollMode", 0);
+			data.MaxRows = std::max(0, ReadInt(reader, "MaxRows", 0));
+			data.MaxColumns = std::max(0, ReadInt(reader, "MaxColumns", 0));
+			data.ScrollMode = ParseGroupScrollMode(ReadString(reader, "ScrollMode", "None"));
+			data.ScrollStep = std::max(1, ReadInt(reader, "ScrollStep", 1));
 			const std::string sectionGroup = uppercase(ReadString(reader, "Group", ""));
 			if (!sectionGroup.empty() && sectionGroup != canonical)
 			{
@@ -322,6 +351,8 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.Action = ParseAction(ReadString(reader, "Action", "CastSkill"));
 	data.Skill = ReadString(reader, "Skill", "");
 	data.CommandSet = ReadString(reader, "CommandSet", "");
+	data.Tags = reader->GetList<std::string>("UI.Tags", {});
+	data.CollectPriority = ReadInt(reader, "CollectPriority", 0);
 	data.Icon = ReadString(reader, "Icon", "");
 	data.IconFrame = ReadInt(reader, "IconFrame", 0);
 	data.IconPCX = ReadString(reader, "IconPCX", "");
@@ -359,6 +390,51 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 
 	_invalidButtons.erase(canonical);
 	return &inserted->second;
+}
+
+void CommandSetRegistry::EnsureAllButtonsRegistered()
+{
+	for (const auto& [id, set] : _sets)
+	{
+		(void)id;
+		for (const std::string& buttonId : set.Buttons)
+		{
+			GetButton(buttonId);
+		}
+		for (const auto& [slot, ids] : set.SlotButtons)
+		{
+			(void)slot;
+			for (const std::string& buttonId : ids)
+			{
+				GetButton(buttonId);
+			}
+		}
+	}
+
+	const auto rules = INI::GetRules();
+	for (const std::string& fileName : rules)
+	{
+		INIFileBuffer* file = INIBufferManager::FindFile(fileName);
+		if (!file)
+		{
+			continue;
+		}
+		for (const std::string& section : file->GetSectionNames())
+		{
+			INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
+			if (!reader)
+			{
+				continue;
+			}
+			INILinkedBuffer* linked = reader->GetLinkedBuffer();
+			std::string probe;
+			if (linked && (linked->GetUnparsed("UI.Tags", probe)
+				|| linked->GetUnparsed("UI.CollectPriority", probe)))
+			{
+				GetButton(section);
+			}
+		}
+	}
 }
 
 const std::map<std::string, CommandSetData>& CommandSetRegistry::GetAllSets()
