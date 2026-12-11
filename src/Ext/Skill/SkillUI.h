@@ -525,6 +525,7 @@ public:
 	void CancelTargeting();
 	void EndTargeting();
 	void DrawRangeCircles();
+	void DrawCastQueueLines();
 	void DrawPlacementPreview();
 	void ProcessTargetingInput();
 	bool IsTargeting() const;

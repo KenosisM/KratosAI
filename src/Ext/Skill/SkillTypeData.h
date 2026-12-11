@@ -258,6 +258,7 @@ struct SkillTypeData
 
 	bool CostDynamic = false;
 	bool Queueable = false;
+	bool DrawIndicatorLine = false;
 	int CostMoney = 0;
 	int CostHealth = 0;
 	int CostAmmo = 0;

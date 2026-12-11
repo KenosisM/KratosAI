@@ -6980,6 +6980,93 @@ SHPStruct* image = GetSkillBuildupImage(type);
 	DSurface::Temp->DrawSHP(palette, image, frame, &point, &rect, flags,
 		0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 }
+void SkillUIManager::DrawCastQueueLines()
+{
+	if (!this->Visible)
+	{
+		return;
+	}
+	TacticalClass* tactical = TacticalClass::Instance;
+	DSurface* surface = DSurface::Composite;
+	if (!tactical || !surface)
+	{
+		return;
+	}
+
+	std::vector<TechnoClass*> units = this->Targeting
+		? this->TargetingPool : this->SelectedUnits;
+	std::set<TechnoClass*> visited{};
+	const COLORREF color = Drawing::RGB_To_Int(0, 255, 0);
+
+	for (TechnoClass* unit : units)
+	{
+		if (!unit || !visited.insert(unit).second)
+		{
+			continue;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status)
+		{
+			continue;
+		}
+
+		std::vector<CellStruct> points{};
+		if (status->Pending.Active && status->Pending.SkillId != 0
+			&& status->Pending.Kind != 0)
+		{
+			const SkillTypeData* pendingSkill = SkillTypeRegistry::Get(status->Pending.SkillId);
+			if (pendingSkill && pendingSkill->DrawIndicatorLine)
+			{
+				points.push_back(status->Pending.Cell);
+			}
+		}
+		for (const SkillStatus::QueuedCast& queued : status->CastQueue)
+		{
+			if (queued.SkillId == 0 || queued.Kind == 0)
+			{
+				continue;
+			}
+			const SkillTypeData* queuedSkill = SkillTypeRegistry::Get(queued.SkillId);
+			if (queuedSkill && queuedSkill->DrawIndicatorLine)
+			{
+				points.push_back(queued.Cell);
+			}
+		}
+		if (points.empty())
+		{
+			continue;
+		}
+
+		CoordStruct start = unit->GetCoords();
+		Point2D previous{};
+		bool hasPrevious = false;
+		auto emit = [&](const CoordStruct& world)
+		{
+			Point2D screen{};
+			if (tactical->CoordsToClient(world, &screen))
+			{
+				if (hasPrevious)
+				{
+					surface->DrawLine(&previous, &screen, color);
+				}
+				previous = screen;
+				hasPrevious = true;
+			}
+			else
+			{
+				hasPrevious = false;
+			}
+		};
+
+		emit(start);
+		for (const CellStruct& cell : points)
+		{
+			emit(CellClass::Cell2Coord(cell));
+		}
+	}
+}
+
 void SkillUIManager::DrawRangeCircles()
 {
 	if (!this->Visible)
@@ -7378,6 +7465,7 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 	{
 		try
 		{
+			SkillUIManager::Instance.DrawCastQueueLines();
 			SkillUIManager::Instance.DrawRangeCircles();
 			SkillUIManager::Instance.DrawPlacementPreview();
 		}

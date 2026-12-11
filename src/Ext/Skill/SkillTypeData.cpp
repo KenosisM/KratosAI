@@ -394,6 +394,7 @@ namespace
 		data.ChargeTime = ReadInt(reader, "ChargeTime", 0);
 
 		data.Queueable = reader->Get("Skill.Queueable", data.Queueable);
+		data.DrawIndicatorLine = reader->Get("Skill.DrawIndicatorLine", data.DrawIndicatorLine);
 		if (data.ID == "PL_HTNK_QUEUE")
 		{
 			Debug::Log("[QueueProbe] load %s queueable=%d charges=%d/%d\n",
