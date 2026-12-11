@@ -373,11 +373,6 @@ public:
 		DWORD FactoryId = 0;
 		int Elapsed = 0;
 		int MoveTime = 0;
-		int DoorElapsed = 0;
-		SkillFactoryDoor Door = SkillFactoryDoor::Ground;
-		AnimClass* UnderAnim = nullptr;
-		AnimClass* OverAnim = nullptr;
-		bool DoorActive = false;
 		bool Active = false;
 	};
 

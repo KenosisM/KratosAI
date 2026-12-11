@@ -29,8 +29,8 @@ namespace SkillPerf
 #include <climits>
 namespace SkillUiReport
 {
-	std::unordered_set<TechnoClass*> MoneyWatchers;
-	std::unordered_set<TechnoClass*> LimboTimerWatchers;
+	std::unordered_set<DWORD> MoneyWatchers;
+	std::unordered_set<DWORD> LimboTimerWatchers;
 }
 
 #include <Helpers/Enumerators.h>
@@ -288,11 +288,11 @@ void SkillStatus::RefreshLimboTimerWatcher()
 	}
 	if (hasTimer)
 	{
-		SkillUiReport::LimboTimerWatchers.insert(this->pTechno);
+		SkillUiReport::LimboTimerWatchers.insert(this->pTechno->UniqueID);
 	}
 	else
 	{
-		SkillUiReport::LimboTimerWatchers.erase(this->pTechno);
+		SkillUiReport::LimboTimerWatchers.erase(this->pTechno->UniqueID);
 	}
 }
 
@@ -989,7 +989,7 @@ void SkillStatus::OnPut(CoordStruct* pCoords, DirType faceDir)
 
 void SkillStatus::OnRemove()
 {
-	SkillUiReport::MoneyWatchers.erase(this->pTechno);
+	SkillUiReport::MoneyWatchers.erase(this->pTechno->UniqueID);
 	if (this->pTechno)
 	{
 		this->LastLimbo = true;
@@ -1129,7 +1129,7 @@ void SkillStatus::Clean()
 	// pTechno is a property that dereferences _extData, so it must be guarded.
 	if (this->_extData)
 	{
-		SkillUiReport::LimboTimerWatchers.erase(this->pTechno);
+		SkillUiReport::LimboTimerWatchers.erase(this->pTechno->UniqueID);
 	}
 	this->InvalidateWorkCache();
 	TechnoScript::Clean();
@@ -2477,7 +2477,7 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 		SkillUIManager::ShouldReport(this->pTechno, skillId);
 	const bool selected =
 		std::find(SkillUIManager::Instance.SelectedUnits.begin(),
-			SkillUIManager::Instance.SelectedUnits.end(), this->pTechno)
+			SkillUIManager::Instance.SelectedUnits.end(), UnitKey(this->pTechno))
 			!= SkillUIManager::Instance.SelectedUnits.end();
 	if (!subscribed && !selected)
 	{
@@ -2593,10 +2593,11 @@ void SkillStatus::OnLogicUpdate(EventSystem* sender, Event e, void* args)
 	{
 		return;
 	}
-	const std::vector<TechnoClass*> watchers{
+	const std::vector<DWORD> watchers{
 		SkillUiReport::LimboTimerWatchers.begin(), SkillUiReport::LimboTimerWatchers.end() };
-	for (TechnoClass* unit : watchers)
+	for (DWORD unitId : watchers)
 	{
+		TechnoClass* unit = FindTechnoById(unitId);
 		if (!unit || !unit->InLimbo)
 		{
 			continue;
@@ -2627,8 +2628,8 @@ void SkillStatus::OnObjectRemoved(TechnoClass* unit)
 	{
 		SkillUIManager::NotifyHouseInventoryChanged(unit->Owner);
 	}
-	SkillUiReport::MoneyWatchers.erase(unit);
-	SkillUiReport::LimboTimerWatchers.erase(unit);
+	SkillUiReport::MoneyWatchers.erase(unit->UniqueID);
+	SkillUiReport::LimboTimerWatchers.erase(unit->UniqueID);
 }
 
 void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)
@@ -2666,8 +2667,9 @@ void SkillStatus::OnMoneyChanged(HouseClass* house, int oldValue, int newValue)
 	{
 		return;
 	}
-	for (TechnoClass* unit : SkillUiReport::MoneyWatchers)
+	for (DWORD unitId : SkillUiReport::MoneyWatchers)
 	{
+		TechnoClass* unit = FindTechnoById(unitId);
 		if (!unit || unit->Owner != house)
 		{
 			continue;
@@ -2704,11 +2706,11 @@ void SkillStatus::UpdateCostWatchers()
 	}
 	if (needsMoney)
 	{
-		SkillUiReport::MoneyWatchers.insert(this->pTechno);
+		SkillUiReport::MoneyWatchers.insert(this->pTechno->UniqueID);
 	}
 	else
 	{
-		SkillUiReport::MoneyWatchers.erase(this->pTechno);
+		SkillUiReport::MoneyWatchers.erase(this->pTechno->UniqueID);
 	}
 }
 

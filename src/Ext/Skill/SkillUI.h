@@ -58,34 +58,23 @@ struct SkillAggregate
 
 struct UnitKey
 {
-	TechnoClass* Ptr = nullptr;
 	DWORD UniqueID = 0;
 
 	UnitKey() = default;
 
-	UnitKey(TechnoClass* ptr)
-		: Ptr(ptr), UniqueID(ptr ? ptr->UniqueID : 0)
+	explicit UnitKey(TechnoClass* ptr)
+		: UniqueID(ptr ? ptr->UniqueID : 0)
 	{
 	}
 
-	UnitKey(TechnoClass* ptr, DWORD uniqueId)
-		: Ptr(ptr), UniqueID(uniqueId)
+	explicit UnitKey(DWORD uniqueId)
+		: UniqueID(uniqueId)
 	{
-	}
-
-	operator TechnoClass*() const
-	{
-		return Ptr;
-	}
-
-	TechnoClass* operator->() const
-	{
-		return Ptr;
 	}
 
 	bool operator==(const UnitKey& other) const
 	{
-		return Ptr == other.Ptr && UniqueID == other.UniqueID;
+		return UniqueID == other.UniqueID;
 	}
 
 	bool operator!=(const UnitKey& other) const
@@ -95,17 +84,15 @@ struct UnitKey
 
 	bool operator<(const UnitKey& other) const
 	{
-		if (UniqueID != other.UniqueID)
-		{
-			return UniqueID < other.UniqueID;
-		}
-		return Ptr < other.Ptr;
+		return UniqueID < other.UniqueID;
 	}
 
 	bool IsValid() const
 	{
-		return Ptr != nullptr;
+		return UniqueID != 0;
 	}
+
+	TechnoClass* Resolve() const;
 };
 
 struct CooldownEntry
@@ -244,8 +231,8 @@ struct SkillUiEvent
 {
 	SkillUiEventType Type = SkillUiEventType::SelectionChanged;
 	UnitKey Key{};
-	TechnoClass* Unit = nullptr;
-	HouseClass* House = nullptr;
+	DWORD UnitId = 0;
+	DWORD HouseId = 0;
 	uint64_t SkillId = 0;
 	int OldValue = 0;
 	int NewValue = 0;
@@ -253,11 +240,11 @@ struct SkillUiEvent
 	const char* Source = nullptr;
 	SkillUiChangeKind Kind = static_cast<SkillUiChangeKind>(0);
 	bool HasOwner = false;
-	HouseClass* OldOwner = nullptr;
-	HouseClass* NewOwner = nullptr;
+	DWORD OldOwnerId = 0;
+	DWORD NewOwnerId = 0;
 	bool HasSelection = false;
-	std::vector<TechnoClass*> OldSelection{};
-	std::vector<TechnoClass*> NewSelection{};
+	std::vector<DWORD> OldSelection{};
+	std::vector<DWORD> NewSelection{};
 };
 
 struct ButtonPreset
@@ -317,7 +304,7 @@ struct UnitRuntime
 
 struct GroupRuntime
 {
-	GroupPreset* Preset = nullptr;
+	std::string PresetId{};
 	std::vector<CommandSetData*> Sets{};
 	bool Global = false;
 	std::map<UnitKey, UnitRuntime> Members{};
@@ -360,7 +347,9 @@ public:
 	bool GlobalPanel = false;
 	bool InGScreen = false;
 	bool LeftPressed = false;
-	SkillPanel* Panel = nullptr;
+	uint64_t PanelId = 0;
+	uint64_t ButtonId = 0;
+	SkillPanel* GetPanel() const;
 };
 
 struct SkillPanel;
@@ -379,7 +368,8 @@ public:
 	bool SidebarSurface = false;
 	int SurfaceOffsetX = 0;
 	int SurfaceOffsetY = 0;
-	SkillPanel* Panel = nullptr;
+	uint64_t PanelId = 0;
+	SkillPanel* GetPanel() const;
 };
 
 struct PanelSlotEntry
@@ -408,7 +398,7 @@ struct SkillPanel
 struct SkillSetOverride
 {
 	std::string Id{};
-	std::vector<TechnoClass*> Units{};
+	std::vector<UnitKey> Units{};
 };
 
 // Panel identity is Group only. Global is a candidate attribute,
@@ -436,10 +426,14 @@ public:
 	std::vector<TechnoClass*> PanelUnitsForRebuild() const;
 	std::vector<TechnoClass*> PanelUnitsForScope(
 		const std::vector<TechnoClass*>& scope) const;
+	std::vector<TechnoClass*> PanelUnitsForScope(
+		const std::vector<UnitKey>& scope) const;
 	void AddUnitToGroup(GroupRuntime& group, TechnoClass* unit);
 	void RecomputeGroupFocus(GroupRuntime& group);
 	void SortGroupSets(GroupRuntime& group);
 	static UnitKey MakeUnitKey(TechnoClass* unit);
+	static TechnoClass* FindUnitById(DWORD uniqueId);
+	static HouseClass* FindHouseById(DWORD uniqueId);
 	void EnsureGlobalCarrierIndex();
 	void RefreshGlobalForUnit(TechnoClass* unit, bool collect = true,
 		int eligibleOverride = -1);
@@ -478,6 +472,7 @@ public:
 	void ReleasePanelButtons(SkillPanel& panel);
 	void RegisterButton(SkillButton* button);
 	void UnregisterButton(SkillButton* button);
+	SkillButton* FindButtonById(uint64_t buttonId) const;
 	void ReindexButtonUnits(SkillButton* button);
 	void CancelPendingForUnits(const std::vector<TechnoClass*>* scope = nullptr);
 	void RefreshHoverButton();
@@ -571,7 +566,7 @@ public:
 	int LastSelectedCount = -1;
 
 	bool Visible = false;
-	std::vector<TechnoClass*> SelectedUnits{};
+	std::vector<UnitKey> SelectedUnits{};
 	bool Targeting = false;
 	bool TargetingRepeat = false;
 	bool PlacementMode = false;
@@ -579,7 +574,7 @@ public:
 	uint64_t TargetingSkill = 0;
 	uint8_t TargetingKind = 0;
 	int RepeatRemaining = 0;
-	std::vector<TechnoClass*> TargetingPool{};
+	std::vector<UnitKey> TargetingPool{};
 	bool TargetingSingle = false;
 	bool TargetingWaitRelease = true;
 	bool SuppressNextClick = false;
@@ -602,7 +597,7 @@ private:
 	struct SubscriptionRef
 	{
 		uint64_t PanelId = 0;
-		SkillButton* Button = nullptr;
+		uint64_t ButtonId = 0;
 	};
 
 	void ResetTargetingState();
@@ -616,11 +611,12 @@ private:
 	void RemoveButtonSubscriptions(SkillButton* button);
 	void RefreshCostWatchers(const std::vector<TechnoClass*>& units);
 
-	std::unordered_map<TechnoClass*,
+	std::unordered_map<DWORD,
 		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
 	std::vector<SkillButton*> ButtonsForSkill(uint64_t skillId) const;
 	std::vector<SkillButton*> ButtonsForUnit(TechnoClass* unit) const;
 	std::vector<TechnoClass*> ButtonUnits(SkillButton* button) const;
 	std::vector<TechnoClass*> ButtonScope(SkillButton* button) const;
 	uint64_t NextPanelId = 1;
+	uint64_t NextButtonId = 1;
 };
