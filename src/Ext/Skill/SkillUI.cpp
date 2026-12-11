@@ -493,7 +493,7 @@ static void RetargetPendingCaster(SkillStatus* status, const SkillTypeData* data
 	{
 		return;
 	}
-	if (data->Type == SkillType::Production)
+	if (IsProductionSkill(data))
 	{
 		SkillCommandEvent::Raise(status->pTechno, data->Id,
 			SkillCommandEvent::Command::PlaceProduction, cell);
@@ -994,7 +994,7 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	{
 		contribution.ChargeDeadline = frame + runtime->RechargeTimer;
 	}
-	contribution.Production = data->Type == SkillType::Production;
+	contribution.Production = IsProductionSkill(data);
 	if (contribution.Production)
 	{
 		contribution.Orders = status->GetProductionOrderCount(skillId);
@@ -1458,7 +1458,7 @@ SkillClockState SkillButton::ComputeClock(
 	const auto& contributions = runtimeButton
 		? runtimeButton->Contributions : emptyContributions;
 
-	const bool isProduction = skill->Type == SkillType::Production;
+	const bool isProduction = IsProductionSkill(skill);
 	const SkillProductionState prodState = aggregate
 		? aggregate->ProdState : SkillProductionState::Idle;
 	const bool productionBuilding = isProduction
@@ -1728,7 +1728,7 @@ bool SkillButton::Draw(bool forced)
 		? &runtimeButton->Aggregate : nullptr;
 	int totalCharges = aggregate ? aggregate->TotalCharges : 0;
 	const bool noCharges = cast && skill && skill->MaxCharges > 0 && totalCharges <= 0;
-	const bool isProduction = cast && skill && skill->Type == SkillType::Production;
+	const bool isProduction = cast && skill && IsProductionSkill(skill);
 	SkillProductionState prodState = aggregate
 		? aggregate->ProdState : SkillProductionState::Idle;
 	const bool productionBuilding = isProduction
@@ -5701,7 +5701,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 	}
 
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
-	if (skill && skill->Type == SkillType::Production)
+	if (skill && IsProductionSkill(skill))
 	{
 		const std::vector<TechnoClass*>& prodUnits = buttonUnits;
 		std::vector<SkillStatus*> statuses{};
@@ -5885,7 +5885,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		return;
 	}
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
-	if (skill && skill->Type == SkillType::Production)
+	if (skill && IsProductionSkill(skill))
 	{
 		std::vector<SkillStatus*> statuses{};
 		auto collect = [&](TechnoClass* unit)
@@ -6170,7 +6170,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude,
 	const std::vector<TechnoClass*>* casters)
 {
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!data || data->Type != SkillType::Production
+	if (!data || !IsProductionSkill(data)
 		|| data->ProductionMode != SkillProductionMode::Building)
 	{
 		return;

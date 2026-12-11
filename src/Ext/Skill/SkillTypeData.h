@@ -15,7 +15,8 @@ enum class SkillType : int
 {
 	Self = 0,
 	Target = 1,
-	Production = 2
+	Production = 2,
+	Factory = 3
 };
 
 enum class SkillRequireMode : int
@@ -77,6 +78,46 @@ enum class SkillProductionMode : int
 {
 	Effect = 0,
 	Building = 1
+};
+
+enum class SkillFactoryDoor : int
+{
+	Auto = 0,
+	Ground = 1,
+	Air = 2
+};
+
+struct FactoryAnimData
+{
+	std::string SHP{};
+	int StartFrame = 0;
+	int CountFrames = 0;
+	int FrameRate = 1;
+	bool Loop = false;
+	int ZAdjust = 0;
+	int YSort = 0;
+	int OffsetX = 0;
+	int OffsetY = 0;
+	std::string Palette{};
+
+	bool IsValid() const
+	{
+		return !SHP.empty();
+	}
+};
+
+struct SkillFactoryData
+{
+	std::string UnitType{};
+	CellStruct SpawnCell{};
+	CoordStruct ExitFLH{};
+	int MoveTime = 0;
+	SkillFactoryDoor Door = SkillFactoryDoor::Auto;
+	std::vector<std::string> AttachEffects{};
+	FactoryAnimData GroundUnder{};
+	FactoryAnimData GroundOver{};
+	FactoryAnimData AirUnder{};
+	FactoryAnimData AirOver{};
 };
 
 enum class SkillProductionState : int
@@ -271,6 +312,7 @@ struct SkillTypeData
 	std::string ProductionBuildingType{};
 	std::string QueueName{};
 	std::vector<std::string> ProductionAttachEffects{};
+	SkillFactoryData Factory{};
 	int InitialCooldown = 0;
 	int Cooldown = 0;
 	int InitialCharges = 0;
@@ -362,6 +404,11 @@ inline const std::string& ResolveProductionBuildingType(const SkillTypeData* dat
 	}
 	return !data->ProductionBuildingType.empty()
 		? data->ProductionBuildingType : data->SpawnType;
+}
+
+inline bool IsProductionSkill(const SkillTypeData* data)
+{
+	return data && (data->Type == SkillType::Production || data->Type == SkillType::Factory);
 }
 
 /// <summary>

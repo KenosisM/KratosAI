@@ -45,6 +45,23 @@ namespace
 			data.SeqFacingMultiplier = std::atoi(parts[2].c_str());
 		}
 	}
+	FactoryAnimData ReadFactoryAnim(INIBufferReader* reader, const char* name)
+	{
+		const std::string prefix = std::string(name) + ".";
+		FactoryAnimData data{};
+		data.SHP = ReadString(reader, (prefix + "SHP").c_str(), "");
+		data.StartFrame = ReadInt(reader, (prefix + "StartFrame").c_str(), 0);
+		data.CountFrames = ReadInt(reader, (prefix + "CountFrames").c_str(), 0);
+		data.FrameRate = std::max(1, ReadInt(reader, (prefix + "FrameRate").c_str(), 1));
+		data.Loop = reader->Get(("Skill." + prefix + "Loop").c_str(), false);
+		data.ZAdjust = ReadInt(reader, (prefix + "ZAdjust").c_str(), 0);
+		data.YSort = ReadInt(reader, (prefix + "YSort").c_str(), 0);
+		data.OffsetX = ReadInt(reader, (prefix + "OffsetX").c_str(), 0);
+		data.OffsetY = ReadInt(reader, (prefix + "OffsetY").c_str(), 0);
+		data.Palette = ReadString(reader, (prefix + "Palette").c_str(), "");
+		return data;
+	}
+
 	SkillActionAnimData ReadActionAnim(INIBufferReader* reader, const char* name)
 	{
 		const std::string prefix = std::string(name) + ".";
@@ -323,6 +340,10 @@ namespace
 		{
 			data.Type = SkillType::Production;
 		}
+		else if (target == "FACTORY")
+		{
+			data.Type = SkillType::Factory;
+		}
 		else if (target == "TARGET" || target == "GROUND" || target == "OBJECT")
 		{
 			data.Type = SkillType::Target;
@@ -437,6 +458,20 @@ namespace
 			data.QueueName = data.ID;
 		}
 		data.ProductionAttachEffects = reader->GetList<std::string>("Skill.Production.AttachEffects", {});
+
+		data.Factory.UnitType = ReadString(reader, "Factory.UnitType", "");
+		data.Factory.SpawnCell = reader->Get("Skill.Factory.SpawnCell", CellStruct{});
+		data.Factory.ExitFLH = reader->Get("Skill.Factory.ExitFLH", CoordStruct::Empty);
+		data.Factory.MoveTime = std::max(0, ReadInt(reader, "Factory.MoveTime", 0));
+		const std::string factoryDoor = uppercase(ReadString(reader, "Factory.Door", "Auto"));
+		data.Factory.Door = factoryDoor == "GROUND" ? SkillFactoryDoor::Ground
+			: (factoryDoor == "AIR" ? SkillFactoryDoor::Air : SkillFactoryDoor::Auto);
+		data.Factory.AttachEffects = reader->GetList<std::string>("Skill.Factory.AttachEffects", {});
+		data.Factory.GroundUnder = ReadFactoryAnim(reader, "Factory.Ground.Under");
+		data.Factory.GroundOver = ReadFactoryAnim(reader, "Factory.Ground.Over");
+		data.Factory.AirUnder = ReadFactoryAnim(reader, "Factory.Air.Under");
+		data.Factory.AirOver = ReadFactoryAnim(reader, "Factory.Air.Over");
+
 		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);
 		data.Cooldown = ReadInt(reader, "Cooldown", 0);
 		data.MaxCharges = ReadInt(reader, "MaxCharges", 0);

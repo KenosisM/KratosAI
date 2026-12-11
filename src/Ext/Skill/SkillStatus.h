@@ -264,7 +264,12 @@ public:
 	void CancelPendingCast(bool report = true);
 	void OnNewOrder();
 	void LockChannel();
+	struct ProductionRuntime;
 	void StartProduction(uint64_t skillId);
+	bool StartFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod);
+	void UpdateFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod);
+	void StopFactoryProduction(uint64_t skillId);
+	void DrawFactoryDoor(TechnoClass* building, bool over);
 	void AddProductionOrder(uint64_t skillId, bool announce = true);
 	void SuspendProduction(uint64_t skillId, bool manual);
 	void ResumeProduction(uint64_t skillId);
@@ -346,6 +351,18 @@ public:
 		{
 			return const_cast<ProductionRuntime*>(this)->Serialize(stream);
 		}
+	};
+
+	struct FactoryRuntime
+	{
+		TechnoClass* Unit = nullptr;
+		BuildingClass* Factory = nullptr;
+		int Elapsed = 0;
+		int MoveTime = 0;
+		int DoorElapsed = 0;
+		SkillFactoryDoor Door = SkillFactoryDoor::Ground;
+		bool DoorActive = false;
+		bool Active = false;
 	};
 
 	enum class CastQueueSource : uint8_t
@@ -466,6 +483,7 @@ public:
 	bool RuntimesInitialized = false;
 	std::vector<std::string> GrantedCommandSets{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
+	std::map<uint64_t, FactoryRuntime> FactoryRuntimes{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
 	uint64_t PendingReadyProduction = 0;

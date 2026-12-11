@@ -38,6 +38,11 @@ namespace SkillUiReport
 #include <HouseClass.h>
 #include <BuildingClass.h>
 #include <BuildingTypeClass.h>
+#include <AnimTypeClass.h>
+#include <FileSystem.h>
+#include <Surface.h>
+#include <ConvertClass.h>
+#include <Ext/Helper/CastEx.h>
 
 #include <Extension/TechnoExt.h>
 #include <Extension/TechnoTypeExt.h>
@@ -544,7 +549,7 @@ bool SkillStatus::CanEnqueueCast(const SkillTypeData* data)
 {
 	if (!data || !data->Queueable || !this->pTechno
 		|| !this->pTechno->IsAlive || this->pTechno->InLimbo
-		|| data->Type == SkillType::Production || !this->HasSkill(data->Id))
+		|| IsProductionSkill(data) || !this->HasSkill(data->Id))
 	{
 		return false;
 	}
@@ -696,7 +701,7 @@ void SkillStatus::ProcessNext()
 
 	this->EnsureRuntime(next);
 
-	if (next->Type == SkillType::Production)
+	if (IsProductionSkill(next))
 	{
 		const uint64_t skillId = front.SkillId;
 		this->CastQueue.pop_front();
@@ -800,7 +805,7 @@ void SkillStatus::ProcessAutoCast()
 			continue;
 		}
 
-		if (data->Type == SkillType::Production)
+		if (IsProductionSkill(data))
 		{
 			if (runtime.AutoCastTimer <= 0)
 			{
@@ -1012,6 +1017,7 @@ void SkillStatus::Clean()
 	this->SkillEffectStacks.clear();
 	this->CommandSetEffectStacks.clear();
 	this->NextEffectStackSequence = 1;
+	this->FactoryRuntimes.clear();
 	this->Productions.clear();
 	this->ProductionQueues.clear();
 	this->Pending = {};
@@ -1360,7 +1366,7 @@ static int GetGlobalBuildingBuildTime(BuildingTypeClass* type, HouseClass* owner
 void SkillStatus::StartProduction(uint64_t skillId)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!data || data->Type != SkillType::Production || !this->pTechno)
+	if (!data || !IsProductionSkill(data) || !this->pTechno)
 	{
 		return;
 	}
@@ -1857,6 +1863,315 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	return true;
 }
 
+bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod)
+{
+	auto fail = [&]() -> bool
+	{
+		prod.ProducingActive = false;
+		prod.State = SkillProductionState::Idle;
+		this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange, 1, 0, "factory-failed");
+		this->StartNextInQueue(data ? data->QueueName : std::string{});
+		return false;
+	};
+
+	if (!data || !this->pTechno || !this->pTechno->Owner)
+	{
+		return fail();
+	}
+	BuildingClass* factory = abstract_cast<BuildingClass*>(this->pTechno);
+	if (!factory || data->Factory.UnitType.empty())
+	{
+		return fail();
+	}
+	TechnoTypeClass* type = TechnoTypeClass::Find(data->Factory.UnitType.c_str());
+	if (!type || type->WhatAmI() == AbstractType::BuildingType)
+	{
+		return fail();
+	}
+
+	const CellStruct spawn = factory->GetMapCoords() + data->Factory.SpawnCell;
+	CellClass* spawnCell = MapClass::Instance->TryGetCellAt(spawn);
+	if (!spawnCell)
+	{
+		return fail();
+	}
+
+	TechnoClass* created = CreateAndPutTechno(type, this->pTechno->Owner,
+		spawnCell->GetCoordsWithBridge(), spawnCell,
+		true, false, nullptr, nullptr, nullptr, true, 0);
+	FootClass* unit = abstract_cast<FootClass*>(created);
+	if (!unit)
+	{
+		if (created)
+		{
+			created->UnInit();
+		}
+		return fail();
+	}
+
+	if (!data->Factory.AttachEffects.empty())
+	{
+		if (AttachEffect* ae = GetAEManager<TechnoExt>(unit))
+		{
+			ae->Attach(data->Factory.AttachEffects, {}, false,
+				factory, factory->Owner, CoordStruct::Empty, -1, false, data->Id);
+		}
+	}
+
+	CoordStruct exitCoords = unit->GetCoords() + data->Factory.ExitFLH;
+	if (CellClass* exitCell = MapClass::Instance->TryGetCellAt(exitCoords))
+	{
+		unit->SetDestination(exitCell, true);
+		unit->QueueMission(Mission::Move, true);
+	}
+
+	SkillFactoryDoor door = data->Factory.Door;
+	if (door == SkillFactoryDoor::Auto)
+	{
+		door = type->JumpJet ? SkillFactoryDoor::Air : SkillFactoryDoor::Ground;
+	}
+
+	FactoryRuntime runtime{};
+	runtime.Unit = unit;
+	runtime.Factory = factory;
+	runtime.Elapsed = 0;
+	runtime.MoveTime = std::max(0, data->Factory.MoveTime);
+	runtime.DoorElapsed = 0;
+	runtime.Door = door;
+	runtime.DoorActive = true;
+	runtime.Active = true;
+	this->FactoryRuntimes[skillId] = runtime;
+
+	prod.ProducingActive = true;
+	prod.State = SkillProductionState::Producing;
+	Debug::Log("[FactoryProduction] start this=%p skill=%llu unit=%s factory=%s move=%d door=%d\n",
+		this,
+		static_cast<unsigned long long>(skillId), type->ID, factory->Type->ID,
+		runtime.MoveTime, static_cast<int>(door));
+	return true;
+}
+
+void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod)
+{
+	auto it = this->FactoryRuntimes.find(skillId);
+	if (it == this->FactoryRuntimes.end() || !it->second.Active)
+	{
+		return;
+	}
+	FactoryRuntime& runtime = it->second;
+	FootClass* unit = abstract_cast<FootClass*>(runtime.Unit);
+	BuildingClass* factory = runtime.Factory;
+	if (!unit || !factory || !unit->IsAlive || unit->InLimbo
+		|| !factory->IsAlive || factory->InLimbo)
+	{
+		this->FactoryRuntimes.erase(it);
+		prod.ProducingActive = false;
+		prod.State = SkillProductionState::Idle;
+		this->StartNextInQueue(data ? data->QueueName : std::string{});
+		return;
+	}
+
+	++runtime.Elapsed;
+	++runtime.DoorElapsed;
+	if (factory->Type && factory->Type->FoundationData)
+	{
+		const CellStruct base = factory->GetMapCoords();
+		for (const CellStruct* p = factory->Type->FoundationData;
+			p->X != -1 || p->Y != -1; ++p)
+		{
+			const CellStruct cell{ static_cast<short>(base.X + p->X),
+				static_cast<short>(base.Y + p->Y) };
+			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+			{
+				pCell->MarkForRedraw();
+			}
+		}
+	}
+	if (runtime.Elapsed == 1)
+	{
+		Debug::Log("[FactoryProduction] tick skill=%llu unit=%p factory=%p move=%d focus=%p\n",
+			static_cast<unsigned long long>(skillId), runtime.Unit, factory,
+			runtime.MoveTime, factory->Focus);
+	}
+	if (runtime.Elapsed < runtime.MoveTime)
+	{
+		return;
+	}
+
+	AbstractClass* focus = factory->Focus;
+	CellClass* rallyCell = abstract_cast<CellClass*>(focus);
+	if (!rallyCell && focus)
+	{
+		rallyCell = MapClass::Instance->TryGetCellAt(focus->GetCoords());
+	}
+	if (rallyCell)
+	{
+		unit->SetFocus(focus);
+		unit->SetDestination(rallyCell, true);
+		unit->QueueMission(Mission::Move, true);
+		Debug::Log("[FactoryProduction] rally set unit=%p dest=%p mission=%d\n",
+			unit, unit->Destination, static_cast<int>(unit->CurrentMission));
+	}
+
+	runtime.DoorActive = false;
+	this->FactoryRuntimes.erase(it);
+	prod.ProducingActive = false;
+	prod.State = SkillProductionState::Idle;
+	this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange, 1, 0, "factory-done");
+	this->StartNextInQueue(data ? data->QueueName : std::string{});
+	Debug::Log("[FactoryProduction] done skill=%llu rally=%d,%d\n",
+		static_cast<unsigned long long>(skillId), rallyCell ? rallyCell->MapCoords.X : -1,
+		rallyCell ? rallyCell->MapCoords.Y : -1);
+}
+
+void SkillStatus::StopFactoryProduction(uint64_t skillId)
+{
+	auto it = this->FactoryRuntimes.find(skillId);
+	if (it == this->FactoryRuntimes.end())
+	{
+		return;
+	}
+	this->FactoryRuntimes.erase(it);
+}
+
+namespace
+{
+	std::map<std::string, ConvertClass*>& FactoryPaletteCache()
+	{
+		static std::map<std::string, ConvertClass*> cache{};
+		return cache;
+	}
+
+	ConvertClass* GetFactoryPalette(const std::string& name)
+	{
+		if (name.empty())
+		{
+			return nullptr;
+		}
+		auto& cache = FactoryPaletteCache();
+		auto it = cache.find(name);
+		if (it != cache.end())
+		{
+			return it->second;
+		}
+		BytePalette* raw = FileSystem::AllocatePalette(name.c_str());
+		ConvertClass* convert = nullptr;
+		if (raw)
+		{
+			convert = GameCreate<ConvertClass>(*raw, *raw, DSurface::Primary, 1, false);
+			GameDelete(raw);
+		}
+		cache[name] = convert;
+		return convert;
+	}
+}
+
+void SkillStatus::DrawFactoryDoor(TechnoClass* building, bool over)
+{
+	if (!building)
+	{
+		return;
+	}
+	Debug::Log("[FactoryDoor] visit this=%p building=%p entries=%zu over=%d\n",
+		this, building, this->FactoryRuntimes.size(), over ? 1 : 0);
+	for (const auto& [skillId, runtime] : this->FactoryRuntimes)
+	{
+		if (!runtime.Active || !runtime.DoorActive || runtime.Factory != building)
+		{
+			continue;
+		}
+		const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (!data)
+		{
+			continue;
+		}
+		const FactoryAnimData* anim = runtime.Door == SkillFactoryDoor::Air
+			? (over ? &data->Factory.AirOver : &data->Factory.AirUnder)
+			: (over ? &data->Factory.GroundOver : &data->Factory.GroundUnder);
+		Debug::Log("[FactoryDoor] active building=%p door=%d over=%d anim=%s\n",
+			building, static_cast<int>(runtime.Door), over ? 1 : 0,
+			anim ? anim->SHP.c_str() : "");
+		if (!anim || !anim->IsValid())
+		{
+			continue;
+		}
+		SHPStruct* image = nullptr;
+		if (anim->IsValid())
+		{
+			AnimTypeClass* type = AnimTypeClass::Find(anim->SHP.c_str());
+			if (type)
+			{
+				image = type->Image ? type->Image : type->LoadImage();
+			}
+		}
+		if (!image)
+		{
+			BuildingClass* factory = abstract_cast<BuildingClass*>(building);
+			if (!factory || !factory->Type)
+			{
+				continue;
+			}
+			if (runtime.Door == SkillFactoryDoor::Air)
+			{
+				image = over ? factory->Type->RoofDeployingAnim : factory->Type->UnderRoofDoorAnim;
+			}
+			else
+			{
+				image = over ? factory->Type->DeployingAnim : factory->Type->UnderDoorAnim;
+			}
+		}
+		if (!image)
+		{
+			continue;
+		}
+		const int frames = anim->CountFrames > 0 ? anim->CountFrames : image->Frames;
+		if (frames <= 0)
+		{
+			continue;
+		}
+		int offset = runtime.DoorElapsed / std::max(1, anim->FrameRate);
+		if (anim->Loop)
+		{
+			offset %= frames;
+		}
+		else
+		{
+			offset = std::clamp(offset, 0, frames - 1);
+		}
+
+		CoordStruct coords = building->GetRenderCoords();
+		Point2D pos = ToClientPos(coords);
+		pos.X += anim->OffsetX - image->Width / 2;
+		pos.Y += anim->OffsetY + anim->YSort - image->Height / 2;
+		RectangleStruct bounds = DSurface::Temp->GetRect();
+
+		ConvertClass* palette = GetFactoryPalette(anim->Palette);
+		if (!palette)
+		{
+			palette = building->GetDrawer();
+		}
+		if (!palette)
+		{
+			BuildingClass* factory = abstract_cast<BuildingClass*>(building);
+			if (factory && factory->Type && factory->Owner)
+			{
+				const int colorIndex = std::clamp(factory->Owner->ColorSchemeIndex, 0, 15);
+				DynamicVectorClass<ColorScheme*>* palettes = factory->Type->Palette;
+				ColorScheme* scheme = palettes
+					? palettes->Items[colorIndex] : ColorScheme::Array->Items[colorIndex];
+				palette = scheme ? scheme->LightConvert : nullptr;
+			}
+		}
+		if (!palette)
+		{
+			palette = FileSystem::PALETTE_PAL;
+		}
+		DSurface::Temp->DrawSHP(palette, image,
+			anim->StartFrame + offset, &pos, &bounds, BlitterFlags(0x400),
+			0, anim->ZAdjust, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+	}
+}
+
 void SkillStatus::FinalizePlacedProduction(uint64_t skillId)
 {
 	auto it = this->Productions.find(skillId);
@@ -1902,6 +2217,12 @@ void SkillStatus::UpdateProductions()
 		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 		if (!data)
 		{
+			continue;
+		}
+
+		if (this->FactoryRuntimes.find(skillId) != this->FactoryRuntimes.end())
+		{
+			this->UpdateFactoryProduction(skillId, data, prod);
 			continue;
 		}
 
@@ -1963,6 +2284,17 @@ void SkillStatus::UpdateProductions()
 		++prod.Progress;
 		if (prod.Progress < prod.TotalSteps)
 		{
+			continue;
+		}
+
+		if (data->Type == SkillType::Factory)
+		{
+			prod.ProducingActive = false;
+			prod.State = SkillProductionState::Idle;
+			prod.Progress = 0;
+			prod.Paid = 0;
+			prod.Balance = prod.TotalCost;
+			this->StartFactoryProduction(skillId, data, prod);
 			continue;
 		}
 
@@ -3128,7 +3460,7 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		}
 	}
 
-	if (data->MaxCharges > 0 && data->Type != SkillType::Production)
+	if (data->MaxCharges > 0 && !IsProductionSkill(data))
 	{
 		if (runtime->ChargeCount <= 0)
 		{
@@ -3523,7 +3855,7 @@ bool SkillStatus::CanCast(uint64_t skillId, SkillAvailability availability)
 		return false;
 	}
 
-	if (data->Type == SkillType::Production && this->GetProductionReadyCount(skillId) > 0)
+	if (IsProductionSkill(data) && this->GetProductionReadyCount(skillId) > 0)
 	{
 		return true;
 	}
@@ -3532,7 +3864,7 @@ bool SkillStatus::CanCast(uint64_t skillId, SkillAvailability availability)
 		return false;
 	}
 
-	if (data->Type == SkillType::Production)
+	if (IsProductionSkill(data))
 	{
 		return this->CheckPreconditions(data) && this->CanPay(data);
 	}
@@ -3548,7 +3880,7 @@ bool SkillStatus::CanCast(uint64_t skillId, SkillAvailability availability)
 	{
 		return false;
 	}
-	if (data->MaxCharges > 0 && data->Type != SkillType::Production
+	if (data->MaxCharges > 0 && !IsProductionSkill(data)
 		&& runtime.ChargeCount <= 0)
 	{
 		return false;
@@ -4338,7 +4670,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 	const bool kindOk =
-		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
+		((data->Type == SkillType::Self || IsProductionSkill(data)) && targetKind == 0)
 		|| (data->Type == SkillType::Target
 			&& (targetKind == 2
 				|| (data->AllowGround && targetKind == 1)
@@ -4515,7 +4847,7 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	}
 
 	const bool kindOk =
-		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
+		((data->Type == SkillType::Self || IsProductionSkill(data)) && targetKind == 0)
 		|| (data->Type == SkillType::Target
 			&& (targetKind == 2
 				|| (data->AllowGround && targetKind == 1)
@@ -4829,12 +5161,12 @@ bool SkillStatus::ForceCast(uint64_t skillId, uint8_t targetKind,
 	{
 		return false;
 	}
-	if (data->Type == SkillType::Production)
+	if (IsProductionSkill(data))
 	{
 		return false;
 	}
 	const bool kindOk =
-		((data->Type == SkillType::Self || data->Type == SkillType::Production) && targetKind == 0)
+		((data->Type == SkillType::Self || IsProductionSkill(data)) && targetKind == 0)
 		|| (data->Type == SkillType::Target
 			&& (targetKind == 2
 				|| (data->AllowGround && targetKind == 1)

@@ -179,6 +179,7 @@
     <ClCompile Include="src\Hooks\AnimExtHook.cpp" />
     <ClCompile Include="src\Hooks\AnimTypeExtHook.cpp" />
     <ClCompile Include="src\Hooks\BuildingExtHook.cpp" />
+    <ClCompile Include="src\Hooks\FactoryDrawHook.cpp" />
     <ClCompile Include="src\Hooks\BulletExtHook.cpp" />
     <ClCompile Include="src\Hooks\BulletTypeExtHook.cpp" />
     <ClCompile Include="src\Hooks\EBoltExtHook.cpp" />
