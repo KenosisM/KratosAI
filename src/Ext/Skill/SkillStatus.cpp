@@ -357,6 +357,13 @@ void SkillStatus::OnUpdate()
 	++SkillPerf::StatusUpdateCalls;
 #endif
 
+	// Units without any granted skill have no cooldown, charge, production,
+	// pending cast, or UI report to tick. Skip the entire frame body.
+	if (!this->HasAnySkill())
+	{
+		return;
+	}
+
 	if (this->pTechno)
 	{
 		const bool limbo = this->pTechno->InLimbo;
