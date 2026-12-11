@@ -1071,6 +1071,40 @@ namespace
 		runtime.OverAnim = nullptr;
 	}
 
+	TechnoClass* FindTechnoById(DWORD id)
+	{
+		if (!TechnoClass::Array)
+		{
+			return nullptr;
+		}
+		for (int i = 0; i < TechnoClass::Array->Count; ++i)
+		{
+			TechnoClass* pTechno = TechnoClass::Array->Items[i];
+			if (pTechno && pTechno->UniqueID == id)
+			{
+				return pTechno;
+			}
+		}
+		return nullptr;
+	}
+
+	BuildingClass* FindBuildingById(DWORD id)
+	{
+		if (!BuildingClass::Array)
+		{
+			return nullptr;
+		}
+		for (int i = 0; i < BuildingClass::Array->Count; ++i)
+		{
+			BuildingClass* pBuilding = BuildingClass::Array->Items[i];
+			if (pBuilding && pBuilding->UniqueID == id)
+			{
+				return pBuilding;
+			}
+		}
+		return nullptr;
+	}
+
 	void MarkFactoryDirty(BuildingClass* factory)
 	{
 		if (!factory || !factory->Type || !TacticalClass::Instance)
@@ -1107,11 +1141,11 @@ void SkillStatus::Clean()
 	this->SkillEffectStacks.clear();
 	this->CommandSetEffectStacks.clear();
 	this->NextEffectStackSequence = 1;
-	for (auto& [factory, runtime] : this->FactoryDoors)
+	for (auto& [factoryId, runtime] : this->FactoryDoors)
 	{
-		if (factory)
+		if (BuildingClass* pFactory = FindBuildingById(factoryId))
 		{
-			if (AnimClass* pIdle = factory->GetAnim(BuildingAnimSlot::Idle))
+			if (AnimClass* pIdle = pFactory->GetAnim(BuildingAnimSlot::Idle))
 			{
 				pIdle->Invisible = false;
 			}
@@ -1549,7 +1583,6 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	prod.ProducingActive = true;
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionStart,
 		0, 1, "start-production", false);
-	this->PlayEVA("EVA_Building");
 
 }
 
@@ -1560,6 +1593,10 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 	{
 		return;
 	}
+
+	const bool firstOrder = this->GetProductionOrderCount(skillId) == 0
+		&& !this->IsProductionActive(skillId)
+		&& this->GetProductionReadyCount(skillId) == 0;
 
 	if (this->EvaluateAvailability(data) != SkillAvailability::Available)
 	{
@@ -1600,6 +1637,10 @@ auto it = this->Productions.find(skillId);
 	if (it == this->Productions.end())
 	{
 		this->StartProduction(skillId);
+		if (firstOrder && this->IsProductionActive(skillId))
+		{
+			this->PlayEVA("EVA_Building");
+		}
 		return;
 	}
 
@@ -1607,6 +1648,10 @@ auto it = this->Productions.find(skillId);
 		|| (it->second.State == SkillProductionState::Ready && !it->second.ProducingActive))
 	{
 		this->StartProduction(skillId);
+		if (firstOrder && this->IsProductionActive(skillId))
+		{
+			this->PlayEVA("EVA_Building");
+		}
 		return;
 	}
 
@@ -2034,171 +2079,99 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 	}
 
 	FactoryRuntime runtime{};
-	runtime.Unit = unit;
-	runtime.Factory = factory;
+	runtime.SkillId = skillId;
+	runtime.UnitId = unit->UniqueID;
+	runtime.FactoryId = factory->UniqueID;
 	runtime.Elapsed = 0;
 	runtime.MoveTime = std::max(0, data->Factory.MoveTime);
-	runtime.Door = door;
 	runtime.Active = true;
-	this->FactoryRuntimes[skillId] = runtime;
+	this->FactoryRuntimes[runtime.UnitId] = runtime;
+
 	this->TriggerFactoryDoor(factory, skillId, data);
 	this->InvalidateWorkCache();
 
-	this->StartNextInQueue(data->QueueName);
-
 	prod.ProducingActive = false;
 	prod.State = SkillProductionState::Idle;
+	this->PlayEVA("EVA_UnitReady");
+	this->StartNextInQueue(data->QueueName);
 	Debug::Log("[FactoryProduction] start this=%p skill=%llu unit=%s factory=%s move=%d door=%d\n",
 		this,
 		static_cast<unsigned long long>(skillId), type->ID, factory->Type->ID,
-		runtime.MoveTime, static_cast<int>(door));
+		std::max(0, data->Factory.MoveTime), static_cast<int>(door));
 	return true;
 }
 
-void SkillStatus::UpdateFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod)
+void SkillStatus::UpdateFactoryUnitRuntimes()
 {
-	auto it = this->FactoryRuntimes.find(skillId);
-	if (it == this->FactoryRuntimes.end() || !it->second.Active)
+	for (auto it = this->FactoryRuntimes.begin(); it != this->FactoryRuntimes.end();)
 	{
-		return;
-	}
-	FactoryRuntime& runtime = it->second;
-	FootClass* unit = abstract_cast<FootClass*>(runtime.Unit);
-	BuildingClass* factory = runtime.Factory;
-	if (!unit || !factory || !unit->IsAlive || unit->InLimbo
-		|| !factory->IsAlive || factory->InLimbo)
-	{
-		if (factory && factory->Type && factory->Type->FoundationData)
+		FactoryRuntime& runtime = it->second;
+		FootClass* unit = abstract_cast<FootClass*>(
+			FindTechnoById(runtime.UnitId));
+		BuildingClass* factory = FindBuildingById(runtime.FactoryId);
+		if (!unit || !factory || !unit->IsAlive || unit->InLimbo
+			|| !factory->IsAlive || factory->InLimbo)
 		{
-			const CellStruct base = factory->GetMapCoords();
-			for (const CellStruct* p = factory->Type->FoundationData;
-				p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+			if (factory)
 			{
-				const CellStruct cell{ static_cast<short>(base.X + p->X),
-					static_cast<short>(base.Y + p->Y) };
-				if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
-				{
-					pCell->MarkForRedraw();
-				}
+				factory->MarkForRedraw();
+				MarkFactoryDirty(factory);
 			}
+			it = this->FactoryRuntimes.erase(it);
+			this->InvalidateWorkCache();
+			continue;
 		}
-		if (factory)
-		{
-			factory->MarkForRedraw();
-		}
-		this->FactoryRuntimes.erase(it);
-		this->InvalidateWorkCache();
-		prod.ProducingActive = false;
-		prod.State = SkillProductionState::Idle;
-		this->StartNextInQueue(data ? data->QueueName : std::string{});
-		return;
-	}
 
-	++runtime.Elapsed;
-	if (factory->Type && factory->Type->FoundationData)
-	{
-		const CellStruct base = factory->GetMapCoords();
-		for (const CellStruct* p = factory->Type->FoundationData;
-			p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+		++runtime.Elapsed;
+		if (runtime.Elapsed < runtime.MoveTime)
 		{
-			const CellStruct cell{ static_cast<short>(base.X + p->X),
-				static_cast<short>(base.Y + p->Y) };
-			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
-			{
-				pCell->MarkForRedraw();
-			}
+			++it;
+			continue;
 		}
-	}
-	if (factory)
-	{
+
+		AbstractClass* focus = factory->Focus;
+		CellClass* rallyCell = abstract_cast<CellClass*>(focus);
+		if (!rallyCell && focus)
+		{
+			rallyCell = MapClass::Instance->TryGetCellAt(focus->GetCoords());
+		}
+		if (rallyCell)
+		{
+			unit->SetFocus(focus);
+			unit->SetDestination(rallyCell, true);
+			unit->QueueMission(Mission::Move, true);
+		}
+
 		factory->MarkForRedraw();
 		MarkFactoryDirty(factory);
+		it = this->FactoryRuntimes.erase(it);
+		this->InvalidateWorkCache();
 	}
-	if (runtime.Elapsed == 1)
-	{
-		Debug::Log("[FactoryProduction] tick skill=%llu unit=%p factory=%p move=%d focus=%p\n",
-			static_cast<unsigned long long>(skillId), runtime.Unit, factory,
-			runtime.MoveTime, factory->Focus);
-	}
-	if (runtime.Elapsed < runtime.MoveTime)
-	{
-		return;
-	}
-
-	AbstractClass* focus = factory->Focus;
-	CellClass* rallyCell = abstract_cast<CellClass*>(focus);
-	if (!rallyCell && focus)
-	{
-		rallyCell = MapClass::Instance->TryGetCellAt(focus->GetCoords());
-	}
-	if (rallyCell)
-	{
-		unit->SetFocus(focus);
-		unit->SetDestination(rallyCell, true);
-		unit->QueueMission(Mission::Move, true);
-		Debug::Log("[FactoryProduction] rally set unit=%p dest=%p mission=%d\n",
-			unit, unit->Destination, static_cast<int>(unit->CurrentMission));
-	}
-
-	if (factory && factory->Type && factory->Type->FoundationData)
-	{
-		const CellStruct base = factory->GetMapCoords();
-		for (const CellStruct* p = factory->Type->FoundationData;
-			p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
-		{
-			const CellStruct cell{ static_cast<short>(base.X + p->X),
-				static_cast<short>(base.Y + p->Y) };
-			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
-			{
-				pCell->MarkForRedraw();
-			}
-		}
-	}
-	if (factory)
-	{
-		factory->MarkForRedraw();
-	}
-	this->FactoryRuntimes.erase(it);
-	this->InvalidateWorkCache();
-	prod.ProducingActive = false;
-	prod.State = SkillProductionState::Idle;
-	this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange, 1, 0, "factory-done");
-	this->StartNextInQueue(data ? data->QueueName : std::string{});
-	Debug::Log("[FactoryProduction] done skill=%llu rally=%d,%d\n",
-		static_cast<unsigned long long>(skillId), rallyCell ? rallyCell->MapCoords.X : -1,
-		rallyCell ? rallyCell->MapCoords.Y : -1);
 }
 
 void SkillStatus::StopFactoryProduction(uint64_t skillId)
 {
-	auto it = this->FactoryRuntimes.find(skillId);
-	if (it == this->FactoryRuntimes.end())
+	bool changed = false;
+	for (auto it = this->FactoryRuntimes.begin(); it != this->FactoryRuntimes.end();)
 	{
-		return;
-	}
-	BuildingClass* factory = it->second.Factory;
-	if (factory && factory->Type && factory->Type->FoundationData)
-	{
-		const CellStruct base = factory->GetMapCoords();
-		for (const CellStruct* p = factory->Type->FoundationData;
-			p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+		if (it->second.SkillId != skillId)
 		{
-			const CellStruct cell{ static_cast<short>(base.X + p->X),
-				static_cast<short>(base.Y + p->Y) };
-			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
-			{
-				pCell->MarkForRedraw();
-			}
+			++it;
+			continue;
 		}
+		if (BuildingClass* factory = FindBuildingById(it->second.FactoryId))
+		{
+			factory->MarkForRedraw();
+			MarkFactoryDirty(factory);
+		}
+		it = this->FactoryRuntimes.erase(it);
+		changed = true;
 	}
-	if (factory)
+	if (changed)
 	{
-		factory->MarkForRedraw();
+		this->InvalidateWorkCache();
 	}
-	this->FactoryRuntimes.erase(it);
-	this->InvalidateWorkCache();
 }
-
 
 void SkillStatus::TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId,
 	const SkillTypeData* data)
@@ -2210,7 +2183,8 @@ void SkillStatus::TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId,
 
 	FactoryDoorRuntime oldRuntime{};
 	bool hadExisting = false;
-	auto existing = this->FactoryDoors.find(factory);
+	const DWORD factoryId = factory->UniqueID;
+	auto existing = this->FactoryDoors.find(factoryId);
 	if (existing != this->FactoryDoors.end())
 	{
 		oldRuntime = existing->second;
@@ -2218,7 +2192,7 @@ void SkillStatus::TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId,
 	}
 
 	FactoryDoorRuntime runtime{};
-	runtime.Factory = factory;
+	runtime.FactoryId = factoryId;
 	runtime.SkillId = skillId;
 	runtime.Elapsed = 0;
 	runtime.Duration = std::max(1, data->Factory.DoorTime);
@@ -2235,7 +2209,7 @@ void SkillStatus::TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId,
 		runtime.UnderAnim = CreateFactoryDoorAnim(factory, data->Factory.GroundUnder);
 		runtime.OverAnim = CreateFactoryDoorAnim(factory, data->Factory.GroundOver);
 	}
-	this->FactoryDoors[factory] = runtime;
+	this->FactoryDoors[factoryId] = runtime;
 	this->InvalidateWorkCache();
 	if (hadExisting)
 	{
@@ -2258,7 +2232,7 @@ void SkillStatus::UpdateFactoryDoors()
 	for (auto it = this->FactoryDoors.begin(); it != this->FactoryDoors.end();)
 	{
 		FactoryDoorRuntime& runtime = it->second;
-		BuildingClass* factory = runtime.Factory;
+		BuildingClass* factory = FindBuildingById(runtime.FactoryId);
 		if (!factory || !factory->IsAlive || factory->InLimbo || !runtime.Active)
 		{
 			StopFactoryDoorAnims(runtime);
@@ -2288,17 +2262,19 @@ void SkillStatus::UpdateFactoryDoors()
 
 bool SkillStatus::ShouldHideFactoryPart(TechnoClass* building, bool bib) const
 {
-	for (const auto& [factory, runtime] : this->FactoryDoors)
+	if (!building)
 	{
-		if (!runtime.Active || factory != building)
-		{
-			continue;
-		}
-		const SkillTypeData* data = SkillTypeRegistry::Get(runtime.SkillId);
-		if (data && (bib ? data->Factory.HideBib : data->Factory.HideBody))
-		{
-			return true;
-		}
+		return false;
+	}
+	auto it = this->FactoryDoors.find(building->UniqueID);
+	if (it == this->FactoryDoors.end() || !it->second.Active)
+	{
+		return false;
+	}
+	const SkillTypeData* data = SkillTypeRegistry::Get(it->second.SkillId);
+	if (data && (bib ? data->Factory.HideBib : data->Factory.HideBody))
+	{
+		return true;
 	}
 	return false;
 }
@@ -2343,6 +2319,7 @@ void SkillStatus::UpdateProductions()
 		return;
 	}
 	this->UpdateFactoryDoors();
+	this->UpdateFactoryUnitRuntimes();
 
 	for (auto& [skillId, prod] : this->Productions)
 	{
@@ -2350,11 +2327,6 @@ void SkillStatus::UpdateProductions()
 		if (!data)
 		{
 			continue;
-		}
-
-		if (this->FactoryRuntimes.find(skillId) != this->FactoryRuntimes.end())
-		{
-			this->UpdateFactoryProduction(skillId, data, prod);
 		}
 
 		if (prod.PendingPlace)

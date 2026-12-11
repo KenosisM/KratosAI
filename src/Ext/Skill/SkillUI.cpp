@@ -1874,6 +1874,10 @@ bool SkillButton::Draw(bool forced)
 		{
 			std::wstring count = std::to_wstring(total);
 			Point2D countPos{ drawX + this->Width - 14, drawY + 2 };
+			const int countBoxWidth = 6 * static_cast<int>(count.size()) + 4;
+			RectangleStruct countBg{ countPos.X - 2, countPos.Y - 1,
+				countBoxWidth, 12 };
+			surface->FillRect(&countBg, Drawing::RGB_To_Int(0, 0, 0));
 			surface->DrawText(count.c_str(), &fullBounds, &countPos,
 				Drawing::RGB_To_Int(255, 255, 0), 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);

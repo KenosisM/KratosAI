@@ -267,7 +267,7 @@ public:
 	struct ProductionRuntime;
 	void StartProduction(uint64_t skillId);
 	bool StartFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod);
-	void UpdateFactoryProduction(uint64_t skillId, const SkillTypeData* data, ProductionRuntime& prod);
+	void UpdateFactoryUnitRuntimes();
 	void StopFactoryProduction(uint64_t skillId);
 	void TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId, const SkillTypeData* data);
 	void UpdateFactoryDoors();
@@ -357,7 +357,7 @@ public:
 
 	struct FactoryDoorRuntime
 	{
-		BuildingClass* Factory = nullptr;
+		DWORD FactoryId = 0;
 		uint64_t SkillId = 0;
 		int Elapsed = 0;
 		int Duration = 1;
@@ -368,8 +368,9 @@ public:
 
 	struct FactoryRuntime
 	{
-		TechnoClass* Unit = nullptr;
-		BuildingClass* Factory = nullptr;
+		uint64_t SkillId = 0;
+		DWORD UnitId = 0;
+		DWORD FactoryId = 0;
 		int Elapsed = 0;
 		int MoveTime = 0;
 		int DoorElapsed = 0;
@@ -498,8 +499,8 @@ public:
 	bool RuntimesInitialized = false;
 	std::vector<std::string> GrantedCommandSets{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
-	std::map<uint64_t, FactoryRuntime> FactoryRuntimes{};
-	std::map<BuildingClass*, FactoryDoorRuntime> FactoryDoors{};
+	std::map<DWORD, FactoryRuntime> FactoryRuntimes{};
+	std::map<DWORD, FactoryDoorRuntime> FactoryDoors{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
 	uint64_t PendingReadyProduction = 0;
