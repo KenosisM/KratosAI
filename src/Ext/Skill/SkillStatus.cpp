@@ -1020,6 +1020,68 @@ namespace
 		return false;
 	}
 
+	CellClass* ResolveFactoryRallyCell(BuildingClass* factory)
+	{
+		if (!factory)
+		{
+			return nullptr;
+		}
+		AbstractClass* focus = factory->Focus;
+		CellClass* rallyCell = abstract_cast<CellClass*>(focus);
+		if (!rallyCell && focus)
+		{
+			rallyCell = MapClass::Instance->TryGetCellAt(focus->GetCoords());
+		}
+		return rallyCell;
+	}
+
+	void ApplyFactoryAnimOwner(AnimClass* pAnim, BuildingClass* factory, CellClass* pCell)
+	{
+		if (!pAnim || !factory)
+		{
+			return;
+		}
+		pAnim->SetOwnerObject(factory);
+		if (factory->Owner)
+		{
+			const int colorIndex = std::clamp(factory->Owner->ColorSchemeIndex, 0, 15);
+			ColorScheme* scheme = ColorScheme::Array->Items[colorIndex];
+			if (scheme && scheme->LightConvert)
+			{
+				pAnim->LightConvert = scheme->LightConvert;
+				pAnim->LightConvertIndex = colorIndex;
+			}
+		}
+		if (pCell)
+		{
+			pAnim->TintColor = std::clamp(
+				static_cast<int>(pCell->Intensity_Normal), 0, 2000);
+		}
+	}
+
+	void CreateCellAnim(BuildingClass* factory, CellClass* pCell,
+		const std::string& animName)
+	{
+		if (!pCell || animName.empty())
+		{
+			return;
+		}
+		AnimTypeClass* animType = AnimTypeClass::Find(animName.c_str());
+		if (!animType)
+		{
+			return;
+		}
+		AnimClass* pAnim = GameCreate<AnimClass>(animType,
+			pCell->GetCoordsWithBridge(), 0, 1, 0x600, 0);
+		ApplyFactoryAnimOwner(pAnim, factory, pCell);
+	}
+
+	void CreateRallyPointAnim(BuildingClass* factory, CellClass* rallyCell,
+		const std::string& animName)
+	{
+		CreateCellAnim(factory, rallyCell, animName);
+	}
+
 	AnimClass* CreateFactoryDoorAnim(BuildingClass* factory, const FactoryAnimData& animData)
 	{
 		if (!factory || !animData.IsValid())
@@ -1037,24 +1099,10 @@ namespace
 			factory->GetRenderCoords(), 0, 1, 0x600, animData.ZAdjust);
 		if (pAnim)
 		{
-			pAnim->SetOwnerObject(factory);
 			pAnim->IsBuildingAnim = true;
 			pAnim->ZAdjust = animData.ZAdjust;
 			pAnim->YSortAdjust = animData.YSort;
-			if (factory->Owner)
-			{
-				const int colorIndex = std::clamp(factory->Owner->ColorSchemeIndex, 0, 15);
-				ColorScheme* scheme = ColorScheme::Array->Items[colorIndex];
-				if (scheme && scheme->LightConvert)
-				{
-					pAnim->LightConvert = scheme->LightConvert;
-					pAnim->LightConvertIndex = colorIndex;
-				}
-			}
-			if (CellClass* pCell = factory->GetCell())
-			{
-				pAnim->TintColor = std::clamp(static_cast<int>(pCell->Intensity_Normal), 0, 2000);
-			}
+			ApplyFactoryAnimOwner(pAnim, factory, factory->GetCell());
 		}
 		return pAnim;
 	}
@@ -2047,6 +2095,8 @@ bool SkillStatus::StartFactoryProduction(uint64_t skillId, const SkillTypeData* 
 		return fail();
 	}
 
+	CreateCellAnim(factory, spawnCell, data->Factory.CreatePointAnim);
+
 	if (data->Factory.SpawnInitialDelay > 0)
 	{
 		FactoryPendingSpawn pending{};
@@ -2085,8 +2135,12 @@ bool SkillStatus::SpawnFactoryUnit(uint64_t skillId, const SkillTypeData* data,
 		return false;
 	}
 
+	CellClass* rallyCell = ResolveFactoryRallyCell(factory);
+	const bool createAtRally = data->Factory.CreateAtRally && rallyCell;
+	CellClass* placementCell = createAtRally ? rallyCell : spawnCell;
+
 	TechnoClass* created = CreateAndPutTechno(type, factory->Owner,
-		spawnCell->GetCoordsWithBridge(), spawnCell,
+		placementCell->GetCoordsWithBridge(), placementCell,
 		true, false, nullptr, nullptr, nullptr, true, 0);
 	FootClass* unit = abstract_cast<FootClass*>(created);
 	if (!unit)
@@ -2116,6 +2170,19 @@ bool SkillStatus::SpawnFactoryUnit(uint64_t skillId, const SkillTypeData* data,
 			ae->Attach(data->Factory.AttachEffects, {}, false,
 				factory, factory->Owner, CoordStruct::Empty, -1, false, data->Id);
 		}
+	}
+
+	if (createAtRally)
+	{
+		unit->SetFocus(factory->Focus);
+
+		this->TriggerFactoryDoor(factory, skillId, data);
+		CreateRallyPointAnim(factory, rallyCell, data->Factory.RallyPointAnim);
+		this->InvalidateWorkCache();
+		this->PlayEVA("EVA_UnitReady");
+		Debug::Log("[FactoryProduction] spawn-at-rally this=%p skill=%llu unit=%s factory=%s\n",
+			this, static_cast<unsigned long long>(skillId), type->ID, factory->Type->ID);
+		return true;
 	}
 
 	CoordStruct exitCoords = unit->GetCoords() + data->Factory.ExitFLH;
@@ -2252,6 +2319,10 @@ void SkillStatus::UpdateFactoryUnitRuntimes()
 			unit->SetFocus(focus);
 			unit->SetDestination(rallyCell, true);
 			unit->QueueMission(Mission::Move, true);
+		}
+		if (const SkillTypeData* skillData = SkillTypeRegistry::Get(runtime.SkillId))
+		{
+			CreateRallyPointAnim(factory, rallyCell, skillData->Factory.RallyPointAnim);
 		}
 
 		factory->MarkForRedraw();

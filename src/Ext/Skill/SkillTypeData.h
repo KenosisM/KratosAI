@@ -109,6 +109,9 @@ struct SkillFactoryData
 	int SpawnInitialDelay = 0;
 	int SpawnFacing = 64;
 	bool MoveToExit = true;
+	bool CreateAtRally = false;
+	std::string CreatePointAnim{};
+	std::string RallyPointAnim{};
 	int ArcHeight = 0;
 	double ArcPeakPercent = 50.0;
 	int DoorTime = 0;

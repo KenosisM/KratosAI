@@ -475,6 +475,9 @@ namespace
 		}
 		data.Factory.SpawnFacing = std::clamp(spawnFacingValue, -1, 255);
 		data.Factory.MoveToExit = reader->Get("Skill.Factory.MoveToExit", true);
+		data.Factory.CreateAtRally = reader->Get("Skill.Factory.CreateAtRally", false);
+		data.Factory.CreatePointAnim = ReadString(reader, "Factory.CreatePointAnim", "");
+		data.Factory.RallyPointAnim = ReadString(reader, "Factory.RallyPointAnim", "");
 		data.Factory.ArcHeight = ReadInt(reader, "Factory.ArcHeight", 0);
 		data.Factory.ArcPeakPercent = reader->Get("Skill.Factory.ArcPeakPercent", 50.0);
 		data.Factory.DoorTime = std::max(1, ReadInt(reader, "Factory.DoorTime", 1));
