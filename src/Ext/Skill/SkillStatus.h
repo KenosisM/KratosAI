@@ -262,6 +262,9 @@ public:
 	bool ForceCastAttackTarget(uint64_t sourceSkillId);
 	void SetAutoCastEnabled(uint64_t skillId, bool enabled);
 	void CancelPendingCast(bool report = true);
+	void ClearEngineTarget(bool guard);
+	void ApplyStageTarget(const SkillTypeData* data, const SkillStageData& stage,
+		uint8_t targetKind, TargetClass target, CellStruct cell);
 	void OnNewOrder();
 	void LockChannel();
 	struct ProductionRuntime;
@@ -296,6 +299,8 @@ public:
 	int GetProductionDuration(uint64_t skillId) const;
 	int GetProductionReadyCount(uint64_t skillId) const;
 	int GetProductionOrderCount(uint64_t skillId) const;
+	int GetProductionQueueRemainingTime(const std::string& queueName) const;
+	bool HasPausedProduction(const std::string& queueName) const;
 	bool IsProductionActive(uint64_t skillId) const;
 	bool IsProductionHeld(uint64_t skillId) const;
 	bool IsProductionNoFunds(uint64_t skillId) const;
@@ -377,6 +382,28 @@ public:
 		CellStruct SpawnCell{};
 		int Elapsed = 0;
 		int Delay = 0;
+
+		template <typename T>
+		bool Serialize(T& stream)
+		{
+			return stream
+				.Process(this->SkillId)
+				.Process(this->FactoryId)
+				.Process(this->SpawnCell)
+				.Process(this->Elapsed)
+				.Process(this->Delay)
+				.Success();
+		}
+
+		bool Load(ExStreamReader& stream, bool registerForChange)
+		{
+			return this->Serialize(stream);
+		}
+
+		bool Save(ExStreamWriter& stream) const
+		{
+			return const_cast<FactoryPendingSpawn*>(this)->Serialize(stream);
+		}
 	};
 
 	struct FactoryRuntime
@@ -392,6 +419,34 @@ public:
 		int ArcHeight = 0;
 		double ArcPeakPercent = 0.5;
 		bool Active = false;
+
+		template <typename T>
+		bool Serialize(T& stream)
+		{
+			return stream
+				.Process(this->SkillId)
+				.Process(this->UnitId)
+				.Process(this->FactoryId)
+				.Process(this->Elapsed)
+				.Process(this->MoveTime)
+				.Process(this->MoveToExit)
+				.Process(this->StartCoords)
+				.Process(this->TargetCoords)
+				.Process(this->ArcHeight)
+				.Process(this->ArcPeakPercent)
+				.Process(this->Active)
+				.Success();
+		}
+
+		bool Load(ExStreamReader& stream, bool registerForChange)
+		{
+			return this->Serialize(stream);
+		}
+
+		bool Save(ExStreamWriter& stream) const
+		{
+			return const_cast<FactoryRuntime*>(this)->Serialize(stream);
+		}
 	};
 
 	enum class CastQueueSource : uint8_t
@@ -429,6 +484,35 @@ public:
 				.Process(this->Remaining)
 				.Process(this->Failures)
 				.Success();
+		}
+	};
+
+	struct RecordedClickPoint
+	{
+		bool Valid = false;
+		bool IsObject = false;
+		TargetClass Target{};
+		CellStruct Cell{};
+
+		template <typename T>
+		bool Serialize(T& stream)
+		{
+			return stream
+				.Process(this->Valid)
+				.Process(this->IsObject)
+				.Process(this->Target)
+				.Process(this->Cell)
+				.Success();
+		}
+
+		bool Load(ExStreamReader& stream, bool registerForChange)
+		{
+			return this->Serialize(stream);
+		}
+
+		bool Save(ExStreamWriter& stream) const
+		{
+			return const_cast<RecordedClickPoint*>(this)->Serialize(stream);
 		}
 	};
 
@@ -517,6 +601,8 @@ public:
 	std::map<DWORD, FactoryDoorRuntime> FactoryDoors{};
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
+	RecordedClickPoint RecordedPoint{};
+	RecordedClickPoint ActiveRecordedPoint{};
 	uint64_t PendingReadyProduction = 0;
 	std::deque<QueuedCast> CastQueue{};
 	std::map<uint64_t, int> CastQueueCursors{};
@@ -535,9 +621,13 @@ public:
 			.Process(this->Productions)
 			.Process(this->ProductionQueues)
 			.Process(this->Pending)
+			.Process(this->RecordedPoint)
+			.Process(this->ActiveRecordedPoint)
 			.Process(this->PendingReadyProduction)
 			.Process(this->CastQueue)
 			.Process(this->CastQueueCursors)
+			.Process(this->FactoryPendingSpawns)
+			.Process(this->FactoryRuntimes)
 			.Success();
 	}
 
@@ -557,6 +647,7 @@ public:
 #pragma endregion
 
 public:
+	void ClearRecordedClickPoint();
 	bool IsInRange(const CellStruct& targetCell, int range, int minRange = 0);
 	bool IsTooClose(const CellStruct& targetCell, int minRange);
 	bool CanEnqueueCast(const SkillTypeData* data);

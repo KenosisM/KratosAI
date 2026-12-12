@@ -6020,8 +6020,43 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			return;
 		}
 
-		const bool forceAll = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-		if (skill->SelectCaster == SkillSelectCaster::Nearest && !forceAll)
+		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+		const bool productionSkill = IsProductionSkill(skill);
+		const bool productionShift = shiftHeld && productionSkill;
+		const int orderCount = productionShift ? 5 : 1;
+		const bool forceAll = shiftHeld && !productionShift;
+		if (productionSkill
+			&& skill->SelectCaster == SkillSelectCaster::Nearest)
+		{
+			SkillStatus* leastBusy = nullptr;
+			int leastTime = INT_MAX;
+			for (SkillStatus* status : statuses)
+			{
+				if (!status || !status->pTechno
+					|| !status->CanCast(button->Button->SkillId)
+					|| status->HasPausedProduction(skill->QueueName))
+				{
+					continue;
+				}
+				const int remaining = status->GetProductionQueueRemainingTime(
+					skill->QueueName);
+				if (!leastBusy || remaining < leastTime)
+				{
+					leastBusy = status;
+					leastTime = remaining;
+				}
+			}
+			if (leastBusy)
+			{
+				for (int i = 0; i < orderCount; ++i)
+				{
+					SkillCommandEvent::Raise(leastBusy->pTechno,
+						button->Button->SkillId,
+						SkillCommandEvent::Command::ProductionAdd);
+				}
+			}
+		}
+		else if (skill->SelectCaster == SkillSelectCaster::Nearest && !forceAll)
 		{
 			CellStruct anchor{};
 			if (TechnoClass* focus = this->ActivePanelFocus())
@@ -6047,13 +6082,16 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				skill, eligible, anchor, nullptr);
 			if (nearestUnit)
 			{
-				for (SkillStatus* status : statuses)
+				for (int i = 0; i < orderCount; ++i)
 				{
-					if (status && status->pTechno == nearestUnit)
+					for (SkillStatus* status : statuses)
 					{
-						SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
-							SkillCommandEvent::Command::ProductionAdd);
-						break;
+						if (status && status->pTechno == nearestUnit)
+						{
+							SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
+								SkillCommandEvent::Command::ProductionAdd);
+							break;
+						}
 					}
 				}
 			}
@@ -6063,13 +6101,18 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			std::vector<TechnoClass*> addCasters{};
 			for (SkillStatus* status : statuses)
 			{
-				if (status && status->CanCast(button->Button->SkillId))
+				if (status && status->CanCast(button->Button->SkillId)
+					&& (!productionSkill
+						|| !status->HasPausedProduction(skill->QueueName)))
 				{
 					addCasters.push_back(status->pTechno);
 				}
 			}
-			SkillCommandEvent::EnqueueBatch(addCasters, button->Button->SkillId,
-				SkillCommandEvent::Command::ProductionAdd);
+			for (int i = 0; i < orderCount; ++i)
+			{
+				SkillCommandEvent::EnqueueBatch(addCasters, button->Button->SkillId,
+					SkillCommandEvent::Command::ProductionAdd);
+			}
 		}
 		return;
 	}
@@ -6517,6 +6560,15 @@ void SkillUIManager::EndPlacement()
 
 void SkillUIManager::CancelTargeting()
 {
+	for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
+	{
+		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->ClearRecordedClickPoint();
+		}
+	}
 
 	this->ResetTargetingState();
 }
@@ -7042,14 +7094,15 @@ void SkillUIManager::ProcessTargetingInput()
 			return;
 		}
 		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-		const bool repeatMode = shiftHeld || (data && data->Repeat);
+		const bool fireOnce = data && data->FireOnce;
+		const bool repeatMode = !fireOnce && (shiftHeld || (data && data->Repeat));
 		this->TargetingRepeat = repeatMode;
 		// Repeat targeting must not swallow the next target click.
 		this->SuppressNextClick = !repeatMode;
-		if (!repeatMode)
+		if (fireOnce || !repeatMode)
 		{
-			// Repeat=No: target choice is complete; the cast result is
-			// processed independently and must not keep targeting open.
+			// Valid click is final: ignore Shift/Repeat and close targeting.
+			// Next, if present, is started by the cast chain independently.
 			this->EndTargeting();
 		}
 		else

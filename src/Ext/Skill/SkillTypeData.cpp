@@ -189,6 +189,12 @@ namespace
 			out.TeleportDistance = teleportDistance;
 		}
 
+		bool stageSetTarget = false;
+		if (reader->TryGet(prefix + "SetTarget", stageSetTarget))
+		{
+			out.SetTarget = stageSetTarget ? 1 : 0;
+		}
+
 	}
 	void ParseOwnedTypeCounts(INIBufferReader* reader, const std::string& typesKey,
 		const std::string& numsKey, std::vector<SkillOwnedTypeCount>& out)
@@ -347,6 +353,9 @@ namespace
 			data.AllowGroundTarget = reader->Get("Skill.Target.AllowGroundTarget", true);
 			data.UseOnSelf = reader->Get("Skill.UseOnSelf", false);
 			data.SetTarget = reader->Get("Skill.SetTarget", false);
+			data.RecordClickPoint = reader->Get("Skill.RecordClickPoint", false);
+			data.UseRecordedPoint = reader->Get("Skill.UseRecordedPoint", false);
+			data.FireOnce = reader->Get("Skill.FireOnce", false);
 			data.SubjectToCliffs = reader->Get("Skill.SubjectToCliffs", false);
 			data.SubjectToWalls = reader->Get("Skill.SubjectToWalls", false);
 		}

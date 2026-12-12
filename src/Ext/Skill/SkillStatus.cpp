@@ -697,6 +697,7 @@ void SkillStatus::ProcessNext()
 		ObjectClass* target = front.Target.As_Object();
 		if (!target || !target->IsAlive || target->InLimbo)
 		{
+			this->ClearEngineTarget(true);
 			this->CastQueue.pop_front();
 			return;
 		}
@@ -1478,6 +1479,49 @@ int SkillStatus::GetProductionOrderCount(uint64_t skillId) const
 	}
 	return count;
 }
+int SkillStatus::GetProductionQueueRemainingTime(const std::string& queueName) const
+{
+	int remaining = 0;
+	for (const auto& [skillId, prod] : this->Productions)
+	{
+		const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (!data || data->QueueName != queueName || !prod.ProducingActive)
+		{
+			continue;
+		}
+		const int duration = prod.TotalSteps > 0
+			? prod.TotalSteps : this->GetProductionDuration(skillId);
+		remaining += std::max(0, duration - prod.Progress);
+	}
+	auto it = this->ProductionQueues.find(queueName);
+	if (it == this->ProductionQueues.end())
+	{
+		return remaining;
+	}
+	for (uint64_t queued : it->second)
+	{
+		remaining += std::max(0, this->GetProductionDuration(queued));
+	}
+	return remaining;
+}
+
+static int ComputeProductionTotalSteps(const SkillTypeData* data, HouseClass* owner);
+
+bool SkillStatus::HasPausedProduction(const std::string& queueName) const
+{
+	for (const auto& [skillId, prod] : this->Productions)
+	{
+		const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		if (data && data->QueueName == queueName
+			&& (prod.State == SkillProductionState::OnHoldManual
+				|| prod.State == SkillProductionState::OnHoldNoFunds))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 int SkillStatus::GetProductionProgress(uint64_t skillId) const
 {
 	auto it = this->Productions.find(skillId);
@@ -1487,12 +1531,13 @@ int SkillStatus::GetProductionProgress(uint64_t skillId) const
 int SkillStatus::GetProductionDuration(uint64_t skillId) const
 {
 	auto it = this->Productions.find(skillId);
-	if (it != this->Productions.end() && it->second.TotalSteps > 0)
+	if (it != this->Productions.end() && it->second.TotalSteps > 0
+		&& it->second.State != SkillProductionState::Idle)
 	{
 		return it->second.TotalSteps;
 	}
 	const SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	return data ? std::max(0, data->ProductionDuration) : 0;
+	return ComputeProductionTotalSteps(data, nullptr);
 }
 
 void SkillStatus::PlayFailFeedback(const SkillTypeData* data)
@@ -1551,6 +1596,48 @@ static int GetGlobalBuildingBuildTime(BuildingTypeClass* type, HouseClass* owner
 
 	return std::max(1, frames);
 }
+
+static int ComputeProductionTotalSteps(const SkillTypeData* data, HouseClass* owner)
+{
+	if (!data)
+	{
+		return 0;
+	}
+	int totalSteps = data->ProductionDuration;
+	if (data->ProductionDurationGlobal)
+	{
+		BuildingTypeClass* outputType = nullptr;
+		const std::string& directType = ResolveProductionBuildingType(data);
+		if (!directType.empty())
+		{
+			outputType = BuildingTypeClass::Find(directType.c_str());
+		}
+		if (!outputType && !data->NextSkill.empty())
+		{
+			const SkillTypeData* next = SkillTypeRegistry::Get(
+				SkillTypeRegistry::GetId(data->NextSkill));
+			const std::string& nextType = ResolveProductionBuildingType(next);
+			if (!nextType.empty())
+			{
+				outputType = BuildingTypeClass::Find(nextType.c_str());
+			}
+		}
+		totalSteps = GetGlobalBuildingBuildTime(outputType, owner);
+	}
+	if (data->ProductionBuildTimeMultiplier > 0.0f)
+	{
+		const int64_t multiplierFixed = Quantize(
+			static_cast<double>(data->ProductionBuildTimeMultiplier));
+		if (multiplierFixed > 0)
+		{
+			totalSteps = static_cast<int>(
+				(static_cast<int64_t>(totalSteps) * multiplierFixed
+					+ FixedScale / 2) / FixedScale);
+		}
+	}
+	return std::max(1, totalSteps);
+}
+
 void SkillStatus::StartProduction(uint64_t skillId)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
@@ -1573,39 +1660,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 
 	prod.Mode = data->ProductionMode;
 	prod.Payment = data->ProductionPayment;
-	int totalSteps = data->ProductionDuration;
-	if (data->ProductionDurationGlobal)
-	{
-		BuildingTypeClass* outputType = nullptr;
-		const std::string& directType = ResolveProductionBuildingType(data);
-		if (!directType.empty())
-		{
-			outputType = BuildingTypeClass::Find(directType.c_str());
-		}
-		if (!outputType && !data->NextSkill.empty())
-		{
-			SkillTypeData* next = SkillTypeRegistry::Get(
-				SkillTypeRegistry::GetId(data->NextSkill));
-			const std::string& nextType = ResolveProductionBuildingType(next);
-			if (!nextType.empty())
-			{
-				outputType = BuildingTypeClass::Find(nextType.c_str());
-			}
-		}
-		totalSteps = GetGlobalBuildingBuildTime(outputType, this->pTechno->Owner);
-	}
-	if (data->ProductionBuildTimeMultiplier > 0.0f)
-	{
-		const int64_t multiplierFixed = Quantize(
-			static_cast<double>(data->ProductionBuildTimeMultiplier));
-		if (multiplierFixed > 0)
-		{
-			totalSteps = static_cast<int>(
-				(static_cast<int64_t>(totalSteps) * multiplierFixed
-					+ FixedScale / 2) / FixedScale);
-		}
-	}
-	prod.TotalSteps = std::max(1, totalSteps);
+	prod.TotalSteps = ComputeProductionTotalSteps(data, this->pTechno->Owner);
 	prod.TotalCost = std::max(0, data->CostMoney);
 	prod.Progress = 0;
 	prod.Paid = 0;
@@ -4256,6 +4311,44 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 		AbstractClass* pFireTarget = pTarget;
 		FireBulletToTarget callback = nullptr;
 		bool canFire = true;
+		CoordStruct sourcePos{};
+		bool hasRecordedSource = false;
+		CoordStruct fireBase{};
+
+		if (data->UseRecordedPoint && this->ActiveRecordedPoint.Valid)
+		{
+			if (this->ActiveRecordedPoint.IsObject)
+			{
+				ObjectClass* sourceObject = abstract_cast<ObjectClass*>(
+					this->ActiveRecordedPoint.Target.As_Object());
+				if (!sourceObject || !sourceObject->IsAlive || sourceObject->InLimbo)
+				{
+					return;
+				}
+				fireBase = sourceObject->GetCoords();
+			}
+			else
+			{
+				CellClass* sourceCell = MapClass::Instance->TryGetCellAt(
+					this->ActiveRecordedPoint.Cell);
+				if (!sourceCell)
+				{
+					return;
+				}
+				fireBase = sourceCell->GetCoordsWithBridge();
+			}
+			hasRecordedSource = true;
+			CoordStruct fireFLH = cfg.Weapon.FireFLH;
+			if (!fireFLH.IsEmpty())
+			{
+				const DirStruct dir = Point2Dir(fireBase, pTarget->GetCoords());
+				sourcePos = GetFLHAbsoluteCoords(fireBase, fireFLH, dir);
+			}
+			else
+			{
+				sourcePos = fireBase;
+			}
+		}
 
 		if (cfg.Weapon.TargetType == SkillEffectTargetType::Self)
 		{
@@ -4273,7 +4366,8 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 		else if (CoordStruct targetFLH = cfg.Weapon.TargetFLH; !targetFLH.IsEmpty())
 		{
 			const CoordStruct base = pTarget->GetCoords();
-			const DirStruct dir = Point2Dir(this->pTechno->GetCoords(), base);
+			const DirStruct dir = Point2Dir(
+				hasRecordedSource ? fireBase : this->pTechno->GetCoords(), base);
 			const CoordStruct targetPos = GetFLHAbsoluteCoords(base, targetFLH, dir);
 			pFireTarget = MakeSkillFakeTarget(targetPos, this->pTechno->Owner);
 			if (!pFireTarget)
@@ -4291,7 +4385,7 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 			WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(weapon);
 			fire->FireCustomWeapon(this->pTechno, pFireTarget, this->pTechno->Owner,
 				weapon, weaponData, cfg.Weapon.FireFLH,
-				!cfg.Weapon.IsOnTurret, false, callback);
+				!cfg.Weapon.IsOnTurret, false, callback, sourcePos);
 		}
 	}
 }
@@ -4935,6 +5029,58 @@ void SkillStatus::ApplyStageHooks(const SkillTypeData* data, const SkillStageHoo
 		this->ApplyAttachEffect(data, effects, target, cell, settings);
 	}
 }
+void SkillStatus::ClearEngineTarget(bool guard)
+{
+	if (!this->pTechno)
+	{
+		return;
+	}
+	this->pTechno->SetTarget(nullptr);
+	if (guard)
+	{
+		this->pTechno->Guard();
+	}
+}
+
+void SkillStatus::ClearRecordedClickPoint()
+{
+	this->RecordedPoint = {};
+	this->ActiveRecordedPoint = {};
+}
+
+void SkillStatus::ApplyStageTarget(const SkillTypeData* data, const SkillStageData& stage,
+	uint8_t targetKind, TargetClass target, CellStruct cell)
+{
+	if (!data || !this->pTechno)
+	{
+		return;
+	}
+	if (targetKind == 0)
+	{
+		// Self/Production keep their existing attack target untouched.
+		return;
+	}
+	int mode = stage.SetTarget;
+	if (mode < 0)
+	{
+		mode = data->SetTarget ? 1 : 0;
+	}
+	if (mode != 1)
+	{
+		return;
+	}
+	AbstractClass* attackTarget = target.As_Object();
+	if (!attackTarget)
+	{
+		attackTarget = MapClass::Instance->GetCellAt(cell);
+	}
+	if (attackTarget)
+	{
+		this->pTechno->SetTarget(attackTarget);
+		this->pTechno->QueueMission(Mission::Attack, false);
+	}
+}
+
 void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)
 {
 
@@ -4991,6 +5137,36 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
+	if (data->RecordClickPoint)
+	{
+		RecordedClickPoint recorded{};
+		if (targetKind == 2)
+		{
+			if (ObjectClass* obj = abstract_cast<ObjectClass*>(target.As_Object()))
+			{
+				recorded.Valid = true;
+				recorded.IsObject = true;
+				recorded.Target = target;
+			}
+		}
+		else if (targetKind == 1)
+		{
+			recorded.Valid = true;
+			recorded.Cell = cell;
+		}
+		if (recorded.Valid)
+		{
+			this->RecordedPoint = recorded;
+			this->ActiveRecordedPoint = {};
+		}
+	}
+
+	if (data->UseRecordedPoint && this->RecordedPoint.Valid)
+	{
+		this->ActiveRecordedPoint = this->RecordedPoint;
+		this->RecordedPoint = {};
+	}
+
 	if (!this->IsAimingReady(data, targetKind, cell, target))
 	{
 		if (!this->CanCast(skillId))
@@ -5032,19 +5208,6 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	if (this->Pending.Active && this->Pending.SkillId != skillId)
 	{
 		this->CancelPendingCast();
-	}
-	if (data->SetTarget && targetKind != 0)
-	{
-		AbstractClass* attackTarget = target.As_Object();
-		if (!attackTarget)
-		{
-			attackTarget = MapClass::Instance->GetCellAt(cell);
-		}
-		if (attackTarget)
-		{
-			this->pTechno->SetTarget(attackTarget);
-			this->pTechno->QueueMission(Mission::Attack, false);
-		}
 	}
 	const bool announcePending = !this->Pending.Active;
 
@@ -6043,6 +6206,7 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 	{
 		return;
 	}
+	this->ApplyStageTarget(data, stage, targetKind, target, cell);
 	if (hooksBeforePending)
 	{
 		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
@@ -6104,6 +6268,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	{
 		return;
 	}
+	this->ApplyStageTarget(data, data->Cast, targetKind, target, cell);
 
 	this->ApplyTeleport(data, data->Cast, cell);
 
@@ -6136,6 +6301,7 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 	{
 		return;
 	}
+	this->ApplyStageTarget(data, data->Channel, targetKind, target, cell);
 
 	this->ApplyTeleport(data, data->Channel, cell);
 
@@ -6349,6 +6515,7 @@ void SkillStatus::ProcessPendingCast()
 		ObjectClass* target = this->Pending.Target.As_Object();
 		if (!target || !target->IsAlive || target->InLimbo)
 		{
+			this->ClearEngineTarget(true);
 			this->CancelPendingCast();
 			return;
 		}

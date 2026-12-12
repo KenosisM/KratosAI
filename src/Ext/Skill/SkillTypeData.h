@@ -239,6 +239,7 @@ struct SkillAvailabilityConditions
 struct SkillStageData
 {
 	int Duration = 0;
+	int SetTarget = -1; // -1=inherit Skill.SetTarget, 0=no, 1=yes
 	int TeleportDistance = -1;
 	bool TeleportEnabled = false;
 	SkillActionAnimData Anim{};
@@ -276,6 +277,9 @@ struct SkillTypeData
 	bool AllowGroundTarget = true;
 	bool UseOnSelf = false;
 	bool SetTarget = false;
+	bool RecordClickPoint = false;
+	bool UseRecordedPoint = false;
+	bool FireOnce = false;
 	bool SubjectToCliffs = false;
 	bool SubjectToWalls = false;
 	std::vector<LandType> NotAffectLands{};
