@@ -425,6 +425,7 @@ void SkillStatus::OnUpdate()
 		return;
 	}
 	this->InvalidateWorkCache();
+	this->HoldInfantryFacing();
 	this->ProcessRuntimeRemaining();
 	if (this->ActionActive)
 	{
@@ -1901,7 +1902,7 @@ bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cel
 	}
 
 	if (data->Range <= 0
-		|| this->IsInRange(cell, data->Range, data->MinRange))
+		|| this->IsInRangeForSkill(data, cell, data->Range, data->MinRange))
 	{
 		it->second.PendingPlace = false;
 		return this->PlaceProductionAt(skillId, cell);
@@ -2573,7 +2574,7 @@ void SkillStatus::UpdateProductions()
 
 		if (prod.PendingPlace)
 		{
-			if (this->IsInRange(prod.PendingPlaceCell, data->Range, data->MinRange))
+			if (this->IsInRangeForSkill(data, prod.PendingPlaceCell, data->Range, data->MinRange))
 			{
 				prod.PendingPlace = false;
 				this->PlaceProductionAt(skillId, prod.PendingPlaceCell);
@@ -5325,10 +5326,12 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
-	if (data->Range > 0 && !this->IsInRange(cell, data->Range, data->MinRange))
+	if (data->Range > 0 && !this->IsInRangeForSkill(data, cell, data->Range, data->MinRange))
 	{
-		if (!abstract_cast<FootClass*>(this->pTechno))
+		if (data->UseRecordedPointForRange
+			|| !abstract_cast<FootClass*>(this->pTechno))
 		{
+			SkillStatus::PlayFailFeedback(data);
 
 			return;
 		}
@@ -5347,8 +5350,13 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->Pending.AutoCast = autoCast;
 
 		// MinRange takes priority over any approach mode: back off first.
-		if (this->IsTooClose(cell, data->MinRange))
+		if (this->IsTooCloseForSkill(data, cell, data->MinRange))
 		{
+			if (data->UseRecordedPointForRange)
+			{
+				SkillStatus::PlayFailFeedback(data);
+				return;
+			}
 			this->Pending.Retreating = true;
 			this->MoveAwayFromTarget(cell, data->MinRange + 1);
 			return;
@@ -5737,6 +5745,7 @@ void SkillStatus::CancelPendingCast(bool report)
 	const bool pendingActive = this->Pending.Active;
 	this->Pending = {};
 	this->PendingReadyProduction = 0;
+	this->ClearInfantryFacingLock();
 	for (auto& [skillId, prod] : this->Productions)
 	{
 		prod.PendingPlace = false;
@@ -5857,26 +5866,57 @@ void SkillStatus::LockChannel()
 	{
 		targetPos = obj->GetCoords();
 	}
-	const DirStruct desired = Point2Dir(this->pTechno->GetCoords(), targetPos);
+	const DirStruct desired = this->InfantryFacingLocked
+		? DirStruct(this->InfantryLockedFacingRaw)
+		: Point2Dir(this->pTechno->GetCoords(), targetPos);
 	this->pTechno->PrimaryFacing.SetCurrent(desired);
 }
 
-bool SkillStatus::IsInRange(const CellStruct& targetCell, int range, int minRange)
+bool SkillStatus::ResolveRecordedPointCoords(CoordStruct& out) const
 {
-	if (!this->pTechno)
+	const RecordedClickPoint* point = nullptr;
+	if (this->RecordedPoint.Valid)
+	{
+		point = &this->RecordedPoint;
+	}
+	else if (this->ActiveRecordedPoint.Valid)
+	{
+		point = &this->ActiveRecordedPoint;
+	}
+	if (!point)
 	{
 		return false;
 	}
+	if (point->IsObject)
+	{
+		TargetClass recordedTarget = point->Target;
+		ObjectClass* object = abstract_cast<ObjectClass*>(recordedTarget.As_Object());
+		if (!object || !object->IsAlive || object->InLimbo)
+		{
+			return false;
+		}
+		out = object->GetCoords();
+		return true;
+	}
+	CellClass* cell = MapClass::Instance->TryGetCellAt(point->Cell);
+	if (!cell)
+	{
+		return false;
+	}
+	out = cell->GetCoordsWithBridge();
+	return true;
+}
 
+bool SkillStatus::IsInRangeFrom(const CellStruct& targetCell, int range, int minRange,
+	const CoordStruct& origin)
+{
 	if (range <= 0)
 	{
 		return true;
 	}
-
-	const CoordStruct myPos = this->pTechno->GetCoords();
 	const CoordStruct targetPos = CellClass::Cell2Coord(targetCell);
-	const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
-	const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
+	const long long dx = static_cast<long long>(targetPos.X) - origin.X;
+	const long long dy = static_cast<long long>(targetPos.Y) - origin.Y;
 	const long long distanceSq = dx * dx + dy * dy;
 	const long long minDistance = static_cast<long long>(minRange) * 256;
 	const long long maxDistance = static_cast<long long>(range) * 256;
@@ -5887,19 +5927,65 @@ bool SkillStatus::IsInRange(const CellStruct& targetCell, int range, int minRang
 	return distanceSq <= maxDistance * maxDistance;
 }
 
-bool SkillStatus::IsTooClose(const CellStruct& targetCell, int minRange)
+bool SkillStatus::IsTooCloseFrom(const CellStruct& targetCell, int minRange,
+	const CoordStruct& origin)
 {
-	if (!this->pTechno || minRange <= 0)
+	if (minRange <= 0)
 	{
 		return false;
 	}
-
-	const CoordStruct myPos = this->pTechno->GetCoords();
 	const CoordStruct targetPos = CellClass::Cell2Coord(targetCell);
-	const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
-	const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
+	const long long dx = static_cast<long long>(targetPos.X) - origin.X;
+	const long long dy = static_cast<long long>(targetPos.Y) - origin.Y;
 	const long long minDistance = static_cast<long long>(minRange) * 256;
 	return dx * dx + dy * dy < minDistance * minDistance;
+}
+
+bool SkillStatus::IsInRange(const CellStruct& targetCell, int range, int minRange)
+{
+	return this->pTechno
+		&& this->IsInRangeFrom(targetCell, range, minRange, this->pTechno->GetCoords());
+}
+
+bool SkillStatus::IsTooClose(const CellStruct& targetCell, int minRange)
+{
+	return this->pTechno
+		&& this->IsTooCloseFrom(targetCell, minRange, this->pTechno->GetCoords());
+}
+
+bool SkillStatus::GetRecordedPointCoords(CoordStruct& out) const
+{
+	return this->ResolveRecordedPointCoords(out);
+}
+
+bool SkillStatus::IsInRangeForSkill(const SkillTypeData* data, const CellStruct& targetCell,
+	int range, int minRange)
+{
+	if (!this->pTechno)
+	{
+		return false;
+	}
+	CoordStruct origin = this->pTechno->GetCoords();
+	if (data && data->UseRecordedPointForRange)
+	{
+		this->ResolveRecordedPointCoords(origin);
+	}
+	return this->IsInRangeFrom(targetCell, range, minRange, origin);
+}
+
+bool SkillStatus::IsTooCloseForSkill(const SkillTypeData* data, const CellStruct& targetCell,
+	int minRange)
+{
+	if (!this->pTechno)
+	{
+		return false;
+	}
+	CoordStruct origin = this->pTechno->GetCoords();
+	if (data && data->UseRecordedPointForRange)
+	{
+		this->ResolveRecordedPointCoords(origin);
+	}
+	return this->IsTooCloseFrom(targetCell, minRange, origin);
 }
 
 void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
@@ -6198,6 +6284,47 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 
 }
 
+void SkillStatus::LockInfantryFacing(uint8_t targetKind, TargetClass target, CellStruct cell)
+{
+	InfantryClass* infantry = abstract_cast<InfantryClass*>(this->pTechno);
+	if (!infantry)
+	{
+		return;
+	}
+	DirStruct desired = infantry->PrimaryFacing.Current();
+	if (targetKind != 0)
+	{
+		CoordStruct targetPos = CellClass::Cell2Coord(cell);
+		if (ObjectClass* object = target.As_Object())
+		{
+			targetPos = object->GetCoords();
+		}
+		desired = Point2Dir(infantry->GetCoords(), targetPos);
+	}
+	infantry->PrimaryFacing.SetCurrent(desired);
+	this->InfantryLockedFacingRaw = desired.Raw;
+	this->InfantryFacingLocked = true;
+}
+
+void SkillStatus::HoldInfantryFacing()
+{
+	if (!this->InfantryFacingLocked)
+	{
+		return;
+	}
+	if (InfantryClass* infantry = abstract_cast<InfantryClass*>(this->pTechno))
+	{
+		infantry->PrimaryFacing.SetCurrent(
+			DirStruct(this->InfantryLockedFacingRaw));
+	}
+}
+
+void SkillStatus::ClearInfantryFacingLock()
+{
+	this->InfantryFacingLocked = false;
+	this->InfantryLockedFacingRaw = 0;
+}
+
 void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& stage,
 	SkillStageRuntime& runtime, uint8_t targetKind, CellStruct cell,
 	TargetClass target, bool autoCast, bool hooksBeforePending)
@@ -6206,6 +6333,7 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 	{
 		return;
 	}
+	this->LockInfantryFacing(targetKind, target, cell);
 	this->ApplyStageTarget(data, stage, targetKind, target, cell);
 	if (hooksBeforePending)
 	{
@@ -6578,7 +6706,7 @@ void SkillStatus::ProcessPendingCast()
 
 	if (this->Pending.RangeApproach)
 	{
-		if (!this->IsInRange(this->Pending.Cell, data->Range, data->MinRange))
+		if (!this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
 		{
 			return;
 		}
@@ -6604,7 +6732,7 @@ void SkillStatus::ProcessPendingCast()
 
 	if (this->Pending.EngineApproach)
 	{
-		if (this->IsTooClose(this->Pending.Cell, data->MinRange))
+		if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
 		{
 			AbstractClass* target = this->Pending.Target.As_Object();
 			if (!target)
@@ -6616,7 +6744,7 @@ void SkillStatus::ProcessPendingCast()
 		}
 
 		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
-		if (!this->IsInRange(this->Pending.Cell, data->Range, data->MinRange))
+		if (!this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
 		{
 			return;
 		}
@@ -6650,7 +6778,7 @@ void SkillStatus::ProcessPendingCast()
 		return;
 	}
 
-	if (this->Pending.Retreating && !this->IsTooClose(this->Pending.Cell, data->MinRange))
+	if (this->Pending.Retreating && !this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
 	{
 		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
 		if (foot && (foot->CurrentMission == Mission::Move || foot->Destination))
@@ -6662,7 +6790,7 @@ void SkillStatus::ProcessPendingCast()
 
 	if (this->Pending.Aiming)
 	{
-		if (this->IsTooClose(this->Pending.Cell, data->MinRange))
+		if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
 		{
 			this->Pending.Aiming = false;
 			FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
@@ -6673,7 +6801,7 @@ void SkillStatus::ProcessPendingCast()
 			return;
 		}
 
-		if (!this->IsInRange(this->Pending.Cell, data->Range, data->MinRange))
+		if (!this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
 		{
 			this->Pending.Aiming = false;
 			this->MoveToRange(this->Pending.Cell, data->Range);
@@ -6692,7 +6820,7 @@ void SkillStatus::ProcessPendingCast()
 		return;
 	}
 
-	if (this->IsTooClose(this->Pending.Cell, data->MinRange))
+	if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
 	{
 		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
 		if (!this->Pending.Retreating || !foot || (foot->CurrentMission != Mission::Move && !foot->Destination))
@@ -6702,7 +6830,7 @@ void SkillStatus::ProcessPendingCast()
 		return;
 	}
 
-	if (this->IsInRange(this->Pending.Cell, data->Range, data->MinRange))
+	if (this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
 	{
 		const PendingCastData pending = this->Pending;
 		if (!pending.AutoCast)

@@ -35,6 +35,7 @@ static CellStruct ResolveClickCellFromMouse();
 
 #include <Common/INI/INI.h>
 #include <Ext/Helper/CastEx.h>
+#include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/StringEx.h>
 #include <Ext/Skill/CommandUI.h>
@@ -73,13 +74,19 @@ namespace
 
 	SHPStruct* GetSkillPreviewImage(const SkillStageData* stage)
 	{
-		if (!stage || stage->PreviewSHP.empty())
+		if (!stage)
 		{
 			return nullptr;
 		}
-		if (g_SkillPreviewResources.FileName != stage->PreviewSHP)
+		const std::string& previewName = !stage->PreviewShards.empty()
+			? stage->PreviewShards : stage->PreviewSHP;
+		if (previewName.empty())
 		{
-			g_SkillPreviewResources.FileName = stage->PreviewSHP;
+			return nullptr;
+		}
+		if (g_SkillPreviewResources.FileName != previewName)
+		{
+			g_SkillPreviewResources.FileName = previewName;
 			g_SkillPreviewResources.PreviewImage = nullptr;
 			g_SkillPreviewResources.PreviewAttempted = false;
 		}
@@ -5742,7 +5749,7 @@ void SkillUIManager::Update()
 				MouseCursorType::NoMove);
 		}
 		else if (status && skill
-			&& !status->IsInRange(cell, skill->Range, skill->MinRange))
+			&& !status->IsInRangeForSkill(skill, cell, skill->Range, skill->MinRange))
 		{
 			cursor = ResolveCursor(skill->CursorOutOfRange,
 				MouseCursorType::AttackOutOfRange);
@@ -5824,11 +5831,11 @@ void SkillUIManager::Update()
 			}
 
 			if (invalidTarget
-				|| (haveCell && casterStatus && casterStatus->IsTooClose(targetCell, skill->MinRange)))
+				|| (haveCell && casterStatus && casterStatus->IsTooCloseForSkill(skill, targetCell, skill->MinRange)))
 			{
 				cursor = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
 			}
-			else if (haveCell && casterStatus && !casterStatus->IsInRange(targetCell, skill->Range, skill->MinRange))
+			else if (haveCell && casterStatus && !casterStatus->IsInRangeForSkill(skill, targetCell, skill->Range, skill->MinRange))
 			{
 				cursor = ResolveCursor(skill->CursorOutOfRange, MouseCursorType::AttackOutOfRange);
 			}
@@ -7011,7 +7018,7 @@ void SkillUIManager::ProcessTargetingInput()
 			{
 				continue;
 			}
-			if (!data || data->Range <= 0 || status->IsInRange(cell, data->Range, data->MinRange)
+			if (!data || data->Range <= 0 || status->IsInRangeForSkill(data, cell, data->Range, data->MinRange)
 				|| abstract_cast<FootClass*>(unit))
 			{
 				anyUsableCaster = true;
@@ -7378,15 +7385,15 @@ void SkillUIManager::DrawPlacementPreview()
 	}
 	const std::string& buildingType = ResolveProductionBuildingType(data);
 	const SkillStageData* previewStage = nullptr;
-	if (!data->Cast.PreviewSHP.empty())
+	if (!data->Cast.PreviewSHP.empty() || !data->Cast.PreviewShards.empty())
 	{
 		previewStage = &data->Cast;
 	}
-	else if (!data->Channel.PreviewSHP.empty())
+	else if (!data->Channel.PreviewSHP.empty() || !data->Channel.PreviewShards.empty())
 	{
 		previewStage = &data->Channel;
 	}
-	else if (!data->Windup.PreviewSHP.empty())
+	else if (!data->Windup.PreviewSHP.empty() || !data->Windup.PreviewShards.empty())
 	{
 		previewStage = &data->Windup;
 	}
@@ -7433,18 +7440,68 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
-		const CellStruct origin = type
+
+		const CellStruct placementOrigin = type
 			? PlacementManager::GetBuildingAnchor(type, cell) : cell;
-		if (type)
-		{
-			// Same anchor as actual placement; custom preview owns its footprint.
-			DrawFoundationBlockers(type, origin, owner, tactical,
-				DSurface::Temp, pCell->GetCellCoords().Z,
-				previewStage->SpawnOnTerrains);
-		}
+		const bool shardMode = !previewStage->PreviewShards.empty();
+		const SkillPreviewOrigin originMode = previewStage->PreviewOrigin;
+		const int facings = std::clamp(previewStage->PreviewFacings, 1, 128);
+		const int animRate = std::max(1, previewStage->AnimRate);
 		const int frames = std::max(1, static_cast<int>(previewImage->Frames));
 		const int low = std::clamp(previewStage->PreviewLow, 0, frames - 1);
 		const int high = std::clamp(previewStage->PreviewHigh, low, frames - 1);
+		const int maxAnimLength = std::max(1, (frames - low) / facings);
+		const int animLength = std::clamp(previewStage->PreviewAnimLength,
+			1, maxAnimLength);
+
+		CoordStruct mouseWorld = CellClass::Cell2Coord(cell,
+			pCell->GetCellCoords().Z);
+		CoordStruct originWorld = CellClass::Cell2Coord(placementOrigin,
+			pCell->GetCellCoords().Z);
+		bool hasDirection = false;
+		if (originMode != SkillPreviewOrigin::Cursor)
+		{
+			TechnoClass* representative = nullptr;
+			for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
+			{
+				if (unit)
+				{
+					representative = unit;
+					break;
+				}
+			}
+			if (!representative)
+			{
+				representative = this->ActivePanelFocus();
+			}
+			if (!representative || !representative->IsAlive
+				|| representative->InLimbo)
+			{
+				return;
+			}
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(representative);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (originMode == SkillPreviewOrigin::Record)
+			{
+				if (!status || !status->GetRecordedPointCoords(originWorld))
+				{
+					originWorld = representative->GetCoords();
+				}
+			}
+			else
+			{
+				originWorld = representative->GetCoords();
+			}
+			hasDirection = true;
+		}
+
+		if (type)
+		{
+			DrawFoundationBlockers(type, placementOrigin, owner, tactical,
+				DSurface::Temp, pCell->GetCellCoords().Z,
+				previewStage->SpawnOnTerrains);
+		}
+
 		static const SHPStruct* animImage = nullptr;
 		static int animFrame = 0;
 		static int animTimer = 0;
@@ -7454,12 +7511,35 @@ void SkillUIManager::DrawPlacementPreview()
 			animFrame = 0;
 			animTimer = 0;
 		}
-		if (++animTimer >= std::max(1, previewStage->AnimRate))
+		const bool directional = hasDirection && facings > 1;
+		const int animCount = directional ? animLength : (high - low + 1);
+		if (++animTimer >= animRate)
 		{
 			animTimer = 0;
-			animFrame = (animFrame + 1) % (high - low + 1);
+			animFrame = (animFrame + 1) % std::max(1, animCount);
 		}
-		const int frame = low + animFrame;
+		const int animStep = animFrame % std::max(1, animCount);
+
+		int facing = 0;
+		if (directional)
+		{
+			// Ares unit/custom facing convention:
+			// highest = Int2Highest(Facings); offset = 1 << (highest - 3)
+			// facing = TranslateFixedPoint(16, highest, Raw, offset)
+			// For power-of-two counts this is round(Raw * Facings / 65536) + Facings/8.
+			const DirStruct dir = Point2Dir(originWorld, mouseWorld);
+			const long long scaled = static_cast<long long>(dir.Raw) * facings;
+			const int directionIndex = static_cast<int>((scaled + 32768) / 65536) % facings;
+			const int facingOffset = facings / 8;
+			facing = (directionIndex + facingOffset) % facings;
+		}
+		int frame = low + animStep;
+		if (directional)
+		{
+			frame = low + facing * animLength + animStep;
+		}
+		frame = std::clamp(frame, 0, frames - 1);
+
 		ConvertClass* palette = previewStage->PreviewPalette.empty()
 			? nullptr : GetPanelPalette(previewStage->PreviewPalette);
 		if (!palette)
@@ -7475,15 +7555,59 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
+
 		const BlitterFlags flags = BlitterFlags::TransLucent75
 			| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
 		RectangleStruct rect = DSurface::Temp->GetRect();
 		rect.Height -= 32;
-		Point2D point = tactical->CoordsToClient(
-			CellClass::Cell2Coord(origin, pCell->GetCellCoords().Z));
-		point.Y -= 15;
-		DSurface::Temp->DrawSHP(palette, previewImage, frame, &point, &rect, flags,
-			0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+
+		auto drawAt = [&](const CoordStruct& world)
+		{
+			Point2D point = tactical->CoordsToClient(world);
+			point.Y -= 15;
+			DSurface::Temp->DrawSHP(palette, previewImage, frame, &point, &rect, flags,
+				0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+		};
+
+		std::vector<CoordStruct> centers{};
+		if (originMode == SkillPreviewOrigin::Cursor || !shardMode)
+		{
+			centers.push_back(originWorld);
+		}
+		else
+		{
+			const long long dx = static_cast<long long>(mouseWorld.X) - originWorld.X;
+			const long long dy = static_cast<long long>(mouseWorld.Y) - originWorld.Y;
+			const double distance = std::sqrt(static_cast<double>(dx * dx + dy * dy));
+			const int step = std::max(1, previewStage->PreviewShardSpacing);
+			int count = 1;
+			if (distance > 0.0)
+			{
+				count = static_cast<int>(std::floor(
+					distance / static_cast<double>(step))) + 1;
+			}
+			count = std::clamp(count, 1, 128);
+			for (int i = 0; i < count; ++i)
+			{
+				const double t = distance > 0.0
+					? std::min(1.0, (static_cast<double>(i * step)) / distance) : 0.0;
+				CoordStruct center = originWorld;
+				center.X += static_cast<int>(static_cast<double>(dx) * t);
+				center.Y += static_cast<int>(static_cast<double>(dy) * t);
+				centers.push_back(center);
+			}
+		}
+
+		if (centers.empty())
+		{
+			return;
+		}
+		std::sort(centers.begin(), centers.end(),
+			[](const CoordStruct& a, const CoordStruct& b) { return a.Y < b.Y; });
+		for (const CoordStruct& center : centers)
+		{
+			drawAt(center);
+		}
 		customDrawn = true;
 	}
 	if (!type)
@@ -7832,7 +7956,16 @@ void SkillUIManager::DrawRangeCircles()
 			continue;
 		}
 
-		const CoordStruct center = unit->GetCoords();
+		CoordStruct center = unit->GetCoords();
+		if (skill->UseRecordedPointForRange)
+		{
+			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			if (status)
+			{
+				status->GetRecordedPointCoords(center);
+			}
+		}
 		if (uniqueCenters.insert({ center.X, center.Y }).second)
 		{
 			centers.push_back(center);

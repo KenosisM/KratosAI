@@ -26,6 +26,7 @@ static constexpr CoordStruct INF_SUBCELLS[3] =
 enum class FoundationTerrainMode
 {
 	Default,
+	Amphibious,
 	Navy,
 	Everywhere
 };

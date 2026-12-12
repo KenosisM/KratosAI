@@ -207,6 +207,12 @@ bool PlacementManager::PreviewFoundation(const BuildingTypeClass* pType,
 				|| pCell->LandType == LandType::Wall
 				|| pCell->LandType == LandType::Water;
 			break;
+		case FoundationTerrainMode::Amphibious:
+			terrainOrOverlay = pCell->OverlayTypeIndex != -1
+				|| pCell->GetTerrain(false) != nullptr
+				|| pCell->LandType == LandType::Rock
+				|| pCell->LandType == LandType::Wall;
+			break;
 		case FoundationTerrainMode::Navy:
 			terrainOrOverlay = pCell->LandType != LandType::Water
 				|| pCell->OverlayTypeIndex != -1

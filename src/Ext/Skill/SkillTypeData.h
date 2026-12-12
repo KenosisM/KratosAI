@@ -74,6 +74,13 @@ enum class SkillSelectCaster
 	Nearest
 };
 
+enum class SkillPreviewOrigin : int
+{
+	Cursor = 0,
+	Unit = 1,
+	Record = 2
+};
+
 enum class SkillProductionMode : int
 {
 	Effect = 0,
@@ -249,9 +256,14 @@ struct SkillStageData
 	std::vector<SkillChannelAttachData> RemoveEffects{};
 	std::vector<SkillSpawnData> Spawns{};
 	std::string PreviewSHP{};
+	std::string PreviewShards{};
 	std::string PreviewPalette{};
 	int PreviewHigh = 0;
 	int PreviewLow = 0;
+	int PreviewFacings = 1;
+	int PreviewAnimLength = 1;
+	int PreviewShardSpacing = 1;
+	SkillPreviewOrigin PreviewOrigin = SkillPreviewOrigin::Cursor;
 	int AnimRate = 1;
 	std::vector<std::string> GrantTechs{};
 	SkillBuildingEffect BuildingEffect = SkillBuildingEffect::None;
@@ -279,6 +291,7 @@ struct SkillTypeData
 	bool SetTarget = false;
 	bool RecordClickPoint = false;
 	bool UseRecordedPoint = false;
+	bool UseRecordedPointForRange = false;
 	bool FireOnce = false;
 	bool SubjectToCliffs = false;
 	bool SubjectToWalls = false;

@@ -120,7 +120,13 @@ public:
 		for (int i = 1; i < 64; ++i)
 		{
 			const std::string index = std::to_string(i);
+			bool usedBare = false;
 			std::string skill = reader->Get<std::string>(base + ".Target" + index, "");
+			if (skill.empty() && i == 1)
+			{
+				skill = reader->Get<std::string>(base + ".Target", "");
+				usedBare = !skill.empty();
+			}
 			trim(skill);
 			if (skill.empty())
 			{
@@ -128,9 +134,11 @@ public:
 			}
 			SkillValueOp op{};
 			op.Skill = skill;
-			const std::string mode = reader->Get<std::string>(base + ".Mode" + index, "SET");
+			const std::string mode = reader->Get<std::string>(
+				usedBare ? base + ".Mode" : base + ".Mode" + index, "SET");
 			Parser<SkillOpMode>::TryParse(mode.c_str(), &op.Mode);
-			op.Value = reader->Get<int>(base + ".Num" + index, 0);
+			op.Value = reader->Get<int>(
+				usedBare ? base + ".Num" : base + ".Num" + index, 0);
 			result.push_back(op);
 		}
 		return result;

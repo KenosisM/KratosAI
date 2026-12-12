@@ -592,6 +592,8 @@ public:
 	mutable bool WorkCache = false;
 	int AutoCastEnabledCount = 0;
 	bool LastLimbo = false;
+	bool InfantryFacingLocked = false;
+	int InfantryLockedFacingRaw = 0;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
 	std::vector<std::string> GrantedCommandSets{};
@@ -623,6 +625,8 @@ public:
 			.Process(this->Pending)
 			.Process(this->RecordedPoint)
 			.Process(this->ActiveRecordedPoint)
+			.Process(this->InfantryFacingLocked)
+			.Process(this->InfantryLockedFacingRaw)
 			.Process(this->PendingReadyProduction)
 			.Process(this->CastQueue)
 			.Process(this->CastQueueCursors)
@@ -650,6 +654,11 @@ public:
 	void ClearRecordedClickPoint();
 	bool IsInRange(const CellStruct& targetCell, int range, int minRange = 0);
 	bool IsTooClose(const CellStruct& targetCell, int minRange);
+	bool IsInRangeForSkill(const SkillTypeData* data, const CellStruct& targetCell,
+		int range, int minRange = 0);
+	bool IsTooCloseForSkill(const SkillTypeData* data, const CellStruct& targetCell,
+		int minRange);
+	bool GetRecordedPointCoords(CoordStruct& out) const;
 	bool CanEnqueueCast(const SkillTypeData* data);
 	bool EnqueueCast(uint64_t skillId, uint8_t kind, CellStruct cell, TargetClass target,
 		bool autoCast, CastQueueSource source);
@@ -722,6 +731,11 @@ private:
 	void ProcessPendingCast();
 	void UpdateProductions();
 	void ProcessAutoCast();
+	bool IsInRangeFrom(const CellStruct& targetCell, int range, int minRange,
+		const CoordStruct& origin);
+	bool IsTooCloseFrom(const CellStruct& targetCell, int minRange,
+		const CoordStruct& origin);
+	bool ResolveRecordedPointCoords(CoordStruct& out) const;
 	void MoveToRange(const CellStruct& targetCell, int range);
 	void MoveAwayFromTarget(const CellStruct& targetCell, int minRange);
 	bool StartEngineApproach(AbstractClass* target);
@@ -732,6 +746,9 @@ private:
 		SkillStageRuntime& runtime, uint8_t targetKind, CellStruct cell,
 		TargetClass target, bool autoCast, bool hooksBeforePending);
 	void StartStageAnim(const SkillStageData& stage, bool force);
+	void LockInfantryFacing(uint8_t targetKind, TargetClass target, CellStruct cell);
+	void HoldInfantryFacing();
+	void ClearInfantryFacingLock();
 	void FinishStage(const SkillTypeData* data, const SkillStageData& stage,
 		CellStruct cell, TargetClass target, bool spawnConsume, bool hooksBeforeEffects);
 	void StopActionAnim();

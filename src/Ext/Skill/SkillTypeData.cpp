@@ -166,7 +166,11 @@ namespace
 			(prefix + "PlacementWaitFrames").c_str(), out.PlacementWaitFrames));
 		const std::string spawnOnTerrains = uppercase(reader->Get<std::string>(
 			(prefix + "SpawnOnTerrains").c_str(), "DEFAULT"));
-		if (spawnOnTerrains == "NAVY")
+		if (spawnOnTerrains == "AMPHIBIOUS")
+		{
+			out.SpawnOnTerrains = FoundationTerrainMode::Amphibious;
+		}
+		else if (spawnOnTerrains == "NAVY")
 		{
 			out.SpawnOnTerrains = FoundationTerrainMode::Navy;
 		}
@@ -258,9 +262,31 @@ namespace
 		{
 			out.PreviewPalette = ReadString(reader, (prefix + "SpawnUnitPreviewPalette").c_str(), "");
 		}
+		out.PreviewShards = ReadString(reader, (prefix + "PreviewShards").c_str(), "");
 		out.PreviewHigh = ReadInt(reader, (prefix + "PreviewHigh").c_str(), 0);
 		out.PreviewLow = ReadInt(reader, (prefix + "PreviewLow").c_str(), 0);
-		out.AnimRate = ReadInt(reader, (prefix + "AnimRate").c_str(), 1);
+		out.PreviewFacings = std::clamp(
+			ReadInt(reader, (prefix + "PreviewFacings").c_str(), 1), 1, 128);
+		out.PreviewAnimLength = std::max(1,
+			ReadInt(reader, (prefix + "PreviewAnimLength").c_str(), 1));
+		out.PreviewShardSpacing = std::max(1,
+			ReadInt(reader, (prefix + "PreviewShardSpacing").c_str(), 0));
+		out.AnimRate = std::max(1,
+			ReadInt(reader, (prefix + "AnimRate").c_str(), 1));
+		const std::string previewOrigin = uppercase(ReadString(
+			reader, (prefix + "PreviewOrigin").c_str(), "Cursor"));
+		if (previewOrigin == "UNIT")
+		{
+			out.PreviewOrigin = SkillPreviewOrigin::Unit;
+		}
+		else if (previewOrigin == "RECORD")
+		{
+			out.PreviewOrigin = SkillPreviewOrigin::Record;
+		}
+		else
+		{
+			out.PreviewOrigin = SkillPreviewOrigin::Cursor;
+		}
 	}
 	SkillEffectSettings ReadStageSettings(INIBufferReader* reader, const std::string& stage)
 	{
@@ -355,6 +381,7 @@ namespace
 			data.SetTarget = reader->Get("Skill.SetTarget", false);
 			data.RecordClickPoint = reader->Get("Skill.RecordClickPoint", false);
 			data.UseRecordedPoint = reader->Get("Skill.UseRecordedPoint", false);
+			data.UseRecordedPointForRange = reader->Get("Skill.UseRecordedPointForRange", false);
 			data.FireOnce = reader->Get("Skill.FireOnce", false);
 			data.SubjectToCliffs = reader->Get("Skill.SubjectToCliffs", false);
 			data.SubjectToWalls = reader->Get("Skill.SubjectToWalls", false);
@@ -581,7 +608,7 @@ namespace
 				{"ICE", LandType::Ice}, {"RAILROAD", LandType::Railroad},
 				{"TUNNEL", LandType::Tunnel}, {"WEEDS", LandType::Weeds}};
 			std::vector<std::string> parts{};
-			std::string lands = ReadString(reader, "Skill.NotAffectLands", "");
+			std::string lands = ReadString(reader, "NotAffectLands", "");
 			split(lands, ",", &parts);
 			for (std::string part : parts)
 			{
