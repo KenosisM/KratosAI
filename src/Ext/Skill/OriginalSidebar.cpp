@@ -1,4 +1,4 @@
-﻿#include "OriginalSidebar.h"
+#include "OriginalSidebar.h"
 
 #include <algorithm>
 #include <GameClasses.h>
@@ -73,21 +73,89 @@ namespace OriginalSidebar
 
 	bool TakeoverActive()
 	{
-		for (const auto& [id, set] : CommandSetRegistry::GetAllSets())
+		return HasOverride();
+	}
+
+	bool TabOverrideActive(int tab)
+	{
+		return tab >= 0 && tab < 4 && Tabs[tab].Active;
+	}
+
+	bool IsPanelActiveForSidebar(const SkillPanel& panel)
+	{
+		if (!panel.Id)
 		{
-			if (set.Collector && set.OverrideOriginal)
-			{
-				return true;
-			}
+			return false;
 		}
-		for (const auto& [id, group] : SkillGroupRegistry::GetAll())
+		const auto& active = SkillUIManager::Instance.ActivePanels;
+		return std::find(active.begin(), active.end(), panel.Id) != active.end();
+	}
+
+	bool PanelHasSlotsOnTab(const SkillPanel& panel, int tab)
+	{
+		if (tab < 0 || tab >= 4)
 		{
-			if (group.OverrideOriginal)
+			return false;
+		}
+		for (const Slot& slot : Tabs[tab].Slots)
+		{
+			if (slot.Button
+				&& std::find(panel.Buttons.begin(), panel.Buttons.end(),
+					slot.Button) != panel.Buttons.end())
 			{
 				return true;
 			}
 		}
 		return false;
+	}
+
+	const SkillPanel* BarOwnerForTab(int tab)
+	{
+		if (tab < 0 || tab >= 4 || !Tabs[tab].Active)
+		{
+			return nullptr;
+		}
+		const SkillPanel* fallback = nullptr;
+		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
+		{
+			if (panel.Bar && PanelOverrideActive(panel)
+				&& IsPanelActiveForSidebar(panel)
+				&& PanelHasSlotsOnTab(panel, tab))
+			{
+				if (panel.Global)
+				{
+					return &panel;
+				}
+				if (!fallback)
+				{
+					fallback = &panel;
+				}
+			}
+		}
+		return fallback;
+	}
+
+	void ClearPanelSidebarFlags()
+	{
+		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
+		{
+			if (!PanelOverrideActive(panel))
+			{
+				continue;
+			}
+			if (panel.Bar)
+			{
+				panel.Bar->SidebarSurface = false;
+			}
+			for (SkillButton* button : panel.Buttons)
+			{
+				if (button)
+				{
+					button->SidebarSurface = false;
+					button->LayoutVisible = false;
+				}
+			}
+		}
 	}
 
 	Slot* SlotAt(int tabIndex, int visibleSlot)
@@ -108,42 +176,60 @@ namespace OriginalSidebar
 
 	void LayoutPanels()
 	{
-		if (!SidebarClass::Instance || !TakeoverActive())
+		if (!SidebarClass::Instance || !HasOverride())
 		{
 			return;
 		}
+
+		const int activeTab = SidebarClass::Instance->ActiveTabIndex;
+		if (activeTab < 0 || activeTab >= 4)
+		{
+			return;
+		}
+
+		ClearPanelSidebarFlags();
+
+		const SkillPanel* barOwner = BarOwnerForTab(activeTab);
+
 		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 		{
-			if (!panel.Global)
+			if (!PanelOverrideActive(panel) || !IsPanelActiveForSidebar(panel))
 			{
 				continue;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!PanelOverrideActive(panel) || (group && group->HasNonGlobalMember))
+			if (group && group->HasNonGlobalMember)
 			{
 				continue;
 			}
-			if (panel.Bar && !panel.Bar->InGScreen)
-			{
-				panel.Bar->InGScreen = GScreenClass::Instance->AddButton(panel.Bar);
-			}
-			const int panelTab = ResolveTab(panel, nullptr);
-			if (Tabs[panelTab].Rect.Width <= 0)
-			{
-				const RectangleStruct sidebar = DSurface::SidebarBounds();
-				Tabs[panelTab].Rect = {
-					sidebar.X + 20,
-					sidebar.Y + 69,
-					120, VisibleRows() * 50 };
-			}
+
+			const bool hasSlots = PanelHasSlotsOnTab(panel, activeTab);
+			const bool isOwner = panel.Bar && &panel == barOwner && hasSlots;
 			if (panel.Bar)
 			{
-				panel.Bar->SidebarSurface = true;
-				panel.Bar->X = Tabs[panelTab].Rect.X;
-				panel.Bar->Y = Tabs[panelTab].Rect.Y;
-				panel.Bar->Width = Tabs[panelTab].Rect.Width;
-				panel.Bar->Height = Tabs[panelTab].Rect.Height;
+				panel.Bar->SidebarSurface = isOwner;
+				panel.Bar->Disabled = !isOwner;
 			}
+			if (isOwner)
+			{
+				if (!panel.Bar->InGScreen)
+				{
+					panel.Bar->InGScreen = GScreenClass::Instance->AddButton(panel.Bar);
+				}
+				if (Tabs[activeTab].Rect.Width <= 0)
+				{
+					const RectangleStruct sidebar = DSurface::SidebarBounds();
+					Tabs[activeTab].Rect = {
+						sidebar.X + 20,
+						sidebar.Y + 69,
+						120, VisibleRows() * 50 };
+				}
+				panel.Bar->X = Tabs[activeTab].Rect.X;
+				panel.Bar->Y = Tabs[activeTab].Rect.Y;
+				panel.Bar->Width = Tabs[activeTab].Rect.Width;
+				panel.Bar->Height = Tabs[activeTab].Rect.Height;
+			}
+
 			for (SkillButton* button : panel.Buttons)
 			{
 				if (!button || !button->Button)
@@ -151,8 +237,9 @@ namespace OriginalSidebar
 					continue;
 				}
 				button->LayoutVisible = false;
+				button->SidebarSurface = false;
 				const int tabIndex = ResolveTab(panel, button->Button);
-				if (tabIndex != SidebarClass::Instance->ActiveTabIndex)
+				if (tabIndex != activeTab)
 				{
 					continue;
 				}
@@ -182,19 +269,20 @@ namespace OriginalSidebar
 				}
 			}
 		}
-
 	}
 
 	namespace
 	{
 		Point2D PendingPoint{};
 		GadgetFlag PendingFlags = GadgetFlag::LeftPress;
+		int PendingTab = -1;
 		bool HasPendingClick = false;
 	}
 
 	bool IsCursorOverSidebar()
 	{
-		if (!TakeoverActive())
+		if (!SidebarClass::Instance
+			|| !TabOverrideActive(SidebarClass::Instance->ActiveTabIndex))
 		{
 			return false;
 		}
@@ -215,12 +303,12 @@ namespace OriginalSidebar
 
 	void ScrollActiveTab(int delta)
 	{
-		if (!SidebarClass::Instance || !TakeoverActive())
+		if (!SidebarClass::Instance)
 		{
 			return;
 		}
 		const int tab = SidebarClass::Instance->ActiveTabIndex;
-		if (tab < 0 || tab >= 4)
+		if (!TabOverrideActive(tab))
 		{
 			return;
 		}
@@ -236,40 +324,40 @@ namespace OriginalSidebar
 		RefreshLayout();
 	}
 
+	SkillButton* ButtonAt(int tab, const Point2D& point)
+	{
+		if (!TabOverrideActive(tab))
+		{
+			return nullptr;
+		}
+		for (const Slot& slot : Tabs[tab].Slots)
+		{
+			SkillButton* button = slot.Button;
+			if (button && button->Button && button->LayoutVisible
+				&& point.X >= button->X && point.X < button->X + button->Width
+				&& point.Y >= button->Y && point.Y < button->Y + button->Height)
+			{
+				return button;
+			}
+		}
+		return nullptr;
+	}
+
 	bool HitTest(const Point2D& point)
 	{
-		if (!TakeoverActive())
+		if (!SidebarClass::Instance)
 		{
 			return false;
 		}
-		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
-		{
-			if (!panel.Global)
-			{
-				continue;
-			}
-			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!PanelOverrideActive(panel) || (group && group->HasNonGlobalMember))
-			{
-				continue;
-			}
-			for (SkillButton* button : panel.Buttons)
-			{
-				if (button && button->Button && button->LayoutVisible
-					&& point.X >= button->X && point.X < button->X + button->Width
-					&& point.Y >= button->Y && point.Y < button->Y + button->Height)
-				{
-					return true;
-				}
-			}
-		}
-		return false;
+		return ButtonAt(SidebarClass::Instance->ActiveTabIndex, point) != nullptr;
 	}
 
 	void QueueClick(const Point2D& point, GadgetFlag flags)
 	{
 		PendingPoint = point;
 		PendingFlags = flags;
+		PendingTab = SidebarClass::Instance
+			? SidebarClass::Instance->ActiveTabIndex : -1;
 		HasPendingClick = true;
 	}
 
@@ -280,12 +368,17 @@ namespace OriginalSidebar
 			return;
 		}
 		HasPendingClick = false;
+		if (!SidebarClass::Instance
+			|| PendingTab != SidebarClass::Instance->ActiveTabIndex)
+		{
+			return;
+		}
 		HandleClickAt(PendingPoint, PendingFlags);
 	}
 
 	bool UpdateHover()
 	{
-		if (!TakeoverActive() || !WWMouseClass::Instance)
+		if (!SidebarClass::Instance || !WWMouseClass::Instance)
 		{
 			return false;
 		}
@@ -294,62 +387,24 @@ namespace OriginalSidebar
 		{
 			return false;
 		}
-		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
+		if (SkillButton* button = ButtonAt(SidebarClass::Instance->ActiveTabIndex, point))
 		{
-			if (!panel.Global)
-			{
-				continue;
-			}
-			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!PanelOverrideActive(panel) || (group && group->HasNonGlobalMember))
-			{
-				continue;
-			}
-			for (SkillButton* button : panel.Buttons)
-			{
-				if (button && button->Button && button->LayoutVisible
-					&& point.X >= button->X && point.X < button->X + button->Width
-					&& point.Y >= button->Y && point.Y < button->Y + button->Height)
-				{
-					SkillUIManager::Instance.CurrentButtonId = button->ButtonId;
-					return true;
-				}
-			}
+			SkillUIManager::Instance.CurrentButtonId = button->ButtonId;
+			return true;
 		}
 		return false;
 	}
 
-
 	bool HandleClickAt(const Point2D& point, GadgetFlag flags)
 	{
-		if (!TakeoverActive())
+		if (!SidebarClass::Instance)
 		{
 			return false;
 		}
-		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
+		if (SkillButton* button = ButtonAt(SidebarClass::Instance->ActiveTabIndex, point))
 		{
-			if (!panel.Global)
-			{
-				continue;
-			}
-			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!PanelOverrideActive(panel) || (group && group->HasNonGlobalMember))
-			{
-				continue;
-			}
-			for (SkillButton* button : panel.Buttons)
-			{
-				if (!button || !button->Button || !button->LayoutVisible)
-				{
-					continue;
-				}
-				if (point.X >= button->X && point.X < button->X + button->Width
-					&& point.Y >= button->Y && point.Y < button->Y + button->Height)
-				{
-					button->Action(flags, nullptr, KeyModifier::None);
-					return true;
-				}
-			}
+			button->Action(flags, nullptr, KeyModifier::None);
+			return true;
 		}
 		return false;
 	}
@@ -397,18 +452,16 @@ namespace OriginalSidebar
 	void Rebuild()
 	{
 		Reset();
+		ClearPanelSidebarFlags();
+		HasPendingClick = false;
 		bool any = false;
 		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 		{
-			if (!panel.Global)
+			if (!PanelOverrideActive(panel) || !IsPanelActiveForSidebar(panel))
 			{
 				continue;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (!PanelOverrideActive(panel))
-			{
-				continue;
-			}
 			if (group && group->HasNonGlobalMember)
 			{
 				Debug::Log("[OriginalSidebar] group [%s] has non-global member; skipped\n",
@@ -494,22 +547,57 @@ void OriginalSidebar::SyncSkillTooltip()
 
 DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 {
-	if (!OriginalSidebar::TakeoverActive())
+	if (!SidebarClass::Instance
+		|| !OriginalSidebar::TabOverrideActive(SidebarClass::Instance->ActiveTabIndex))
 	{
 		return 0;
 	}
+	const int activeTab = SidebarClass::Instance->ActiveTabIndex;
 	static int lastActiveTab = -1;
-	if (SidebarClass::Instance && SidebarClass::Instance->ActiveTabIndex != lastActiveTab)
+	if (activeTab != lastActiveTab)
 	{
-		lastActiveTab = SidebarClass::Instance->ActiveTabIndex;
+		lastActiveTab = activeTab;
 		OriginalSidebar::RefreshLayout();
 	}
 	OriginalSidebar::SyncSkillTooltip();
+	const SkillPanel* owner = OriginalSidebar::BarOwnerForTab(activeTab);
+	const auto& slots = OriginalSidebar::GetTabs()[activeTab].Slots;
+	auto panelHasSlots = [&](const SkillPanel& panel)
+	{
+		for (const auto& slot : slots)
+		{
+			if (slot.Button
+				&& std::find(panel.Buttons.begin(), panel.Buttons.end(),
+					slot.Button) != panel.Buttons.end())
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	auto drawPanelButtons = [&](const SkillPanel& panel)
+	{
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (button && button->Button && button->LayoutVisible)
+			{
+				button->Draw(true);
+			}
+		}
+	};
 	for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 	{
-		if (panel.Bar && panel.Bar->SidebarSurface)
+		if (!panelHasSlots(panel))
+		{
+			continue;
+		}
+		if (&panel == owner && panel.Bar && panel.Bar->SidebarSurface)
 		{
 			panel.Bar->Draw(true);
+		}
+		else
+		{
+			drawPanelButtons(panel);
 		}
 	}
 	return 0;
@@ -517,7 +605,8 @@ DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 
 DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)
 {
-	if (!OriginalSidebar::TakeoverActive())
+	if (!SidebarClass::Instance
+		|| !OriginalSidebar::TabOverrideActive(SidebarClass::Instance->ActiveTabIndex))
 	{
 		return 0;
 	}
@@ -534,13 +623,25 @@ DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)
 	return 0x6AAD14;
 }
 
-DEFINE_HOOK(0x6A9692, OriginalSidebar_SkipNativeCameoDraw, 0xE)
+DEFINE_HOOK(0x6A6FDF, OriginalSidebar_SkipNativeStrip, 0x5)
 {
-	if (!OriginalSidebar::TakeoverActive())
+	SidebarClass* sidebar = SidebarClass::Instance;
+	if (!sidebar)
 	{
 		return 0;
 	}
-	return 0x6AA01C;
+
+	const int tab = sidebar->ActiveTabIndex;
+	if (!OriginalSidebar::TabOverrideActive(tab))
+	{
+		return 0;
+	}
+
+	// 原调用点 0x6A6FC4 push 的参数仍在栈顶。
+	// 跳过原 call 时必须丢弃它。
+	R->ESP(R->ESP() + 4);
+	sidebar->Tabs[tab].NeedsRedraw = true;
+	return 0x6A6FE4;
 }
 
 DEFINE_HOOK(0x777991, OriginalSidebar_WheelScroll, 0x7)

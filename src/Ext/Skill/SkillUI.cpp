@@ -5346,6 +5346,7 @@ void SkillUIManager::RebuildActivePanels()
 		if (panel.Bar)
 		{
 			panel.Bar->Disabled = true;
+			panel.Bar->SidebarSurface = false;
 			if (panel.Bar->InGScreen)
 			{
 				ClearGadgetReferences(panel.Bar);
@@ -5355,6 +5356,11 @@ void SkillUIManager::RebuildActivePanels()
 		}
 		for (SkillButton* button : panel.Buttons)
 		{
+			if (button)
+			{
+				button->SidebarSurface = false;
+				button->LayoutVisible = false;
+			}
 			if (button && button->InGScreen)
 			{
 				ClearGadgetReferences(button);
