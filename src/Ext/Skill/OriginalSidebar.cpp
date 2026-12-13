@@ -26,17 +26,6 @@ namespace OriginalSidebar
 			return panel.Set && panel.Set->Collector ? panel.Set : nullptr;
 		}
 
-		bool PanelOverrideActive(const SkillPanel& panel)
-		{
-			const CommandSetData* collector = CollectorOf(panel);
-			if (collector && collector->OverrideOriginal)
-			{
-				return true;
-			}
-			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			return group && group->OverrideOriginal;
-		}
-
 		int ResolveTab(const SkillPanel& panel, const CommandButtonData* button)
 		{
 			if (button && button->OverrideGoTo >= 0 && button->OverrideGoTo < 4)
@@ -71,24 +60,9 @@ namespace OriginalSidebar
 		}
 	}
 
-	bool TakeoverActive()
-	{
-		return HasOverride();
-	}
-
 	bool TabOverrideActive(int tab)
 	{
 		return tab >= 0 && tab < 4 && Tabs[tab].Active;
-	}
-
-	bool IsPanelActiveForSidebar(const SkillPanel& panel)
-	{
-		if (!panel.Id)
-		{
-			return false;
-		}
-		const auto& active = SkillUIManager::Instance.ActivePanels;
-		return std::find(active.begin(), active.end(), panel.Id) != active.end();
 	}
 
 	bool PanelHasSlotsOnTab(const SkillPanel& panel, int tab)
@@ -109,51 +83,39 @@ namespace OriginalSidebar
 		return false;
 	}
 
-	const SkillPanel* BarOwnerForTab(int tab)
+	void ClearSidebarPanelLayout(const SkillPanel& panel)
 	{
-		if (tab < 0 || tab >= 4 || !Tabs[tab].Active)
+		if (panel.Bar)
 		{
-			return nullptr;
+			panel.Bar->SidebarSurface = false;
+			panel.Bar->Disabled = true;
 		}
-		const SkillPanel* fallback = nullptr;
-		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
+		for (SkillButton* button : panel.Buttons)
 		{
-			if (panel.Bar && PanelOverrideActive(panel)
-				&& IsPanelActiveForSidebar(panel)
-				&& PanelHasSlotsOnTab(panel, tab))
+			if (button)
 			{
-				if (panel.Global)
-				{
-					return &panel;
-				}
-				if (!fallback)
-				{
-					fallback = &panel;
-				}
+				button->SidebarSurface = false;
+				button->LayoutVisible = false;
 			}
 		}
-		return fallback;
+	}
+
+	void SetSidebarBarVisible(const SkillPanel& panel, bool visible)
+	{
+		if (panel.Bar)
+		{
+			panel.Bar->SidebarSurface = visible;
+			panel.Bar->Disabled = !visible;
+		}
 	}
 
 	void ClearPanelSidebarFlags()
 	{
 		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 		{
-			if (!PanelOverrideActive(panel))
+			if (panel.Presentation == SkillPanelPresentation::Sidebar)
 			{
-				continue;
-			}
-			if (panel.Bar)
-			{
-				panel.Bar->SidebarSurface = false;
-			}
-			for (SkillButton* button : panel.Buttons)
-			{
-				if (button)
-				{
-					button->SidebarSurface = false;
-					button->LayoutVisible = false;
-				}
+				ClearSidebarPanelLayout(panel);
 			}
 		}
 	}
@@ -189,11 +151,9 @@ namespace OriginalSidebar
 
 		ClearPanelSidebarFlags();
 
-		const SkillPanel* barOwner = BarOwnerForTab(activeTab);
-
 		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 		{
-			if (!PanelOverrideActive(panel) || !IsPanelActiveForSidebar(panel))
+			if (panel.Presentation != SkillPanelPresentation::Sidebar)
 			{
 				continue;
 			}
@@ -204,13 +164,8 @@ namespace OriginalSidebar
 			}
 
 			const bool hasSlots = PanelHasSlotsOnTab(panel, activeTab);
-			const bool isOwner = panel.Bar && &panel == barOwner && hasSlots;
-			if (panel.Bar)
-			{
-				panel.Bar->SidebarSurface = isOwner;
-				panel.Bar->Disabled = !isOwner;
-			}
-			if (isOwner)
+			SetSidebarBarVisible(panel, hasSlots);
+			if (hasSlots)
 			{
 				if (!panel.Bar->InGScreen)
 				{
@@ -457,7 +412,7 @@ namespace OriginalSidebar
 		bool any = false;
 		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 		{
-			if (!PanelOverrideActive(panel) || !IsPanelActiveForSidebar(panel))
+			if (panel.Presentation != SkillPanelPresentation::Sidebar)
 			{
 				continue;
 			}
@@ -560,10 +515,13 @@ DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 		OriginalSidebar::RefreshLayout();
 	}
 	OriginalSidebar::SyncSkillTooltip();
-	const SkillPanel* owner = OriginalSidebar::BarOwnerForTab(activeTab);
 	const auto& slots = OriginalSidebar::GetTabs()[activeTab].Slots;
 	auto panelHasSlots = [&](const SkillPanel& panel)
 	{
+		if (panel.Presentation != SkillPanelPresentation::Sidebar)
+		{
+			return false;
+		}
 		for (const auto& slot : slots)
 		{
 			if (slot.Button
@@ -575,29 +533,25 @@ DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 		}
 		return false;
 	};
-	auto drawPanelButtons = [&](const SkillPanel& panel)
+	for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 	{
-		for (SkillButton* button : panel.Buttons)
+		if (panelHasSlots(panel) && panel.Bar && panel.Bar->SidebarSurface)
 		{
-			if (button && button->Button && button->LayoutVisible)
-			{
-				button->Draw(true);
-			}
+			panel.Bar->DrawBackground();
 		}
-	};
+	}
 	for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 	{
 		if (!panelHasSlots(panel))
 		{
 			continue;
 		}
-		if (&panel == owner && panel.Bar && panel.Bar->SidebarSurface)
+		for (SkillButton* button : panel.Buttons)
 		{
-			panel.Bar->Draw(true);
-		}
-		else
-		{
-			drawPanelButtons(panel);
+			if (button && button->Button && button->LayoutVisible)
+			{
+				button->Draw(true);
+			}
 		}
 	}
 	return 0;

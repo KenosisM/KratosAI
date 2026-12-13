@@ -361,6 +361,8 @@ public:
 	~SkillBar() override;
 
 	virtual bool Draw(bool forced) override;
+	bool DrawBackground();
+	void DrawButtons();
 	virtual bool Clicked(DWORD* pKey, GadgetFlag flags, int x, int y, KeyModifier modifier) override;
 
 	bool GlobalPanel = false;
@@ -379,6 +381,13 @@ struct PanelSlotEntry
 	int Slot = 0;
 };
 
+enum class SkillPanelPresentation : uint8_t
+{
+	Hidden,
+	Screen,
+	Sidebar
+};
+
 struct SkillPanel
 {
 	uint64_t Id = 0;
@@ -389,6 +398,7 @@ struct SkillPanel
 	std::vector<CommandSetData*> Sets{};
 	SkillBar* Bar = nullptr;
 	std::vector<SkillButton*> Buttons{};
+	SkillPanelPresentation Presentation = SkillPanelPresentation::Hidden;
 	int LayoutX = 0;
 	int LayoutY = 0;
 	int VisibleStartRow = 0;
@@ -414,6 +424,8 @@ public:
 	void Update();
 	void RebuildGroupPresets();
 	const std::list<SkillPanel>& GetPanels() const;
+	static bool PanelOverrideActive(const SkillPanel& panel);
+	void ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresentation mode);
 	SkillPanel* FindPanel(const std::string& group);
 	GroupRuntime* FindOrCreateGroup(const std::string& groupId, bool global,
 		CommandSetData* seedSet = nullptr);

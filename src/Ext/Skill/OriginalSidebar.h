@@ -35,9 +35,7 @@ namespace OriginalSidebar
 	void Rebuild();
 	const std::array<TabState, 4>& GetTabs();
 	bool HasOverride();
-	bool TakeoverActive();
 	bool TabOverrideActive(int tab);
-	const SkillPanel* BarOwnerForTab(int tab);
 	bool HandleClick();
 	bool HandleClickAt(const Point2D& point, GadgetFlag flags);
 	bool UpdateHover();
