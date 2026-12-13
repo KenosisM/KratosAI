@@ -5,6 +5,7 @@
 
 #include <Ext/Common/PrintTextData.h>
 #include "EffectData.h"
+#include "OffsetData.h"
 
 
 enum class InfoMode : int

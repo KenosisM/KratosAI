@@ -261,7 +261,7 @@ FallingError FallingExceptAircraft(TechnoClass* pTechno, int fallingDestroyHeigh
 	return drop;
 }
 
-CoordStruct FindLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos, bool forceGround, bool usePathPriority, PreOccupancyManager* pPreOccupancyManager)
+CoordStruct FindLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos, bool forceGround, bool usePathPriority, PreOccupancyManager* pPreOccupancyManager, bool nearest)
 {
 	CellClass* pTargetCell = MapClass::Instance->TryGetCellAt(targetPos);
 	if (!pTargetCell)
@@ -385,6 +385,40 @@ CoordStruct FindLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos,
 			}
 			return true;
 		};
+
+	// 0. 最近合法落点：按欧氏距离逐格扫描，不走向路径/角度评分
+	if (nearest)
+	{
+		CellClass* bestCell = nullptr;
+		long long bestDistance = 1LL << 60;
+		for (int ox = -12; ox <= 12; ++ox)
+		{
+			for (int oy = -12; oy <= 12; ++oy)
+			{
+				const CellStruct candidate{
+					static_cast<short>(target.X + ox),
+					static_cast<short>(target.Y + oy) };
+				if (candidate.X < 0 || candidate.X >= MapClass::Instance->MaxWidth
+					|| candidate.Y < 0 || candidate.Y >= MapClass::Instance->MaxHeight)
+				{
+					continue;
+				}
+				CellClass* pCell = MapClass::Instance->TryGetCellAt(candidate);
+				if (!pCell || !canLand(pCell))
+				{
+					continue;
+				}
+				const long long distance = static_cast<long long>(ox) * ox
+					+ static_cast<long long>(oy) * oy;
+				if (distance < bestDistance)
+				{
+					bestDistance = distance;
+					bestCell = pCell;
+				}
+			}
+		}
+		return bestCell ? makeLandingPos(bestCell) : CoordStruct::Empty;
+	}
 
 	// 1. 目标格本身可落脚
 	if (canLand(pTargetCell))
@@ -555,9 +589,9 @@ CoordStruct FindLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos,
 	return CoordStruct::Empty;
 }
 
-bool TryGetLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos, CoordStruct& landingPos, bool forceGround, bool usePathPriority, PreOccupancyManager* pPreOccupancyManager)
+bool TryGetLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos, CoordStruct& landingPos, bool forceGround, bool usePathPriority, PreOccupancyManager* pPreOccupancyManager, bool nearest)
 {
-	landingPos = FindLandingPoint(pTechno, targetPos, forceGround, usePathPriority, pPreOccupancyManager);
+	landingPos = FindLandingPoint(pTechno, targetPos, forceGround, usePathPriority, pPreOccupancyManager, nearest);
 	return !landingPos.IsEmpty();
 }
 

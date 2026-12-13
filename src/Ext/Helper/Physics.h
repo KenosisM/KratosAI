@@ -123,9 +123,9 @@ FallingError FallingExceptAircraft(TechnoClass* pTechno, int fallingDestroyHeigh
  * @param pPreOccupancyManager 预占用管理器指针，用于预占用检查（可选）
  * @return 落点坐标（不含空中高度）；找不到可落脚点时返回 CoordStruct::Empty
  */
-CoordStruct FindLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos, bool forceGround = false, bool usePathPriority = true, PreOccupancyManager* pPreOccupancyManager = nullptr);
+CoordStruct FindLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos, bool forceGround = false, bool usePathPriority = true, PreOccupancyManager* pPreOccupancyManager = nullptr, bool nearest = false);
 
-bool TryGetLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos, CoordStruct& landingPos, bool forceGround = false, bool usePathPriority = true, PreOccupancyManager* pPreOccupancyManager = nullptr);
+bool TryGetLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos, CoordStruct& landingPos, bool forceGround = false, bool usePathPriority = true, PreOccupancyManager* pPreOccupancyManager = nullptr, bool nearest = false);
 
 // ============================================================================
 // 格子占用位备忘（2026-08-31 通过 gamemd.idb 反编译确认）

@@ -25,6 +25,23 @@ class InfoEffect : public EffectScript
 public:
 	EFFECT_SCRIPT(Info);
 
+	struct Snapshot
+	{
+		bool HasCounter = false;
+		double Counter = 0.0;
+		bool HasInitDelay = false;
+		int InitDelay = 0;
+		bool HasStack = false;
+		int Stack = 0;
+		bool HasClock = false;
+		int ClockRemain = 0;
+		int ClockDuration = 0;
+	};
+
+	static Snapshot Resolve(AttachEffect* aem, const InfoData& data);
+	static void PrintInfoNumber(int number, ColorStruct houseColor, Point2D location,
+		InfoEntity data, DSurface* surface = nullptr, RectangleStruct* bounds = nullptr);
+
 	void UpdateLocationOffset(CoordStruct offset);
 
 	virtual void Clean() override
@@ -55,10 +72,9 @@ public:
 	}
 #pragma endregion
 private:
-	void PrintInfoNumber(int number, ColorStruct houseColor, Point2D pos, InfoEntity data);
 	void PrintInfoText(std::string text, ColorStruct houseColor, Point2D pos, InfoEntity data);
 
-	void OffsetAlign(Point2D& pos, std::wstring text, InfoEntity data);
+	static void OffsetAlign(Point2D& pos, std::wstring text, InfoEntity data);
 
 	CoordStruct _offset; // 偏移量
 };

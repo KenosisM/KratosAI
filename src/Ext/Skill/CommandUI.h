@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <GeneralStructures.h>
+#include <Ext/EffectType/Effect/InfoData.h>
 #include <Ext/Skill/SkillTypeData.h>
 
 class BSurface;
@@ -73,6 +74,7 @@ struct CommandButtonData
 
 	std::string Text{};
 	std::string Description{};
+	InfoData Info{};
 	std::wstring TooltipText{};
 	std::string Hotkey{};
 	int HotkeyVK = 0;

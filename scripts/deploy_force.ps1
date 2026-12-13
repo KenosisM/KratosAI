@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $src = "I:\kratos-skill+UI\output\$Configuration\Kratos.dll"
 $pdb = "I:\kratos-skill+UI\output\$Configuration\Kratos.pdb"
-$gameDirs = @('E:\C&C2SC\YurisDeath', 'E:\KratosTest')
+$gameDirs = @('E:\C&C2SC\YurisDeath', 'E:\KratosTest', 'E:\Bartender')
 
 Write-Host '[deploy] kill gamemd'
 try {

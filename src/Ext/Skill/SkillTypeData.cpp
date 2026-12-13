@@ -1,5 +1,6 @@
 #include "SkillTypeData.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <utility>
 
@@ -490,7 +491,14 @@ namespace
 		data.ProductionAttachEffects = reader->GetList<std::string>("Skill.Production.AttachEffects", {});
 
 		data.Factory.UnitType = ReadString(reader, "Factory.UnitType", "");
-		data.Factory.SpawnCell = reader->Get("Skill.Factory.SpawnCell", CellStruct{});
+		const std::vector<int> spawnCell = reader->GetList<int>("Skill.Factory.SpawnCell", {});
+		if (spawnCell.size() >= 2)
+		{
+			data.Factory.SpawnCell.X = static_cast<short>(spawnCell[0]);
+			data.Factory.SpawnCell.Y = static_cast<short>(spawnCell[1]);
+			data.Factory.SpawnHeight = spawnCell.size() >= 3
+				? std::max(0, spawnCell[2]) : 0;
+		}
 		data.Factory.ExitFLH = reader->Get("Skill.Factory.ExitFLH", CoordStruct::Empty);
 		data.Factory.MoveTime = std::max(0, ReadInt(reader, "Factory.MoveTime", 0));
 		data.Factory.SpawnInitialDelay = std::max(0, ReadInt(reader, "Factory.SpawnInitialDelay", 0));

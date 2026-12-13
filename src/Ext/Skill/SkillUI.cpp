@@ -38,6 +38,9 @@ static CellStruct ResolveClickCellFromMouse();
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/StringEx.h>
+#include <Ext/EffectType/AttachEffectScript.h>
+#include <Ext/EffectType/Effect/CounterEffect.h>
+#include <Ext/EffectType/Effect/InfoEffect.h>
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Common/PlacementManager.h>
 #include <Common/INI/INI.h>
@@ -1739,6 +1742,28 @@ static SHPStruct* LoadedPanelDarken(CommandSetData* set)
 	return set ? set->DarkenSHP : PanelDarkenFallback();
 }
 
+static void DrawButtonClock(DSurface* surface, CommandSetData* set,
+	int drawX, int drawY, int width, int height, int remainValue, int durationValue)
+{
+	SHPStruct* clockSHP = LoadedPanelCloak(set);
+	if (!surface || !clockSHP || clockSHP->Frames <= 1)
+	{
+		return;
+	}
+	const int duration = std::max(1, durationValue);
+	const int remain = std::clamp(remainValue < 0 ? 0 : remainValue, 0, duration);
+	const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(duration);
+	const int lastFrame = std::max(1, static_cast<int>(clockSHP->Frames) - 1);
+	const int frame = std::clamp(
+		1 + static_cast<int>(progress * static_cast<float>(lastFrame - 1)),
+		1, lastFrame);
+	Point2D location{ drawX, drawY };
+	RectangleStruct bounds{ 0, 0, drawX + width, drawY + height };
+	surface->DrawSHP(FileSystem::SIDEBAR_PAL, clockSHP, frame,
+		&location, &bounds, BlitterFlags::bf_400 | BlitterFlags::TransLucent50,
+		0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
+}
+
 bool SkillButton::Draw(bool forced)
 {
 	const int drawX = this->SidebarSurface
@@ -1845,32 +1870,43 @@ bool SkillButton::Draw(bool forced)
 	}
 	const SkillClockState clock = this->ComputeClock(aggregate, skill);
 
+	InfoEffect::Snapshot infoValues{};
+	const InfoData* infoData = nullptr;
+	ColorStruct infoHouseColor = Colors::Empty;
+	if (this->Button->Info.Enable && this->GetPanel())
+	{
+		std::vector<TechnoClass*> infoUnits = SkillUIManager::Instance.ButtonScope(this);
+		TechnoClass* infoUnit = SkillUIManager::Instance.ActivePanelFocus();
+		if (std::find(infoUnits.begin(), infoUnits.end(), infoUnit) == infoUnits.end())
+		{
+			infoUnit = nullptr;
+		}
+		if (!infoUnit)
+		{
+			for (TechnoClass* unit : infoUnits)
+			{
+				if (unit && unit->IsAlive && !unit->InLimbo)
+				{
+					infoUnit = unit;
+					break;
+				}
+			}
+		}
+		if (infoUnit)
+		{
+			AttachEffect* aem = GetAEManager<TechnoExt>(infoUnit);
+			infoData = &this->Button->Info;
+			infoHouseColor = infoUnit->Owner ? infoUnit->Owner->LaserColor : Colors::Empty;
+			infoValues = InfoEffect::Resolve(aem, *infoData);
+		}
+	}
+
 	if (clock.Remain > 0 || (clock.Production && clock.Remain >= 0))
 	{
-		CommandSetData* panelSet = this->GetPanel() ? this->GetPanel()->Set : nullptr;
-		SHPStruct* clockSHP = LoadedPanelCloak(panelSet);
-		if (clockSHP && clockSHP->Frames > 1)
-		{
-			static bool clockLogged = false;
-			if (!clockLogged)
-			{
-				clockLogged = true;
-
-			}
-			const int duration = std::max(1, clock.Duration);
-			const int remain = std::clamp(clock.Remain < 0 ? 0 : clock.Remain, 0, duration);
-			const float progress = 1.0f - static_cast<float>(remain) / static_cast<float>(duration);
-			const int lastFrame = std::max(1, static_cast<int>(clockSHP->Frames) - 1);
-			const int frame = std::clamp(
-				1 + static_cast<int>(progress * static_cast<float>(lastFrame - 1)),
-				1, lastFrame);
-			Point2D location{ drawX, drawY };
-			RectangleStruct bounds{ 0, 0,
-				drawX + this->Width, drawY + this->Height };
-			surface->DrawSHP(FileSystem::SIDEBAR_PAL, clockSHP, frame,
-				&location, &bounds, BlitterFlags::bf_400 | BlitterFlags::TransLucent50,
-				0, 0, ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
-		}
+		DrawButtonClock(surface,
+			this->GetPanel() ? this->GetPanel()->Set : nullptr,
+			drawX, drawY, this->Width, this->Height,
+			clock.Remain, clock.Duration);
 	}
 
 	if (isProduction)
@@ -1958,6 +1994,34 @@ bool SkillButton::Draw(bool forced)
 				TextPrintType::Point8 | TextPrintType::FullShadow);
 		}
 	}
+	if (infoData)
+	{
+		RectangleStruct infoBounds = surface->GetRect();
+		const Point2D infoPos{ drawX + this->Width / 2, drawY + this->Height };
+		if (infoValues.HasCounter)
+		{
+			InfoEffect::PrintInfoNumber(static_cast<int>(infoValues.Counter),
+				infoHouseColor, infoPos, infoData->Counter, surface, &infoBounds);
+		}
+		if (infoValues.HasStack)
+		{
+			InfoEffect::PrintInfoNumber(infoValues.Stack,
+				infoHouseColor, infoPos, infoData->Stack, surface, &infoBounds);
+		}
+		if (infoValues.HasInitDelay)
+		{
+			InfoEffect::PrintInfoNumber(infoValues.InitDelay,
+				infoHouseColor, infoPos, infoData->InitDelay, surface, &infoBounds);
+		}
+		if (infoValues.HasClock)
+		{
+			DrawButtonClock(surface,
+				this->GetPanel() ? this->GetPanel()->Set : nullptr,
+				drawX, drawY, this->Width, this->Height,
+				infoValues.ClockRemain, infoValues.ClockDuration);
+		}
+	}
+
 	bool autoCastOn = cast && skill && skill->AutoCast
 		&& aggregate && aggregate->TotalAutoCast > 0;
 	if (autoCastOn)

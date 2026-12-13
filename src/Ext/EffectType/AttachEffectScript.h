@@ -65,6 +65,7 @@ public:
 
 	virtual void ResetDuration() override;
 	int GetDuration();
+	int GetDurationTotal() const;
 	bool TryGetInitDelayTimeLeft(int& timeLeft);
 	bool TryGetDurationTimeLeft(int& timeLeft);
 	void MergeDuration(int otherDuration);

@@ -11,6 +11,7 @@
 #include <Ext/Common/PrintTextManager.h>
 
 #include "CounterEffect.h"
+#include "../AttachEffectScript.h"
 
 void InfoEffect::UpdateLocationOffset(CoordStruct offset)
 {
@@ -31,114 +32,28 @@ void InfoEffect::OnGScreenRenderEnd(CoordStruct location)
 		sourcePos += _offset;
 		Point2D pos = ToClientPos(sourcePos);
 
-		// 需要遍历读取具体的AE状态的信息的部分统一读取
-		// 显示Duration和InitDelay
-		bool checkDuration = Data->Duration.Mode != InfoMode::NONE && IsNotNone(Data->Duration.Watch) && (Data->Duration.ShowEnemy || isPlayerControl) && (!Data->Duration.OnlySelected || isSelected);
-		bool checkInitDelay = Data->InitDelay.Mode != InfoMode::NONE && IsNotNone(Data->InitDelay.Watch) && (Data->InitDelay.ShowEnemy || isPlayerControl) && (!Data->InitDelay.OnlySelected || isSelected);
-		bool checkCounter = Data->Counter.Mode != InfoMode::NONE && IsNotNone(Data->Counter.Watch) && (Data->Counter.ShowEnemy || isPlayerControl) && (!Data->Counter.OnlySelected || isSelected);
-
-		if (checkDuration || checkInitDelay || checkCounter)
+		// 统一读取 AE 状态信息；世界内与按钮共用同一份
+		const Snapshot snapshot = Resolve(aem, *Data);
+		const bool showDuration = Data->Duration.Mode != InfoMode::NONE
+			&& (Data->Duration.ShowEnemy || isPlayerControl)
+			&& (!Data->Duration.OnlySelected || isSelected);
+		const bool showInitDelay = Data->InitDelay.Mode != InfoMode::NONE
+			&& (Data->InitDelay.ShowEnemy || isPlayerControl)
+			&& (!Data->InitDelay.OnlySelected || isSelected);
+		const bool showCounter = Data->Counter.Mode != InfoMode::NONE
+			&& (Data->Counter.ShowEnemy || isPlayerControl)
+			&& (!Data->Counter.OnlySelected || isSelected);
+		if (showDuration && snapshot.HasClock)
 		{
-			// 循环遍历AE
-			int duration = -1;
-			int initDelay = -1;
-			int counter = 0;
-			auto data = Data;
-			aem->ForeachChild([&checkDuration, &checkInitDelay, &checkCounter, &duration, &initDelay, &counter, &data](Component* c) {
-				if (AttachEffectScript* ae = dynamic_cast<AttachEffectScript*>(c))
-				{
-					std::string aeName = ae->AEData.Name;
-					// 读取Duration
-					int durationLeft = -1;
-					if (checkDuration && aeName == data->Duration.Watch && ae->TryGetDurationTimeLeft(durationLeft))
-					{
-						switch (data->Duration.Sort)
-						{
-						case SortType::MIN:
-							if (durationLeft < duration)
-							{
-								duration = durationLeft;
-							}
-							break;
-						case SortType::MAX:
-							if (durationLeft > duration)
-							{
-								duration = durationLeft;
-							}
-							break;
-						default:
-							// 找到目标后，停止检查
-							checkDuration = false;
-							break;
-						}
-						if (duration < 0)
-						{
-							duration = durationLeft;
-						}
-					}
-					// 读取InitDelay
-					int delayLeft = -1;
-					if (checkInitDelay && aeName == data->InitDelay.Watch && ae->TryGetInitDelayTimeLeft(delayLeft))
-					{
-						switch (data->InitDelay.Sort)
-						{
-						case SortType::MIN:
-							if (delayLeft < initDelay)
-							{
-								initDelay = delayLeft;
-							}
-							break;
-						case SortType::MAX:
-							if (delayLeft > initDelay)
-							{
-								initDelay = delayLeft;
-							}
-							break;
-						default:
-							// 找到目标后，停止检查
-							checkInitDelay = false;
-							break;
-						}
-						if (initDelay < 0)
-						{
-							initDelay = delayLeft;
-						}
-					}
-					// 读取Counter
-					if (checkCounter && aeName == data->Counter.Watch && ae->AEData.Counter.Enable)
-					{
-						ae->ForeachChild([&counter](Component* cc) {
-							if (CounterEffect* counterEffect = dynamic_cast<CounterEffect*>(cc))
-							{
-								counter = (int)counterEffect->CountNum;
-								counterEffect->Break();
-							}
-							});
-					}
-					// 都不需要继续查找，跳出AE遍历
-					if (!checkDuration && !checkInitDelay && !checkCounter)
-					{
-						ae->Break();
-					}
-				}
-				});
-
-			// 显示查找到的信息
-			if (duration > -1)
-			{
-				// 显示Duration
-				PrintInfoNumber(duration, houseColor, pos, Data->Duration);
-			}
-			if (initDelay > -1)
-			{
-				// 显示InitDelay
-				PrintInfoNumber(duration, houseColor, pos, Data->InitDelay);
-			}
-			if (checkCounter)
-			{
-				// 显示Counter
-				PrintInfoNumber(counter, houseColor, pos, Data->Counter);
-			}
+			PrintInfoNumber(snapshot.ClockRemain, houseColor, pos, Data->Duration);
+		}
+		if (showInitDelay && snapshot.HasInitDelay)
+		{
+			PrintInfoNumber(snapshot.InitDelay, houseColor, pos, Data->InitDelay);
+		}
+		if (showCounter && snapshot.HasCounter)
+		{
+			PrintInfoNumber(static_cast<int>(snapshot.Counter), houseColor, pos, Data->Counter);
 		}
 
 		// 不需要遍历AE清单，可以直接从AE管理器获得的信息
@@ -162,19 +77,12 @@ void InfoEffect::OnGScreenRenderEnd(CoordStruct location)
 			}
 		}
 		// 显示Stack
-		if (Data->Stack.Mode != InfoMode::NONE && IsNotNone(Data->Stack.Watch) && (Data->Stack.ShowEnemy || isPlayerControl) && (!Data->Stack.OnlySelected || isSelected))
+		if (Data->Stack.Mode != InfoMode::NONE
+			&& (Data->Stack.ShowEnemy || isPlayerControl)
+			&& (!Data->Stack.OnlySelected || isSelected)
+			&& snapshot.HasStack)
 		{
-			int stacks = -1;
-			auto it = aem->AEStacks.find(Data->Stack.Watch);
-			if (it != aem->AEStacks.end())
-			{
-				stacks = it->second;
-			}
-			if (stacks > -1)
-			{
-				// 显示Stacks
-				PrintInfoNumber(stacks, houseColor, pos, Data->Stack);
-			}
+			PrintInfoNumber(snapshot.Stack, houseColor, pos, Data->Stack);
 		}
 
 		// 显示附着对象的信息
@@ -405,20 +313,145 @@ void InfoEffect::OnGScreenRenderEnd(CoordStruct location)
 	}
 }
 
-void InfoEffect::PrintInfoNumber(int number, ColorStruct houseColor, Point2D location, InfoEntity data)
+InfoEffect::Snapshot InfoEffect::Resolve(AttachEffect* aem, const InfoData& data)
+{
+	Snapshot result{};
+	if (!aem)
+	{
+		return result;
+	}
+	auto nameEquals = [](const std::string& a, const std::string& b)
+	{
+		return a.size() == b.size()
+			&& std::equal(a.begin(), a.end(), b.begin(),
+				[](char x, char y) { return std::toupper(static_cast<unsigned char>(x))
+					== std::toupper(static_cast<unsigned char>(y)); });
+	};
+	if (data.Counter.Mode != InfoMode::NONE && IsNotNone(data.Counter.Watch))
+	{
+		aem->ForeachChild([&](Component* child)
+			{
+				if (result.HasCounter)
+				{
+					return;
+				}
+				AttachEffectScript* ae = dynamic_cast<AttachEffectScript*>(child);
+				if (!ae || !nameEquals(ae->AEData.Name, data.Counter.Watch)
+					|| !ae->AEData.Counter.Enable)
+				{
+					return;
+				}
+				ae->ForeachChild([&](Component* cc)
+					{
+						if (CounterEffect* counter = dynamic_cast<CounterEffect*>(cc))
+						{
+							result.HasCounter = true;
+							result.Counter = counter->CountNum;
+							counter->Break();
+						}
+					});
+				if (result.HasCounter)
+				{
+					ae->Break();
+				}
+			});
+	}
+	if (data.InitDelay.Mode != InfoMode::NONE && IsNotNone(data.InitDelay.Watch))
+	{
+		const std::string watch = data.InitDelay.Watch;
+		aem->ForeachChild([&](Component* child)
+			{
+				AttachEffectScript* ae = dynamic_cast<AttachEffectScript*>(child);
+				if (!ae || !nameEquals(ae->AEData.Name, watch))
+				{
+					return;
+				}
+				int remain = -1;
+				if (!ae->TryGetInitDelayTimeLeft(remain))
+				{
+					return;
+				}
+				switch (data.InitDelay.Sort)
+				{
+				case SortType::MIN:
+					if (!result.HasInitDelay || remain < result.InitDelay) { result.HasInitDelay = true; result.InitDelay = remain; }
+					break;
+				case SortType::MAX:
+					if (!result.HasInitDelay || remain > result.InitDelay) { result.HasInitDelay = true; result.InitDelay = remain; }
+					break;
+				default:
+					if (!result.HasInitDelay) { result.HasInitDelay = true; result.InitDelay = remain; }
+					break;
+				}
+			});
+	}
+	if (data.Stack.Mode != InfoMode::NONE && IsNotNone(data.Stack.Watch))
+	{
+		auto it = aem->AEStacks.find(data.Stack.Watch);
+		if (it != aem->AEStacks.end())
+		{
+			result.HasStack = true;
+			result.Stack = it->second;
+		}
+	}
+	if (data.Duration.Mode != InfoMode::NONE && IsNotNone(data.Duration.Watch))
+	{
+		const std::string watch = data.Duration.Watch;
+		aem->ForeachChild([&](Component* child)
+			{
+				AttachEffectScript* ae = dynamic_cast<AttachEffectScript*>(child);
+				if (!ae || !nameEquals(ae->AEData.Name, watch))
+				{
+					return;
+				}
+				int remain = -1;
+				if (!ae->TryGetDurationTimeLeft(remain))
+				{
+					return;
+				}
+				const int total = ae->GetDurationTotal();
+				if (total <= 0)
+				{
+					return;
+				}
+				if (!result.HasClock)
+				{
+					result.HasClock = true;
+					result.ClockRemain = remain;
+					result.ClockDuration = total;
+					return;
+				}
+				switch (data.Duration.Sort)
+				{
+				case SortType::MIN:
+					if (remain < result.ClockRemain) { result.ClockRemain = remain; result.ClockDuration = total; }
+					break;
+				case SortType::MAX:
+					if (remain > result.ClockRemain) { result.ClockRemain = remain; result.ClockDuration = total; }
+					break;
+				default:
+					break;
+				}
+			});
+	}
+	return result;
+}
+
+void InfoEffect::PrintInfoNumber(int number, ColorStruct houseColor, Point2D location, InfoEntity data,
+	DSurface* surface, RectangleStruct* bounds)
 {
 	// 调整锚点
 	Point2D pos = location;
-	pos.X += data.PrintOffset.X; // 锚点向右的偏移值
-	pos.Y += data.PrintOffset.Y; // 锚点向下的偏移值
+	pos.X += data.PrintOffset.X;
+	pos.Y += data.PrintOffset.Y;
 
-	// 修正锚点
 	if (!data.UseSHP)
 	{
-		// 根据对其方式修正锚点
 		OffsetAlign(pos, std::to_wstring(number), data);
 	}
-	PrintTextManager::PrintNumber(number, houseColor, pos, data);
+	DSurface* target = surface ? surface : DSurface::Temp;
+	RectangleStruct rect = bounds ? *bounds : target->GetRect();
+	PrintTextManager::Print(number, houseColor, data, pos, &rect, target, false);
 }
 
 void InfoEffect::PrintInfoText(std::string text, ColorStruct houseColor, Point2D location, InfoEntity data)

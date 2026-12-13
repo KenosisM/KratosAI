@@ -341,7 +341,12 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 		&& !reader->TryGet<std::string>("UI.Icon", probe)
 		&& !reader->TryGet<std::string>("UI.IconPCX", probe)
 		&& !reader->TryGet<std::string>("UI.UIName", probe)
-		&& !reader->TryGet<std::string>("UI.Text", probe))
+		&& !reader->TryGet<std::string>("UI.Text", probe)
+		&& !reader->TryGet<std::string>("UI.Info", probe)
+		&& !reader->TryGet<std::string>("UI.Info.Counter.Watch", probe)
+		&& !reader->TryGet<std::string>("UI.Info.Stack.Watch", probe)
+		&& !reader->TryGet<std::string>("UI.Info.Duration.Watch", probe)
+		&& !reader->TryGet<std::string>("UI.Info.InitDelay.Watch", probe))
 	{
 		return nullptr;
 	}
@@ -359,6 +364,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.UIName = ReadString(reader, "UIName", "");
 	data.Text = ReadString(reader, "Text", "");
 	data.Description = ReadString(reader, "Description", "");
+	data.Info.Read(reader, "UI.Info.");
 	data.Hotkey = ReadString(reader, "Hotkey", "");
 	data.HotkeyVK = ParseHotkey(data.Hotkey);
 	data.RequireAE = reader->GetList<std::string>("UI.RequireAE", {});

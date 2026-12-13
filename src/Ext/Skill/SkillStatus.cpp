@@ -53,6 +53,7 @@ namespace SkillUiReport
 #include <Ext/EffectType/Effect/VectorEffect.h>
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Gift.h>
+#include <LocomotionClass.h>
 #include <Ext/Helper/Physics.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/Weapon.h>
@@ -2195,8 +2196,11 @@ bool SkillStatus::SpawnFactoryUnit(uint64_t skillId, const SkillTypeData* data,
 	const bool createAtRally = data->Factory.CreateAtRally && rallyCell;
 	CellClass* placementCell = createAtRally ? rallyCell : spawnCell;
 
+	CoordStruct spawnPos = placementCell->GetCoordsWithBridge();
+	spawnPos.Z += data->Factory.SpawnHeight;
+
 	TechnoClass* created = CreateAndPutTechno(type, factory->Owner,
-		placementCell->GetCoordsWithBridge(), placementCell,
+		spawnPos, placementCell,
 		true, false, nullptr, nullptr, nullptr, true, 0);
 	FootClass* unit = abstract_cast<FootClass*>(created);
 	if (!unit)
@@ -6249,14 +6253,33 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 		return;
 	}
 
+	TechnoTypeClass* type = this->pTechno->GetTechnoType();
+	const bool isJumpJet = type
+		&& type->Locomotor == LocomotionClass::CLSIDs::Jumpjet;
+	const bool keepHeight = isJumpJet || this->pTechno->IsInAir();
+
 	CoordStruct landingPos{};
-	if (!TryGetLandingPoint(this->pTechno, CellClass::Cell2Coord(dest), landingPos, false, true))
+	if (!TryGetLandingPoint(this->pTechno, CellClass::Cell2Coord(dest),
+		landingPos, false, true, nullptr, !keepHeight))
 	{
 
 		return;
 	}
 
 	const CoordStruct sourcePos = this->pTechno->GetCoords();
+	if (keepHeight)
+	{
+		int height = this->pTechno->GetHeight();
+		if (CellClass* sourceCell = MapClass::Instance->TryGetCellAt(sourcePos))
+		{
+			if (sourceCell->ContainsBridge())
+			{
+				height -= sourceCell->BridgeHeight;
+			}
+		}
+		landingPos.Z += height;
+	}
+
 	this->pTechno->UnmarkAllOccupationBits(sourcePos);
 	if (FootClass* foot = abstract_cast<FootClass*>(this->pTechno))
 	{
@@ -6267,10 +6290,12 @@ void SkillStatus::ApplyTeleport(const SkillTypeData* data, const SkillStageData&
 	{
 		this->pTechno->Limbo();
 	}
-	if (!TryPutTechno(this->pTechno, landingPos))
+	if (!TryPutTechno(this->pTechno, landingPos, nullptr, false, true,
+		false, true, nullptr, nullptr, nullptr, keepHeight, 0))
 	{
 
-		TryPutTechno(this->pTechno, sourcePos);
+		TryPutTechno(this->pTechno, sourcePos, nullptr, false, true,
+			false, true, nullptr, nullptr, nullptr, keepHeight, 0);
 	}
 	else
 	{

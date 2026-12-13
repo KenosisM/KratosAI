@@ -111,6 +111,7 @@ struct SkillFactoryData
 {
 	std::string UnitType{};
 	CellStruct SpawnCell{};
+	int SpawnHeight = 0; // lepton，叠加在 SpawnCell 的地面 Z 上
 	CoordStruct ExitFLH{};
 	int MoveTime = 0;
 	int SpawnInitialDelay = 0;

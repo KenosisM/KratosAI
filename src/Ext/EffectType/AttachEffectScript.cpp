@@ -9,6 +9,11 @@
 #include "Effect/StandEffect.h"
 #include "Effect/InfoEffect.h"
 
+int AttachEffectScript::GetDurationTotal() const
+{
+	return _immortal ? -1 : _duration;
+}
+
 int AttachEffectScript::GetDuration()
 {
 	int duration = _immortal ? -1 : AEData.GetDuration();
