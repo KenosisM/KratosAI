@@ -32,6 +32,7 @@ namespace OriginalSidebar
 	};
 
 	void Reset();
+	void Invalidate();
 	void Rebuild();
 	const std::array<TabState, 4>& GetTabs();
 	bool TabOverrideActive(int tab);

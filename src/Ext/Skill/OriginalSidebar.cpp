@@ -90,7 +90,7 @@ namespace OriginalSidebar
 		if (panel.Bar)
 		{
 			panel.Bar->SidebarSurface = false;
-			panel.Bar->Disabled = true;
+			panel.Bar->SetUiHidden(true);
 		}
 		for (SkillButton* button : panel.Buttons)
 		{
@@ -107,7 +107,7 @@ namespace OriginalSidebar
 		if (panel.Bar)
 		{
 			panel.Bar->SidebarSurface = visible;
-			panel.Bar->Disabled = !visible;
+			panel.Bar->SetUiHidden(!visible);
 		}
 	}
 
@@ -174,9 +174,9 @@ namespace OriginalSidebar
 			SetSidebarBarVisible(panel, hasSlots);
 			if (hasSlots)
 			{
-				if (!panel.Bar->InGScreen && GScreenClass::Instance)
+				if (!panel.Bar->InGScreen)
 				{
-					panel.Bar->InGScreen = GScreenClass::Instance->AddButton(panel.Bar);
+					SkillUIManager::SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, true);
 				}
 				if (Tabs[activeTab].Rect.Width <= 0)
 				{
@@ -223,9 +223,9 @@ namespace OriginalSidebar
 					button->X = tabRect.X + column * 60 + (column > 0 ? 4 : 0);
 					button->Y = tabRect.Y + row * 50;
 					button->LayoutVisible = true;
-					if (!button->InGScreen && GScreenClass::Instance)
+					if (!button->InGScreen)
 					{
-						button->InGScreen = GScreenClass::Instance->AddButton(button);
+						SkillUIManager::SetGadgetInGScreen(button, button->InGScreen, true);
 					}
 					break;
 				}
@@ -351,7 +351,7 @@ namespace OriginalSidebar
 		}
 		if (SkillButton* button = ButtonAt(SidebarClass::Instance->ActiveTabIndex, point))
 		{
-			SkillUIManager::Instance.CurrentButtonId = button->ButtonId;
+			SkillUIManager::Instance.SetCurrentButton(button);
 			return true;
 		}
 		return false;
@@ -414,6 +414,11 @@ namespace OriginalSidebar
 		PendingTab = -1;
 	}
 
+	void Invalidate()
+	{
+		Reset();
+	}
+
 	void Rebuild()
 	{
 		Reset();
@@ -453,8 +458,8 @@ namespace OriginalSidebar
 					Debug::Log("[OriginalSidebar] state tab=%d btn=%s layout=%d disabled=%d "
 						"bar=%p barDisabled=%d contrib=%zu aggVisible=%d aggCanCast=%d\n",
 						tabIndex, button->Button->ID.c_str(), button->LayoutVisible,
-						button->Disabled, panel.Bar,
-						panel.Bar ? panel.Bar->Disabled : -1,
+						button->UiHidden, panel.Bar,
+						panel.Bar ? panel.Bar->UiHidden : -1,
 						runtime ? runtime->Contributions.size() : 0,
 						runtime ? runtime->Aggregate.Visible : -1,
 						runtime ? runtime->Aggregate.CanCast : -1);

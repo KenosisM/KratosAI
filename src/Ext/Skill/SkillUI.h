@@ -335,11 +335,17 @@ public:
 	void RemoveContribution(TechnoClass* unit);
 	SkillClockState ComputeClock(const SkillAggregate* aggregate,
 		const SkillTypeData* skill) const;
+	void SetUiHidden(bool hidden)
+	{
+		this->UiHidden = hidden;
+		this->Disabled = hidden;
+	}
 
 	int Slot = -1;
 	CommandButtonData* Button = nullptr;
 	CommandSetData* Set = nullptr;
 	bool CastDisabled = false;
+	bool UiHidden = false;
 	bool LayoutVisible = true;
 	bool SidebarSurface = false;
 	int SurfaceOffsetX = 0;
@@ -364,10 +370,16 @@ public:
 	bool DrawBackground();
 	void DrawButtons();
 	virtual bool Clicked(DWORD* pKey, GadgetFlag flags, int x, int y, KeyModifier modifier) override;
+	void SetUiHidden(bool hidden)
+	{
+		this->UiHidden = hidden;
+		this->Disabled = hidden;
+	}
 
 	bool GlobalPanel = false;
 	bool InGScreen = false;
 	bool SidebarSurface = false;
+	bool UiHidden = false;
 	int SurfaceOffsetX = 0;
 	int SurfaceOffsetY = 0;
 	uint64_t PanelId = 0;
@@ -433,8 +445,10 @@ public:
 	void Update();
 	void RebuildGroupPresets();
 	void RefreshActivePanelLayouts();
+	void MarkSidebarLayoutClean();
 	const std::list<SkillPanel>& GetPanels() const;
 	static bool PanelOverrideActive(const SkillPanel& panel);
+	static void SetGadgetInGScreen(GadgetClass* gadget, bool& inGScreen, bool desired);
 	void ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresentation mode);
 	SkillPanel* FindPanel(const std::string& group);
 	GroupRuntime* FindOrCreateGroup(const std::string& groupId, bool global,
@@ -489,6 +503,7 @@ public:
 	void ApplyLocalSelectionDelta(const std::vector<TechnoClass*>& previous,
 		const std::vector<TechnoClass*>& current);
 	void RebuildActivePanels();
+	void CommitPresentationState(bool hideAll);
 	void EnsureDisplayedGroup();
 	void CycleDisplayedGroup();
 	void ReleasePanelButtons(SkillPanel& panel);
@@ -583,6 +598,8 @@ public:
 	std::vector<SkillSetOverride> ActiveOverrides{};
 	uint64_t CurrentButtonId = 0;
 	SkillButton* GetCurrentButton() const;
+	void SetCurrentButton(SkillButton* button);
+	void ClearCurrentButton(SkillButton* button = nullptr);
 	SkillPanel* FindPanelById(uint64_t panelId) const;
 	bool GlobalSetsReady = false;
 	uint8_t InvalidateMask = 0;

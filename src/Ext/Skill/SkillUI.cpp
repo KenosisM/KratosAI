@@ -318,11 +318,8 @@ namespace
 		{
 			currentOver = nullptr;
 		}
-		if (SkillUIManager::Instance.GetCurrentButton()
-			== reinterpret_cast<SkillButton*>(gadget))
-		{
-			SkillUIManager::Instance.CurrentButtonId = 0;
-		}
+		SkillUIManager::Instance.ClearCurrentButton(
+			reinterpret_cast<SkillButton*>(gadget));
 	}
 	MouseCursorType BuiltinCursor(const std::string& name)
 	{
@@ -1772,7 +1769,7 @@ bool SkillButton::Draw(bool forced)
 	const int drawY = this->SidebarSurface
 		? this->Y
 		: this->Y - this->SurfaceOffsetY;
-	if (!this->LayoutVisible)
+	if (this->UiHidden || !this->LayoutVisible)
 	{
 		return false;
 	}
@@ -2111,7 +2108,7 @@ const wchar_t* SkillButton::GetTooltipText()
 
 void SkillButton::OnMouseEnter()
 {
-	SkillUIManager::Instance.CurrentButtonId = this->ButtonId;
+	SkillUIManager::Instance.SetCurrentButton(this);
 	if (CCToolTip* toolTip = CCToolTip::Instance)
 	{
 		toolTip->SaveTimerDelay();
@@ -2125,10 +2122,7 @@ void SkillButton::OnMouseEnter()
 
 void SkillButton::OnMouseLeave()
 {
-	if (SkillUIManager::Instance.GetCurrentButton() == this)
-	{
-		SkillUIManager::Instance.CurrentButtonId = 0;
-	}
+	SkillUIManager::Instance.ClearCurrentButton(this);
 	if (CCToolTip* toolTip = CCToolTip::Instance)
 	{
 		toolTip->RestoreTimeDelay();
@@ -2281,7 +2275,7 @@ bool SkillBar::DrawBackground()
 				this->X - this->SurfaceOffsetX, this->Y - this->SurfaceOffsetY,
 				DSurface::Sidebar ? DSurface::Sidebar->Width : -1,
 				DSurface::Sidebar ? DSurface::Sidebar->Height : -1,
-				this->Disabled, this->InGScreen, SkillUIManager::Instance.Visible);
+				this->UiHidden, this->InGScreen, SkillUIManager::Instance.Visible);
 		}
 	}
 	const int drawX = this->SidebarSurface
@@ -2296,7 +2290,7 @@ bool SkillBar::DrawBackground()
 	{
 		return false;
 	}
-	if (this->Disabled || (!SkillUIManager::Instance.Visible && !this->GlobalPanel))
+	if (this->UiHidden || (!SkillUIManager::Instance.Visible && !this->GlobalPanel))
 	{
 		return false;
 	}
@@ -2410,19 +2404,14 @@ void SkillUIManager::InitClear()
 	this->RetiredUnits.clear();
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
-	this->CurrentButtonId = 0;
+	this->ClearCurrentButton();
 	OriginalSidebar::Reset();
 	for (SkillPanel& panel : this->Panels)
 	{
 		this->ReleasePanelButtons(panel);
 		if (panel.Bar)
 		{
-			ClearGadgetReferences(panel.Bar);
-			if (panel.Bar->InGScreen)
-			{
-				GScreenRemoveButton(GScreenClass::Instance.get(), panel.Bar);
-				panel.Bar->InGScreen = false;
-			}
+			SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, false);
 			GameDelete(panel.Bar);
 			panel.Bar = nullptr;
 		}
@@ -2462,9 +2451,8 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 	{
 		panel.Bar->PanelId = this->EnsurePanelId(panel);
 		panel.Bar->GlobalPanel = global;
-		panel.Bar->Disabled = true;
-		panel.Bar->InGScreen = GScreenAddButton(
-			GScreenClass::Instance.get(), panel.Bar);
+		panel.Bar->SetUiHidden(true);
+		SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, true);
 	}
 }
 
@@ -2569,7 +2557,6 @@ void SkillUIManager::Hide()
 {
 	this->CancelPendingForUnits();
 	this->ResetTargetingState();
-	this->Visible = false;
 	this->Subscriptions.clear();
 	this->SkillUiEvents.erase(
 		std::remove_if(this->SkillUiEvents.begin(), this->SkillUiEvents.end(),
@@ -2579,33 +2566,8 @@ void SkillUIManager::Hide()
 			}),
 		this->SkillUiEvents.end());
 	this->ActiveOverrides.clear();
-	for (SkillPanel& panel : this->Panels)
-	{
-		if (panel.Global)
-		{
-			continue;
-		}
-		if (panel.Bar)
-		{
-			panel.Bar->Disabled = true;
-		}
-		for (SkillButton* button : panel.Buttons)
-		{
-			if (button)
-			{
-				button->Button = nullptr;
-				button->Disabled = true;
-			}
-		}
-	}
-	this->ActivePanels.clear();
-	for (SkillPanel& panel : this->Panels)
-	{
-		if (panel.Global && panel.Set && panel.Bar && !panel.Buttons.empty())
-		{
-			this->ActivePanels.push_back(this->EnsurePanelId(panel));
-		}
-	}
+	this->CommitPresentationState(true);
+	OriginalSidebar::Invalidate();
 }
 
 void SkillUIManager::ProcessHotkeys()
@@ -2639,7 +2601,7 @@ void SkillUIManager::ProcessHotkeys()
 					for (SkillButton* button : panel->Buttons)
 					{
 						if (!button || !button->Button || !button->LayoutVisible
-							|| button->Disabled)
+							|| button->UiHidden)
 						{
 							continue;
 						}
@@ -2664,7 +2626,7 @@ void SkillUIManager::ProcessHotkeys()
 		}
 		for (SkillButton* button : panel.Buttons)
 		{
-			if (!button || !button->Button || button->Disabled
+			if (!button || !button->Button || button->UiHidden
 				|| button->Button->HotkeyVK == 0)
 			{
 				continue;
@@ -2698,19 +2660,19 @@ void SkillUIManager::RefreshHoverButton()
 	WWMouseClass* mouse = WWMouseClass::Instance;
 	if (!mouse)
 	{
-		this->CurrentButtonId = 0;
+		this->ClearCurrentButton();
 		return;
 	}
 	Point2D point{};
 	if (!mouse->GetCoords(&point))
 	{
-		this->CurrentButtonId = 0;
+		this->ClearCurrentButton();
 		return;
 	}
 
 	auto over = [&](SkillButton* button) -> bool
 	{
-		return button && button->Button && button->LayoutVisible && !button->Disabled
+		return button && button->Button && button->LayoutVisible && !button->UiHidden
 			&& point.X >= button->X && point.X < button->X + button->Width
 			&& point.Y >= button->Y && point.Y < button->Y + button->Height;
 	};
@@ -2718,7 +2680,7 @@ void SkillUIManager::RefreshHoverButton()
 	{
 		return;
 	}
-	this->CurrentButtonId = 0;
+	this->ClearCurrentButton();
 
 	auto scan = [&](const std::vector<SkillButton*>& buttons)
 	{
@@ -2730,7 +2692,7 @@ void SkillUIManager::RefreshHoverButton()
 		{
 			if (over(button))
 			{
-				this->CurrentButtonId = button->ButtonId;
+				this->SetCurrentButton(button);
 				return;
 			}
 		}
@@ -2932,7 +2894,34 @@ void SkillUIManager::RegisterButton(SkillButton* button)
 
 SkillButton* SkillUIManager::GetCurrentButton() const
 {
-	return this->FindButtonById(this->CurrentButtonId);
+	SkillButton* button = this->FindButtonById(this->CurrentButtonId);
+	if (!button || !button->Button || button->UiHidden || !button->LayoutVisible)
+	{
+		return nullptr;
+	}
+	return button;
+}
+
+void SkillUIManager::SetCurrentButton(SkillButton* button)
+{
+	if (button && (!button->Button || button->UiHidden || !button->LayoutVisible))
+	{
+		button = nullptr;
+	}
+	this->CurrentButtonId = button ? button->ButtonId : 0;
+}
+
+void SkillUIManager::ClearCurrentButton(SkillButton* button)
+{
+	if (!button)
+	{
+		this->CurrentButtonId = 0;
+		return;
+	}
+	if (this->FindButtonById(this->CurrentButtonId) == button)
+	{
+		this->CurrentButtonId = 0;
+	}
 }
 
 SkillPanel* SkillUIManager::FindPanelById(uint64_t panelId) const
@@ -3011,12 +3000,7 @@ void SkillUIManager::ReleasePanelButtons(SkillPanel& panel)
 				runtimes.end());
 		}
 		this->UnregisterButton(button);
-		ClearGadgetReferences(button);
-		if (button->InGScreen)
-		{
-			GScreenRemoveButton(GScreenClass::Instance.get(), button);
-			button->InGScreen = false;
-		}
+		SetGadgetInGScreen(button, button->InGScreen, false);
 		GameDelete(button);
 	}
 }
@@ -3046,11 +3030,9 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 {
 
 	this->UnregisterPanelSubscriptions(panel);
+	OriginalSidebar::Invalidate();
 	this->ReleasePanelButtons(panel);
-	if (panel.Bar)
-	{
-		panel.Bar->Disabled = true;
-	}
+	this->ApplyPanelPresentation(panel, SkillPanelPresentation::Hidden);
 	panel.Set = nullptr;
 	panel.Sets.clear();
 	this->ValidatePanelOwnership(panel);
@@ -4074,12 +4056,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 			return;
 		}
 		this->UnregisterButton(button);
-		ClearGadgetReferences(button);
-		if (button->InGScreen)
-		{
-			GScreenRemoveButton(GScreenClass::Instance.get(), button);
-			button->InGScreen = false;
-		}
+		SetGadgetInGScreen(button, button->InGScreen, false);
 		GameDelete(button);
 	};
 
@@ -4110,9 +4087,8 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 				continue;
 			}
 			button->Button = entry.Data;
-			button->Disabled = false;
-			button->InGScreen = GScreenAddButton(
-				GScreenClass::Instance.get(), button);
+			button->SetUiHidden(false);
+			SetGadgetInGScreen(button, button->InGScreen, true);
 		}
 		else
 		{
@@ -4146,7 +4122,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		}
 		button->PanelId = this->EnsurePanelId(panel);
 		button->GlobalPanel = panel.Global;
-		button->Disabled = false;
+		button->SetUiHidden(false);
 		button->RefreshAvailability(buttonUnits);
 		this->RegisterButton(button);
 		panel.Buttons.push_back(button);
@@ -4273,7 +4249,7 @@ void SkillUIManager::ApplyPanelLayout(SkillPanel& panel, const PanelLayoutResult
 	}
 	panel.Bar->SetPosition(result.BarRect.X, result.BarRect.Y);
 	panel.Bar->SetDimension(result.BarRect.Width, result.BarRect.Height);
-	panel.Bar->Disabled = !result.BarVisible;
+	panel.Bar->SetUiHidden(!result.BarVisible);
 
 	const size_t count = std::min(panel.Buttons.size(), result.ButtonRects.size());
 	for (size_t i = 0; i < count; ++i)
@@ -5338,10 +5314,8 @@ void SkillUIManager::EnsureDisplayedGroup()
 	if (active.empty())
 	{
 		this->DisplayedGroup.clear();
-		this->Visible = false;
 		return;
 	}
-	this->Visible = true;
 	SkillPanel* best = nullptr;
 	for (SkillPanel* panel : active)
 	{
@@ -5403,35 +5377,36 @@ bool SkillUIManager::PanelOverrideActive(const SkillPanel& panel)
 	return group && group->OverrideOriginal;
 }
 
+void SkillUIManager::SetGadgetInGScreen(GadgetClass* gadget, bool& inGScreen, bool desired)
+{
+	if (!gadget || inGScreen == desired || !GScreenClass::Instance)
+	{
+		return;
+	}
+	if (desired)
+	{
+		inGScreen = GScreenAddButton(GScreenClass::Instance.get(), gadget);
+		return;
+	}
+	ClearGadgetReferences(gadget);
+	GScreenRemoveButton(GScreenClass::Instance.get(), gadget);
+	inGScreen = false;
+}
+
 void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresentation mode)
 {
-	const bool modeChanged = panel.Presentation != mode;
-	auto add = [](GadgetClass* gadget, bool& inGScreen)
+	if (panel.Presentation == mode)
 	{
-		if (!gadget || inGScreen || !GScreenClass::Instance)
-		{
-			return;
-		}
-		inGScreen = GScreenAddButton(GScreenClass::Instance.get(), gadget);
-	};
-	auto remove = [](GadgetClass* gadget, bool& inGScreen)
-	{
-		if (!gadget || !inGScreen || !GScreenClass::Instance)
-		{
-			return;
-		}
-		ClearGadgetReferences(gadget);
-		GScreenRemoveButton(GScreenClass::Instance.get(), gadget);
-		inGScreen = false;
-	};
+		return;
+	}
 
 	if (mode == SkillPanelPresentation::Hidden)
 	{
 		if (panel.Bar)
 		{
 			panel.Bar->SidebarSurface = false;
-			panel.Bar->Disabled = true;
-			remove(panel.Bar, panel.Bar->InGScreen);
+			panel.Bar->SetUiHidden(true);
+			SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, false);
 		}
 		for (SkillButton* button : panel.Buttons)
 		{
@@ -5441,18 +5416,17 @@ void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresent
 			}
 			button->SidebarSurface = false;
 			button->LayoutVisible = false;
-			button->Disabled = true;
-			remove(button, button->InGScreen);
+			button->SetUiHidden(true);
+			SetGadgetInGScreen(button, button->InGScreen, false);
 		}
 	}
 	else
 	{
-		const bool sidebar = mode == SkillPanelPresentation::Sidebar;
 		if (panel.Bar)
 		{
-			panel.Bar->SidebarSurface = sidebar;
-			panel.Bar->Disabled = false;
-			add(panel.Bar, panel.Bar->InGScreen);
+			panel.Bar->SidebarSurface = false;
+			panel.Bar->SetUiHidden(true);
+			SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, true);
 		}
 		for (SkillButton* button : panel.Buttons)
 		{
@@ -5460,13 +5434,13 @@ void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresent
 			{
 				continue;
 			}
-			button->SidebarSurface = sidebar;
-			button->Disabled = false;
-			add(button, button->InGScreen);
+			button->SidebarSurface = false;
+			button->LayoutVisible = false;
+			button->SetUiHidden(false);
+			SetGadgetInGScreen(button, button->InGScreen, true);
 		}
 	}
-	panel.LayoutDirty = mode != SkillPanelPresentation::Hidden
-		&& (panel.LayoutDirty || modeChanged);
+	panel.LayoutDirty = mode != SkillPanelPresentation::Hidden;
 	panel.Presentation = mode;
 }
 
@@ -5490,13 +5464,24 @@ void SkillUIManager::RefreshActivePanelLayouts()
 	}
 }
 
-void SkillUIManager::RebuildActivePanels()
+void SkillUIManager::MarkSidebarLayoutClean()
+{
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (panel.Presentation == SkillPanelPresentation::Sidebar)
+		{
+			panel.LayoutDirty = false;
+		}
+	}
+}
+
+void SkillUIManager::CommitPresentationState(bool hideAll)
 {
 	this->ActivePanels.clear();
 	for (SkillPanel& panel : this->Panels)
 	{
-		const bool active = panel.Global
-			|| (!this->DisplayedGroup.empty() && panel.Group == this->DisplayedGroup);
+		const bool active = !hideAll && (panel.Global
+			|| (!this->DisplayedGroup.empty() && panel.Group == this->DisplayedGroup));
 		if (!active || !panel.Set || !panel.Bar || panel.Buttons.empty())
 		{
 			this->ApplyPanelPresentation(panel, SkillPanelPresentation::Hidden);
@@ -5510,6 +5495,11 @@ void SkillUIManager::RebuildActivePanels()
 		this->ActivePanels.push_back(this->EnsurePanelId(panel));
 	}
 	this->Visible = !this->ActivePanels.empty();
+}
+
+void SkillUIManager::RebuildActivePanels()
+{
+	this->CommitPresentationState(false);
 }
 
 void SkillUIManager::NotifySelectionChanged()
@@ -6060,6 +6050,7 @@ void SkillUIManager::Update()
 	this->RefreshActivePanelLayouts();
 	this->UpdateUnitAnchoredPanels();
 	OriginalSidebar::Rebuild();
+	this->MarkSidebarLayoutClean();
 	this->RefreshHoverButton();
 }
 
@@ -7340,7 +7331,7 @@ bool SkillUIManager::ScrollPanelAt(const Point2D& point, int direction)
 {
 	for (SkillPanel& panel : this->Panels)
 	{
-		if (!panel.Bar || panel.Bar->SidebarSurface || panel.Bar->Disabled)
+		if (!panel.Bar || panel.Bar->SidebarSurface || panel.Bar->UiHidden)
 		{
 			continue;
 		}
@@ -7397,7 +7388,7 @@ bool SkillUIManager::IsMouseOver() const
 			continue;
 		}
 		const SkillPanel& panel = *active;
-		if (panel.Bar && !panel.Bar->Disabled
+		if (panel.Bar && !panel.Bar->UiHidden
 			&& point.X >= panel.Bar->X
 			&& point.X < panel.Bar->X + panel.Bar->Width
 			&& point.Y >= panel.Bar->Y
