@@ -1764,10 +1764,10 @@ static void DrawButtonClock(DSurface* surface, CommandSetData* set,
 bool SkillButton::Draw(bool forced)
 {
 	const int drawX = this->SidebarSurface
-		? this->X - DSurface::SidebarBounds().X
+		? this->X - DSurface::SidebarBounds().X + 2
 		: this->X - this->SurfaceOffsetX;
 	const int drawY = this->SidebarSurface
-		? this->Y
+		? this->Y + 1
 		: this->Y - this->SurfaceOffsetY;
 	if (this->UiHidden || !this->LayoutVisible)
 	{
@@ -1931,11 +1931,18 @@ bool SkillButton::Draw(bool forced)
 				TextPrintType::Point8 | TextPrintType::FullShadow);
 		}
 	}
-	surface->DrawRect(&rect, (noCharges || castBlocked)
-		? Drawing::RGB_To_Int(90, 90, 90)
-		: (SkillUIManager::Instance.GetCurrentButton() == this
-			? Drawing::RGB_To_Int(240, 220, 120)
-			: Drawing::RGB_To_Int(180, 180, 180)));
+	const bool frameBlocked = noCharges || castBlocked;
+	const bool frameHighlighted = SkillUIManager::Instance.GetCurrentButton() == this;
+	const bool drawFrame = !this->SidebarSurface
+		|| (frameHighlighted && !frameBlocked);
+	if (drawFrame)
+	{
+		surface->DrawRect(&rect, frameBlocked
+			? Drawing::RGB_To_Int(90, 90, 90)
+			: (frameHighlighted
+				? Drawing::RGB_To_Int(240, 220, 120)
+				: Drawing::RGB_To_Int(180, 180, 180)));
+	}
 
 	RectangleStruct bounds = surface->GetRect();
 
