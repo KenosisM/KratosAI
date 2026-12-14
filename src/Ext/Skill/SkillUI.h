@@ -381,6 +381,14 @@ struct PanelSlotEntry
 	int Slot = 0;
 };
 
+struct PanelLayoutResult
+{
+	RectangleStruct BarRect{};
+	bool BarVisible = false;
+	std::vector<RectangleStruct> ButtonRects{};
+	std::vector<uint8_t> ButtonVisible{};
+};
+
 enum class SkillPanelPresentation : uint8_t
 {
 	Hidden,
@@ -399,6 +407,7 @@ struct SkillPanel
 	SkillBar* Bar = nullptr;
 	std::vector<SkillButton*> Buttons{};
 	SkillPanelPresentation Presentation = SkillPanelPresentation::Hidden;
+	bool LayoutDirty = false;
 	int LayoutX = 0;
 	int LayoutY = 0;
 	int VisibleStartRow = 0;
@@ -423,6 +432,7 @@ public:
 	void InitIO();
 	void Update();
 	void RebuildGroupPresets();
+	void RefreshActivePanelLayouts();
 	const std::list<SkillPanel>& GetPanels() const;
 	static bool PanelOverrideActive(const SkillPanel& panel);
 	void ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresentation mode);
@@ -521,8 +531,9 @@ public:
 		int oldValue, int newValue, bool structural, const char* source,
 		SkillUiChangeKind kind);
 	void LayoutPanel(SkillPanel& panel, int x, int y, int countOverride = 0);
-	bool ApplyGroupViewport(SkillPanel& panel, int x, int y, int columns,
-		int width, int height, int spacing, bool useSlot);
+	bool BuildGroupViewport(SkillPanel& panel, int x, int y, int columns,
+		int width, int height, int spacing, bool useSlot, PanelLayoutResult& result);
+	void ApplyPanelLayout(SkillPanel& panel, const PanelLayoutResult& result);
 	static void OnGadgetDestroyed(GadgetClass* gadget);
 
 	void OnButtonClick(SkillButton* button);

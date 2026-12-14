@@ -4167,8 +4167,9 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 	return !panel.Buttons.empty();
 }
 
-bool SkillUIManager::ApplyGroupViewport(SkillPanel& panel, int x, int y,
-	int columns, int width, int height, int spacing, bool useSlot)
+bool SkillUIManager::BuildGroupViewport(SkillPanel& panel, int x, int y,
+	int columns, int width, int height, int spacing, bool useSlot,
+	PanelLayoutResult& result)
 {
 	SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
 	CommandSetData* collector = panel.Set && panel.Set->Collector ? panel.Set : nullptr;
@@ -4176,13 +4177,7 @@ bool SkillUIManager::ApplyGroupViewport(SkillPanel& panel, int x, int y,
 	{
 		return false;
 	}
-	for (SkillButton* button : panel.Buttons)
-	{
-		if (button)
-		{
-			button->LayoutVisible = true;
-		}
-	}
+
 	const bool useCameoLayout = (collector && collector->OverrideOriginal)
 		|| (group && group->OverrideOriginal);
 	if (useCameoLayout)
@@ -4191,6 +4186,7 @@ bool SkillUIManager::ApplyGroupViewport(SkillPanel& panel, int x, int y,
 		panel.VisibleStartColumn = 0;
 		return false;
 	}
+
 	const int groupMaxRows = group ? group->MaxRows : 0;
 	const int groupMaxColumns = group ? group->MaxColumns : 0;
 	const int groupScrollMode = group ? group->ScrollMode : 0;
@@ -4251,23 +4247,48 @@ bool SkillUIManager::ApplyGroupViewport(SkillPanel& panel, int x, int y,
 		const int column = slot % columns;
 		const bool visible = row >= startRow && row < startRow + visibleRows
 			&& column >= startColumn && column < startColumn + visibleColumns;
-		button->LayoutVisible = visible;
+		result.ButtonVisible[i] = visible ? 1 : 0;
 		if (visible)
 		{
-			button->SetPosition(x + (column - startColumn) * pitchX,
-				y + (row - startRow) * pitchY);
+			result.ButtonRects[i] = {
+				x + (column - startColumn) * pitchX,
+				y + (row - startRow) * pitchY,
+				width, height };
 		}
 	}
 
-	if (panel.Bar)
-	{
-		panel.Bar->SetPosition(x, y);
-		panel.Bar->SetDimension(
-			std::max(0, visibleColumns * pitchX - spacing),
-			std::max(0, visibleRows * pitchY - spacing));
-		panel.Bar->Disabled = visibleColumns <= 0 || visibleRows <= 0;
-	}
+	result.BarRect = {
+		x, y,
+		std::max(0, visibleColumns * pitchX - spacing),
+		std::max(0, visibleRows * pitchY - spacing) };
+	result.BarVisible = visibleColumns > 0 && visibleRows > 0;
 	return true;
+}
+
+void SkillUIManager::ApplyPanelLayout(SkillPanel& panel, const PanelLayoutResult& result)
+{
+	if (!panel.Bar)
+	{
+		return;
+	}
+	panel.Bar->SetPosition(result.BarRect.X, result.BarRect.Y);
+	panel.Bar->SetDimension(result.BarRect.Width, result.BarRect.Height);
+	panel.Bar->Disabled = !result.BarVisible;
+
+	const size_t count = std::min(panel.Buttons.size(), result.ButtonRects.size());
+	for (size_t i = 0; i < count; ++i)
+	{
+		SkillButton* button = panel.Buttons[i];
+		if (!button)
+		{
+			continue;
+		}
+		const RectangleStruct& rect = result.ButtonRects[i];
+		button->SetPosition(rect.X, rect.Y);
+		button->SetDimension(rect.Width, rect.Height);
+		button->LayoutVisible = i < result.ButtonVisible.size()
+			&& result.ButtonVisible[i] != 0;
+	}
 }
 
 void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverride)
@@ -4280,8 +4301,55 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 		return;
 	}
 
+	PanelLayoutResult result;
+	result.ButtonRects.resize(panel.Buttons.size());
+	result.ButtonVisible.assign(panel.Buttons.size(), 1);
+	for (size_t i = 0; i < panel.Buttons.size(); ++i)
+	{
+		SkillButton* button = panel.Buttons[i];
+		if (!button)
+		{
+			result.ButtonVisible[i] = 0;
+			continue;
+		}
+		result.ButtonRects[i] = { button->X, button->Y, button->Width, button->Height };
+	}
+
+	auto setButtonRect = [&](size_t index, int bx, int by, int bw, int bh)
+	{
+		if (index < result.ButtonRects.size())
+		{
+			result.ButtonRects[index] = { bx, by, bw, bh };
+		}
+	};
+
 	std::vector<CommandSetData*> sets = panel.Sets;
 	if (panel.Set && panel.Set->Collector)
+	{
+		CommandSetData* base = panel.Set;
+		const int width = ClampInt(base->ButtonWidth, 16, 128);
+		const int height = ClampInt(base->ButtonHeight, 16, 128);
+		const int spacing = ClampInt(base->Spacing, 0, 32);
+		const int count = static_cast<int>(panel.Buttons.size());
+		int columns = base->Columns > 0 ? base->Columns : std::max(1, count);
+		columns = std::max(1, std::min(columns, 32));
+		for (size_t i = 0; i < panel.Buttons.size(); ++i)
+		{
+			const int col = static_cast<int>(i) % columns;
+			const int row = static_cast<int>(i) / columns;
+			setButtonRect(i, x + col * (width + spacing),
+				y + row * (height + spacing), width, height);
+		}
+		const int rows = std::max(1, (count + columns - 1) / columns);
+		result.BarRect = { x, y,
+			columns * (width + spacing) - spacing,
+			rows * (height + spacing) - spacing };
+		result.BarVisible = true;
+		BuildGroupViewport(panel, x, y, columns, width, height, spacing, false, result);
+		ApplyPanelLayout(panel, result);
+		return;
+	}
+	if (panel.Combine && panel.Set)
 	{
 		CommandSetData* base = panel.Set;
 		const int width = ClampInt(base->ButtonWidth, 16, 128);
@@ -4297,63 +4365,32 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 			{
 				continue;
 			}
-			const int col = static_cast<int>(i) % columns;
-			const int row = static_cast<int>(i) / columns;
-			button->SetPosition(x + col * (width + spacing),
-				y + row * (height + spacing));
-			button->SetDimension(width, height);
-		}
-		if (panel.Bar)
-		{
-			const int rows = std::max(1, (count + columns - 1) / columns);
-			panel.Bar->SetPosition(x, y);
-			panel.Bar->SetDimension(columns * (width + spacing) - spacing,
-				rows * (height + spacing) - spacing);
-			panel.Bar->Disabled = false;
-			ApplyGroupViewport(panel, x, y, columns, width, height, spacing, false);
-		}
-		return;
-	}
-	if (panel.Combine && panel.Set)
-	{
-		CommandSetData* base = panel.Set;
-		const int width = ClampInt(base->ButtonWidth, 16, 128);
-		const int height = ClampInt(base->ButtonHeight, 16, 128);
-		const int spacing = ClampInt(base->Spacing, 0, 32);
-		const int count = static_cast<int>(panel.Buttons.size());
-		int columns = base->Columns > 0 ? base->Columns : std::max(1, count);
-		columns = std::max(1, std::min(columns, 32));
-		for (SkillButton* button : panel.Buttons)
-		{
-			if (!button)
-			{
-				continue;
-			}
 			const int slot = std::max(0, button->Slot - 1);
 			const int col = slot % columns;
 			const int row = slot / columns;
-			button->SetPosition(x + col * (width + spacing),
-				y + row * (height + spacing));
-			button->SetDimension(width, height);
+			setButtonRect(i, x + col * (width + spacing),
+				y + row * (height + spacing), width, height);
 		}
-		if (panel.Bar)
-		{
-			const int rows = std::max(1, (count + columns - 1) / columns);
-			panel.Bar->SetPosition(x, y);
-			panel.Bar->SetDimension(columns * (width + spacing) - spacing,
-				rows * (height + spacing) - spacing);
-			panel.Bar->Disabled = false;
-			ApplyGroupViewport(panel, x, y, columns, width, height, spacing, true);
-		}
+		const int rows = std::max(1, (count + columns - 1) / columns);
+		result.BarRect = { x, y,
+			columns * (width + spacing) - spacing,
+			rows * (height + spacing) - spacing };
+		result.BarVisible = true;
+		BuildGroupViewport(panel, x, y, columns, width, height, spacing, true, result);
+		ApplyPanelLayout(panel, result);
 		return;
 	}
+
 	if (sets.empty() && panel.Set)
 	{
 		sets.push_back(panel.Set);
 	}
 	if (sets.empty())
 	{
-		panel.Bar->Disabled = true;
+		result.ButtonVisible.assign(panel.Buttons.size(), 0);
+		result.BarVisible = false;
+		result.BarRect = { 0, 0, 0, 0 };
+		ApplyPanelLayout(panel, result);
 		return;
 	}
 
@@ -4420,8 +4457,13 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 			const int row = i / columns;
 			const int buttonX = originX + column * (buttonWidth + spacing);
 			const int buttonY = originY + row * (buttonHeight + spacing);
-			button->SetPosition(buttonX, buttonY);
-			button->SetDimension(buttonWidth, buttonHeight);
+			const auto it = std::find(panel.Buttons.begin(), panel.Buttons.end(), button);
+			if (it == panel.Buttons.end())
+			{
+				continue;
+			}
+			setButtonRect(static_cast<size_t>(it - panel.Buttons.begin()),
+				buttonX, buttonY, buttonWidth, buttonHeight);
 			lastX = buttonX;
 			lastY = buttonY;
 
@@ -4447,12 +4489,14 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 
 	if (!haveButtons)
 	{
-		panel.Bar->Disabled = true;
+		result.ButtonVisible.assign(panel.Buttons.size(), 0);
+		result.BarVisible = false;
+		result.BarRect = { 0, 0, 0, 0 };
+		ApplyPanelLayout(panel, result);
 		return;
 	}
-	panel.Bar->SetPosition(minX - 4, minY - 4);
-	panel.Bar->SetDimension(maxX - minX + 8, maxY - minY + 8);
-	panel.Bar->Disabled = false;
+	result.BarRect = { minX - 4, minY - 4, maxX - minX + 8, maxY - minY + 8 };
+	result.BarVisible = true;
 	if (sets.size() == 1 && panel.Set && panel.Set->Layout == CommandLayout::Grid)
 	{
 		const int columns = panel.Set->Columns > 0
@@ -4460,8 +4504,9 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 		const int width = ClampInt(panel.Set->ButtonWidth, 16, 128);
 		const int height = ClampInt(panel.Set->ButtonHeight, 16, 128);
 		const int spacing = ClampInt(panel.Set->Spacing, 0, 32);
-		ApplyGroupViewport(panel, x, y, columns, width, height, spacing, false);
+		BuildGroupViewport(panel, x, y, columns, width, height, spacing, false, result);
 	}
+	ApplyPanelLayout(panel, result);
 }
 
 void SkillUIManager::RegisterGlobalUnit(TechnoClass* unit)
@@ -5360,7 +5405,7 @@ bool SkillUIManager::PanelOverrideActive(const SkillPanel& panel)
 
 void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresentation mode)
 {
-	const bool wasScreen = panel.Presentation == SkillPanelPresentation::Screen;
+	const bool modeChanged = panel.Presentation != mode;
 	auto add = [](GadgetClass* gadget, bool& inGScreen)
 	{
 		if (!gadget || inGScreen || !GScreenClass::Instance)
@@ -5419,24 +5464,30 @@ void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresent
 			button->Disabled = false;
 			add(button, button->InGScreen);
 		}
-		if (!sidebar)
+	}
+	panel.LayoutDirty = mode != SkillPanelPresentation::Hidden
+		&& (panel.LayoutDirty || modeChanged);
+	panel.Presentation = mode;
+}
+
+void SkillUIManager::RefreshActivePanelLayouts()
+{
+	for (SkillPanel& panel : this->Panels)
+	{
+		if (!panel.LayoutDirty)
 		{
-			bool needsLayout = !wasScreen;
-			for (SkillButton* button : panel.Buttons)
-			{
-				if (button && !button->LayoutVisible)
-				{
-					needsLayout = true;
-					break;
-				}
-			}
-			if (needsLayout)
-			{
-				this->LayoutPanel(panel, panel.LayoutX, panel.LayoutY, 0);
-			}
+			continue;
+		}
+		if (panel.Presentation == SkillPanelPresentation::Screen)
+		{
+			LayoutPanel(panel, panel.LayoutX, panel.LayoutY, 0);
+			panel.LayoutDirty = false;
+		}
+		else if (panel.Presentation == SkillPanelPresentation::Hidden)
+		{
+			panel.LayoutDirty = false;
 		}
 	}
-	panel.Presentation = mode;
 }
 
 void SkillUIManager::RebuildActivePanels()
@@ -6006,6 +6057,7 @@ void SkillUIManager::Update()
 
 	this->ApplyGroups(fullGlobalRefresh);
 	this->RefreshDirtyButtons();
+	this->RefreshActivePanelLayouts();
 	this->UpdateUnitAnchoredPanels();
 	OriginalSidebar::Rebuild();
 	this->RefreshHoverButton();
