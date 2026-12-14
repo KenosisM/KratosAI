@@ -2411,6 +2411,7 @@ void SkillUIManager::InitClear()
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
 	this->CurrentButtonId = 0;
+	OriginalSidebar::Reset();
 	for (SkillPanel& panel : this->Panels)
 	{
 		this->ReleasePanelButtons(panel);
@@ -5359,6 +5360,7 @@ bool SkillUIManager::PanelOverrideActive(const SkillPanel& panel)
 
 void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresentation mode)
 {
+	const bool wasScreen = panel.Presentation == SkillPanelPresentation::Screen;
 	auto add = [](GadgetClass* gadget, bool& inGScreen)
 	{
 		if (!gadget || inGScreen || !GScreenClass::Instance)
@@ -5416,6 +5418,22 @@ void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresent
 			button->SidebarSurface = sidebar;
 			button->Disabled = false;
 			add(button, button->InGScreen);
+		}
+		if (!sidebar)
+		{
+			bool needsLayout = !wasScreen;
+			for (SkillButton* button : panel.Buttons)
+			{
+				if (button && !button->LayoutVisible)
+				{
+					needsLayout = true;
+					break;
+				}
+			}
+			if (needsLayout)
+			{
+				this->LayoutPanel(panel, panel.LayoutX, panel.LayoutY, 0);
+			}
 		}
 	}
 	panel.Presentation = mode;
@@ -5821,7 +5839,6 @@ void SkillUIManager::Update()
 		lastShiftDown = shiftDown;
 	}
 
-	this->RefreshHoverButton();
 	if (this->IsTargeting() && this->TargetingPool.empty())
 	{
 		this->CancelTargeting();
@@ -5985,18 +6002,13 @@ void SkillUIManager::Update()
 	if (displayCycle)
 	{
 		this->CycleDisplayedGroup();
-		this->RebuildActivePanels();
-		if (!localApply && !globalRefresh)
-		{
-			return;
-		}
 	}
 
 	this->ApplyGroups(fullGlobalRefresh);
 	this->RefreshDirtyButtons();
 	this->UpdateUnitAnchoredPanels();
-	this->RefreshHoverButton();
 	OriginalSidebar::Rebuild();
+	this->RefreshHoverButton();
 }
 
 const std::list<SkillPanel>& SkillUIManager::GetPanels() const

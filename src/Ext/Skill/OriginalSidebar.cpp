@@ -60,6 +60,8 @@ namespace OriginalSidebar
 		}
 	}
 
+	int LastRenderedActiveTab = -1;
+
 	bool TabOverrideActive(int tab)
 	{
 		return tab >= 0 && tab < 4 && Tabs[tab].Active;
@@ -138,7 +140,7 @@ namespace OriginalSidebar
 
 	void LayoutPanels()
 	{
-		if (!SidebarClass::Instance || !HasOverride())
+		if (!SidebarClass::Instance)
 		{
 			return;
 		}
@@ -163,11 +165,16 @@ namespace OriginalSidebar
 				continue;
 			}
 
+			if (!panel.Bar)
+			{
+				continue;
+			}
+
 			const bool hasSlots = PanelHasSlotsOnTab(panel, activeTab);
 			SetSidebarBarVisible(panel, hasSlots);
 			if (hasSlots)
 			{
-				if (!panel.Bar->InGScreen)
+				if (!panel.Bar->InGScreen && GScreenClass::Instance)
 				{
 					panel.Bar->InGScreen = GScreenClass::Instance->AddButton(panel.Bar);
 				}
@@ -216,7 +223,7 @@ namespace OriginalSidebar
 					button->X = tabRect.X + column * 60 + (column > 0 ? 4 : 0);
 					button->Y = tabRect.Y + row * 50;
 					button->LayoutVisible = true;
-					if (!button->InGScreen)
+					if (!button->InGScreen && GScreenClass::Instance)
 					{
 						button->InGScreen = GScreenClass::Instance->AddButton(button);
 					}
@@ -402,6 +409,9 @@ namespace OriginalSidebar
 		{
 			tab = {};
 		}
+		LastRenderedActiveTab = -1;
+		HasPendingClick = false;
+		PendingTab = -1;
 	}
 
 	void Rebuild()
@@ -464,18 +474,6 @@ namespace OriginalSidebar
 	{
 		return Tabs;
 	}
-
-	bool HasOverride()
-	{
-		for (const TabState& tab : Tabs)
-		{
-			if (tab.Active)
-			{
-				return true;
-			}
-		}
-		return false;
-	}
 }
 
 void OriginalSidebar::SyncSkillTooltip()
@@ -508,10 +506,9 @@ DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 		return 0;
 	}
 	const int activeTab = SidebarClass::Instance->ActiveTabIndex;
-	static int lastActiveTab = -1;
-	if (activeTab != lastActiveTab)
+	if (activeTab != OriginalSidebar::LastRenderedActiveTab)
 	{
-		lastActiveTab = activeTab;
+		OriginalSidebar::LastRenderedActiveTab = activeTab;
 		OriginalSidebar::RefreshLayout();
 	}
 	OriginalSidebar::SyncSkillTooltip();
@@ -560,21 +557,21 @@ DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
 DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)
 {
 	if (!SidebarClass::Instance
-		|| !OriginalSidebar::TabOverrideActive(SidebarClass::Instance->ActiveTabIndex))
+		|| !OriginalSidebar::TabOverrideActive(SidebarClass::Instance->ActiveTabIndex)
+		|| !WWMouseClass::Instance)
 	{
 		return 0;
 	}
-	if (WWMouseClass::Instance)
+
+	Point2D point{};
+	if (!WWMouseClass::Instance->GetCoords(&point))
 	{
-		Point2D point{};
-		if (WWMouseClass::Instance->GetCoords(&point))
-		{
-			const GadgetFlag flags = (GetAsyncKeyState(VK_RBUTTON) & 0x8000)
-				? GadgetFlag::RightPress : GadgetFlag::LeftPress;
-			OriginalSidebar::HandleClickAt(point, flags);
-		}
+		return 0;
 	}
-	return 0x6AAD14;
+
+	const GadgetFlag flags = (GetAsyncKeyState(VK_RBUTTON) & 0x8000)
+		? GadgetFlag::RightPress : GadgetFlag::LeftPress;
+	return OriginalSidebar::HandleClickAt(point, flags) ? 0x6AAD14 : 0;
 }
 
 DEFINE_HOOK(0x6A6FDF, OriginalSidebar_SkipNativeStrip, 0x5)
@@ -586,7 +583,8 @@ DEFINE_HOOK(0x6A6FDF, OriginalSidebar_SkipNativeStrip, 0x5)
 	}
 
 	const int tab = sidebar->ActiveTabIndex;
-	if (!OriginalSidebar::TabOverrideActive(tab))
+	if (tab < 0 || tab >= 4
+		|| !OriginalSidebar::TabOverrideActive(tab))
 	{
 		return 0;
 	}

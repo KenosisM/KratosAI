@@ -34,7 +34,6 @@ namespace OriginalSidebar
 	void Reset();
 	void Rebuild();
 	const std::array<TabState, 4>& GetTabs();
-	bool HasOverride();
 	bool TabOverrideActive(int tab);
 	bool HandleClick();
 	bool HandleClickAt(const Point2D& point, GadgetFlag flags);
