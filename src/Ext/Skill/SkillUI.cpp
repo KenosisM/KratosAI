@@ -240,6 +240,89 @@ namespace
 		}
 		return g_RangeCircleGeometry.Offsets;
 	}
+
+	bool ClipOverlayLine(Point2D& start, Point2D& end, const RectangleStruct& rect)
+	{
+		if (rect.Width <= 0 || rect.Height <= 0)
+		{
+			return false;
+		}
+		const double xmin = rect.X;
+		const double xmax = rect.X + rect.Width - 1;
+		const double ymin = rect.Y;
+		const double ymax = rect.Y + rect.Height - 1;
+		double x0 = start.X;
+		double y0 = start.Y;
+		double x1 = end.X;
+		double y1 = end.Y;
+		double t0 = 0.0;
+		double t1 = 1.0;
+		const double dx = x1 - x0;
+		const double dy = y1 - y0;
+		auto clip = [&](double p, double q) -> bool
+		{
+			if (p == 0.0)
+			{
+				return q >= 0.0;
+			}
+			const double r = q / p;
+			if (p < 0.0)
+			{
+				if (r > t1)
+				{
+					return false;
+				}
+				if (r > t0)
+				{
+					t0 = r;
+				}
+			}
+			else
+			{
+				if (r < t0)
+				{
+					return false;
+				}
+				if (r < t1)
+				{
+					t1 = r;
+				}
+			}
+			return true;
+		};
+		if (!clip(-dx, x0 - xmin) || !clip(dx, xmax - x0)
+			|| !clip(-dy, y0 - ymin) || !clip(dy, ymax - y0))
+		{
+			return false;
+		}
+		start.X = static_cast<int>(std::lround(x0 + t0 * dx));
+		start.Y = static_cast<int>(std::lround(y0 + t0 * dy));
+		end.X = static_cast<int>(std::lround(x0 + t1 * dx));
+		end.Y = static_cast<int>(std::lround(y0 + t1 * dy));
+		return true;
+	}
+
+	BlitterFlags PreviewBlitterFlags(int opacity)
+	{
+		BlitterFlags flags = BlitterFlags::Centered
+			| BlitterFlags::Nonzero | BlitterFlags::MultiPass;
+		switch (opacity)
+		{
+		case 0:
+			break;
+		case 25:
+			flags |= BlitterFlags::TransLucent25;
+			break;
+		case 50:
+			flags |= BlitterFlags::TransLucent50;
+			break;
+		case 75:
+		default:
+			flags |= BlitterFlags::TransLucent75;
+			break;
+		}
+		return flags;
+	}
 }
 
 namespace
@@ -1261,6 +1344,11 @@ static SkillAggregate BuildButtonAggregate(
 		aggregate.Visible = aggregate.Visible || contribution.Visible;
 		aggregate.CanCast = aggregate.CanCast || contribution.CanCast;
 		TechnoClass* contributionUnit = contribution.Unit.Resolve();
+		if (contribution.CanCast && contributionUnit
+			&& contributionUnit->IsOwnedByCurrentPlayer)
+		{
+			aggregate.OwnerCanCast = true;
+		}
 		if (contribution.Visible && contributionUnit
 			&& contributionUnit->IsAlive && !contributionUnit->InLimbo)
 		{
@@ -1482,7 +1570,8 @@ void SkillButton::RefreshAvailability(const std::vector<TechnoClass*>& units)
 	}
 
 	runtime->Aggregate = BuildButtonAggregate(*runtime, this->Button->SkillId);
-	this->CastDisabled = !runtime->Aggregate.CanCast;
+	this->CastDisabled = !runtime->Aggregate.CanCast
+		|| !runtime->Aggregate.OwnerCanCast;
 	runtime->Dirty = false;
 
 	for (const UnitKey& key : oldKeys)
@@ -3045,10 +3134,121 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 	this->ValidatePanelOwnership(panel);
 }
 
+static bool UnitOwnsCommandSet(TechnoClass* unit, const CommandSetData* set)
+{
+	if (!unit || !set)
+	{
+		return false;
+	}
+	auto matches = [&](const std::string& id)
+	{
+		CommandSetData* candidate = CommandSetRegistry::GetOrRegister(id);
+		return candidate && (candidate == set
+			|| (!candidate->ID.empty() && candidate->ID == set->ID));
+	};
+	TechnoTypeExt::TypeData* typeData =
+		GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
+	if (typeData)
+	{
+		for (const std::string& id : typeData->CommandSets)
+		{
+			if (matches(id))
+			{
+				return true;
+			}
+		}
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (status)
+	{
+		for (const std::string& id : status->GetGrantedCommandSets())
+		{
+			if (matches(id))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static bool UnitHasRevealSet(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return false;
+	}
+	auto reveals = [&](const std::string& id)
+	{
+		CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
+		return set && set->RevealToAll;
+	};
+	TechnoTypeExt::TypeData* typeData =
+		GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
+	if (typeData)
+	{
+		for (const std::string& id : typeData->CommandSets)
+		{
+			if (reveals(id))
+			{
+				return true;
+			}
+		}
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	if (status)
+	{
+		for (const std::string& id : status->GetGrantedCommandSets())
+		{
+			if (reveals(id))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 static bool IsPanelUnit(TechnoClass* unit)
 {
 	return unit && unit->IsAlive && !unit->InLimbo
 		&& unit->IsOwnedByCurrentPlayer;
+}
+
+static bool IsLocalPanelUnit(TechnoClass* unit)
+{
+	return unit && unit->IsAlive && !unit->InLimbo
+		&& (unit->IsOwnedByCurrentPlayer || UnitHasRevealSet(unit));
+}
+
+static bool UnitMatchesSet(TechnoClass* unit, const CommandSetData* set)
+{
+	return unit && set && unit->IsAlive && !unit->InLimbo
+		&& (unit->IsOwnedByCurrentPlayer
+			|| (set->RevealToAll && UnitOwnsCommandSet(unit, set)));
+}
+
+static bool UnitMatchesPanelSets(TechnoClass* unit,
+	const std::vector<CommandSetData*>& sets)
+{
+	if (!unit || !unit->IsAlive || unit->InLimbo)
+	{
+		return false;
+	}
+	if (unit->IsOwnedByCurrentPlayer)
+	{
+		return true;
+	}
+	for (CommandSetData* set : sets)
+	{
+		if (set && set->RevealToAll && UnitOwnsCommandSet(unit, set))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 static bool SetHasVisibleContribution(TechnoClass* unit, CommandSetData* set)
@@ -3451,7 +3651,7 @@ std::vector<TechnoClass*> SkillUIManager::PanelUnitsForScope(
 	std::vector<TechnoClass*> units{};
 	for (TechnoClass* unit : scope)
 	{
-		if (!IsPanelUnit(unit))
+		if (!IsLocalPanelUnit(unit))
 		{
 			continue;
 		}
@@ -3643,7 +3843,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	scopedUnits.reserve(units.size());
 	for (TechnoClass* unit : units)
 	{
-		if (!IsPanelUnit(unit))
+		if (!IsLocalPanelUnit(unit) || !UnitMatchesPanelSets(unit, sets))
 		{
 			continue;
 		}
@@ -3701,7 +3901,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	std::vector<SkillStatus*> ownerStatuses{};
 	for (TechnoClass* unit : sourceUnits)
 	{
-		if (!IsPanelUnit(unit))
+		if (!IsLocalPanelUnit(unit) || !UnitMatchesPanelSets(unit, sets))
 		{
 			continue;
 		}
@@ -3757,7 +3957,9 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			}
 			for (SkillStatus* ownerStatus : ownerStatuses)
 			{
-				if (ownerStatus && ownerStatus->HasSkill(button->SkillId)
+				if (ownerStatus && ownerStatus->pTechno
+					&& UnitMatchesSet(ownerStatus->pTechno, collector)
+					&& ownerStatus->HasSkill(button->SkillId)
 					&& IsCommandButtonVisible(button, ownerStatus, true))
 				{
 					collected.push_back(PanelSlotEntry{
@@ -3791,11 +3993,18 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	{
 		for (const ButtonPreset& entry : preset->Buttons)
 		{
+			CommandSetData* set = const_cast<CommandSetData*>(
+				entry.Set ? entry.Set : base);
 			CommandButtonData* button = entry.Button;
 			if (!button && !entry.ChoiceIds.empty())
 			{
 				for (SkillStatus* ownerStatus : ownerStatuses)
 				{
+					if (!ownerStatus || !ownerStatus->pTechno
+						|| !UnitMatchesSet(ownerStatus->pTechno, set))
+					{
+						continue;
+					}
 					button = PickSlotButton(entry.ChoiceIds, ownerStatus, true);
 					if (button)
 					{
@@ -3816,7 +4025,9 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			bool visible = false;
 			for (SkillStatus* ownerStatus : ownerStatuses)
 			{
-				if (IsCommandButtonVisible(button, ownerStatus, true))
+				if (ownerStatus && ownerStatus->pTechno
+					&& UnitMatchesSet(ownerStatus->pTechno, set)
+					&& IsCommandButtonVisible(button, ownerStatus, true))
 				{
 					visible = true;
 					break;
@@ -3824,8 +4035,6 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			}
 			if (visible && slot < this->MaxSlots)
 			{
-				CommandSetData* set = const_cast<CommandSetData*>(
-					entry.Set ? entry.Set : base);
 				entries.push_back(PanelSlotEntry{ button, set, entry.Slot });
 			}
 		}
@@ -3844,6 +4053,11 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 				{
 					for (SkillStatus* ownerStatus : ownerStatuses)
 					{
+						if (!ownerStatus || !ownerStatus->pTechno
+							|| !UnitMatchesSet(ownerStatus->pTechno, set))
+						{
+							continue;
+						}
 						CommandButtonData* button = PickSlotButton(ids, ownerStatus, true);
 						if (button)
 						{
@@ -3864,6 +4078,11 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 					}
 					for (SkillStatus* ownerStatus : ownerStatuses)
 					{
+						if (!ownerStatus || !ownerStatus->pTechno
+							|| !UnitMatchesSet(ownerStatus->pTechno, set))
+						{
+							continue;
+						}
 						if (IsCommandButtonVisible(button, ownerStatus, true))
 						{
 							add(set, button);
@@ -4111,7 +4330,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		{
 			for (TechnoClass* unit : castUnits)
 			{
-				if (!IsPanelUnit(unit))
+				if (!UnitMatchesSet(unit, entry.Set ? entry.Set : baseSet))
 				{
 					continue;
 				}
@@ -4766,7 +4985,7 @@ void SkillUIManager::RemoveUnitFromGroupScope(TechnoClass* unit, bool global)
 
 void SkillUIManager::AddLocalUnit(TechnoClass* unit)
 {
-	if (IsPanelUnit(unit))
+	if (IsLocalPanelUnit(unit))
 	{
 		this->CollectGroupsForUnits({ unit }, false);
 	}
@@ -4822,7 +5041,7 @@ void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit)
 	{
 		return;
 	}
-	if (!IsPanelUnit(unit))
+	if (!IsLocalPanelUnit(unit))
 	{
 		this->RemoveLocalUnit(unit);
 		this->Invalidate(SkillInvalidateReason::LocalGroups);
@@ -4847,7 +5066,7 @@ bool SkillUIManager::CollectGroupsForUnits(
 	};
 	for (TechnoClass* unit : units)
 	{
-		if (!IsPanelUnit(unit))
+		if (global ? !IsPanelUnit(unit) : !IsLocalPanelUnit(unit))
 		{
 			continue;
 		}
@@ -4859,6 +5078,10 @@ bool SkillUIManager::CollectGroupsForUnits(
 			{
 				CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
 				if (!set || set->IsGlobal != global || !acceptGroup(set))
+				{
+					continue;
+				}
+				if (!UnitMatchesSet(unit, set))
 				{
 					continue;
 				}
@@ -4891,6 +5114,10 @@ bool SkillUIManager::CollectGroupsForUnits(
 		{
 			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
 			if (!set || set->IsGlobal != global || !acceptGroup(set))
+			{
+				continue;
+			}
+			if (!UnitMatchesSet(unit, set))
 			{
 				continue;
 			}
@@ -4969,7 +5196,7 @@ void SkillUIManager::RebuildGroupsForUnits(
 			}
 			for (TechnoClass* unit : ResolveUnitKeys(entry.Units))
 			{
-				if (IsPanelUnit(unit))
+				if (UnitMatchesSet(unit, set))
 				{
 					this->AddUnitToGroup(*group, unit);
 				}
@@ -5020,7 +5247,8 @@ void SkillUIManager::RefreshDirtyButtons()
 			}
 			runtime->Aggregate = BuildButtonAggregate(
 				*runtime, button->Button->SkillId);
-			button->CastDisabled = !runtime->Aggregate.CanCast;
+			button->CastDisabled = !runtime->Aggregate.CanCast
+				|| !runtime->Aggregate.OwnerCanCast;
 			runtime->Dirty = false;
 		}
 	}
@@ -6085,8 +6313,15 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 	{
 		return;
 	}
-	const std::vector<TechnoClass*> buttonUnits = this->ButtonUnits(button);
+	std::vector<TechnoClass*> buttonUnits = this->ButtonUnits(button);
 	const bool castButton = button->Button->Action == CommandAction::CastSkill;
+	if (castButton)
+	{
+		buttonUnits.erase(
+			std::remove_if(buttonUnits.begin(), buttonUnits.end(),
+				[](TechnoClass* unit) { return !IsPanelUnit(unit); }),
+			buttonUnits.end());
+	}
 	if (castButton && buttonUnits.empty())
 	{
 		return;
@@ -6353,6 +6588,19 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 	{
 		return;
 	}
+	std::vector<TechnoClass*> ownerUnits{};
+	ownerUnits.reserve(buttonUnits.size());
+	for (TechnoClass* unit : buttonUnits)
+	{
+		if (IsPanelUnit(unit))
+		{
+			ownerUnits.push_back(unit);
+		}
+	}
+	if (ownerUnits.empty())
+	{
+		return;
+	}
 	const SkillTypeData* skill = SkillTypeRegistry::Get(button->Button->SkillId);
 	if (skill && IsProductionSkill(skill))
 	{
@@ -6371,7 +6619,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			}
 		};
 
-		for (TechnoClass* unit : buttonUnits)
+		for (TechnoClass* unit : ownerUnits)
 		{
 			collect(unit);
 		}
@@ -6501,7 +6749,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 		}
 	};
 
-	for (TechnoClass* unit : buttonUnits)
+	for (TechnoClass* unit : ownerUnits)
 	{
 		collect(unit);
 	}
@@ -7203,7 +7451,7 @@ void SkillUIManager::ProcessTargetingInput()
 			return;
 		}
 
-		if (data && !data->SpawnType.empty())
+		if (data)
 		{
 			bool spawnTargetValid = false;
 			for (TechnoClass* unit : casters)
@@ -7212,7 +7460,7 @@ void SkillUIManager::ProcessTargetingInput()
 					unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
 				SkillStatus* status =
 					ext ? ext->GetScript<SkillStatus>() : nullptr;
-				if (status && status->CanSpawnAt(data, cell))
+				if (status && status->CanSpawnAt(data, cell, true))
 				{
 					spawnTargetValid = true;
 					break;
@@ -7553,30 +7801,61 @@ void SkillUIManager::DrawPlacementPreview()
 	{
 		return;
 	}
-	const std::string& buildingType = ResolveProductionBuildingType(data);
+	TechnoClass* placementCaster = nullptr;
+	for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
+	{
+		if (unit)
+		{
+			placementCaster = unit;
+			break;
+		}
+	}
+	if (!placementCaster)
+	{
+		placementCaster = this->ActivePanelFocus();
+	}
+	BuildingTypeClass* placementBuilding =
+		ResolveSkillPlacementBuildingType(data, placementCaster);
+	const SkillStageData* previewBuildingStage =
+		ResolveSkillPreviewBuildingStage(data);
+	std::string buildingType;
+	if (placementBuilding)
+	{
+		buildingType = placementBuilding->ID;
+	}
+	else
+	{
+		buildingType = ResolveProductionBuildingType(data);
+	}
 	const SkillStageData* previewStage = nullptr;
-	if (!data->Cast.PreviewSHP.empty() || !data->Cast.PreviewShards.empty())
+	if (!previewBuildingStage)
 	{
-		previewStage = &data->Cast;
+		if (!data->Cast.PreviewSHP.empty() || !data->Cast.PreviewShards.empty())
+		{
+			previewStage = &data->Cast;
+		}
+		else if (!data->Channel.PreviewSHP.empty() || !data->Channel.PreviewShards.empty())
+		{
+			previewStage = &data->Channel;
+		}
+		else if (!data->Windup.PreviewSHP.empty() || !data->Windup.PreviewShards.empty())
+		{
+			previewStage = &data->Windup;
+		}
 	}
-	else if (!data->Channel.PreviewSHP.empty() || !data->Channel.PreviewShards.empty())
-	{
-		previewStage = &data->Channel;
-	}
-	else if (!data->Windup.PreviewSHP.empty() || !data->Windup.PreviewShards.empty())
-	{
-		previewStage = &data->Windup;
-	}
+	const FoundationTerrainMode previewTerrainMode = ResolveSkillPreviewTerrainMode(data);
 	if (buildingType.empty() && !previewStage)
 	{
 		return;
 	}
-	if (!this->PlacementMode && data->SpawnType.empty() && !previewStage)
+	if (!this->PlacementMode && data->SpawnType.empty() && !previewStage
+		&& buildingType.empty())
 	{
 		return;
 	}
 	TechnoTypeClass* previewType = TechnoTypeClass::Find(buildingType.c_str());
-	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
+	BuildingTypeClass* type = placementBuilding
+		? placementBuilding : BuildingTypeClass::Find(buildingType.c_str());
 	bool customDrawn = false;
 	if (previewStage)
 	{
@@ -7669,7 +7948,7 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			DrawFoundationBlockers(type, placementOrigin, owner, tactical,
 				DSurface::Temp, pCell->GetCellCoords().Z,
-				previewStage->SpawnOnTerrains);
+				previewTerrainMode);
 		}
 
 		static const SHPStruct* animImage = nullptr;
@@ -7726,8 +8005,7 @@ void SkillUIManager::DrawPlacementPreview()
 			return;
 		}
 
-		const BlitterFlags flags = BlitterFlags::TransLucent75
-			| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
+		const BlitterFlags flags = PreviewBlitterFlags(previewStage->PreviewSHPOpacity);
 		RectangleStruct rect = DSurface::Temp->GetRect();
 		rect.Height -= 32;
 
@@ -7818,8 +8096,8 @@ void SkillUIManager::DrawPlacementPreview()
 			return;
 		}
 		int frame = 0;
-		const BlitterFlags flags = BlitterFlags::TransLucent75
-			| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
+		const BlitterFlags flags = PreviewBlitterFlags(
+			data ? data->Cast.PreviewSHPOpacity : 75);
 		RectangleStruct rect = DSurface::Temp->GetRect();
 		rect.Height -= 32;
 		Point2D point = tactical->CoordsToClient(
@@ -7878,7 +8156,7 @@ void SkillUIManager::DrawPlacementPreview()
 		const CellStruct origin = PlacementManager::GetBuildingAnchor(type, cell);
 		DrawFoundationBlockers(type, origin, owner, tactical,
 			DSurface::Temp, pCell->GetCellCoords().Z,
-			data ? data->Cast.SpawnOnTerrains : FoundationTerrainMode::Default);
+			previewTerrainMode);
 
 SHPStruct* image = GetSkillBuildupImage(type);
 	int frame = 0;
@@ -7895,8 +8173,10 @@ SHPStruct* image = GetSkillBuildupImage(type);
 		return;
 	}
 
-	const BlitterFlags flags = BlitterFlags::TransLucent75
-		| BlitterFlags::Centered | BlitterFlags::Nonzero | BlitterFlags::MultiPass;
+	const int buildingOpacity = previewBuildingStage
+		? previewBuildingStage->PreviewBuildingOpacity
+		: (data ? data->Cast.PreviewBuildingOpacity : 75);
+	const BlitterFlags flags = PreviewBlitterFlags(buildingOpacity);
 	RectangleStruct rect = DSurface::Temp->GetRect();
 	rect.Height -= 32;
 	Point2D point = tactical->CoordsToClient(
@@ -8046,6 +8326,18 @@ void SkillUIManager::DrawRangeCircles()
 	{
 		return;
 	}
+	RectangleStruct clipRect = surface->GetRect();
+	clipRect.Height -= 34;
+
+	auto drawClippedLine = [&](const Point2D& from, const Point2D& to, COLORREF color)
+	{
+		Point2D a = from;
+		Point2D b = to;
+		if (ClipOverlayLine(a, b, clipRect))
+		{
+			surface->DrawLine(&a, &b, color);
+		}
+	};
 
 	const int fullSegments = 96;
 	auto drawArc = [&](const CoordStruct& center, int radius, double from, double to, COLORREF color)
@@ -8071,7 +8363,7 @@ void SkillUIManager::DrawRangeCircles()
 			{
 				if (hasPrevious)
 				{
-					surface->DrawLine(&previous, &screen, color);
+					drawClippedLine(previous, screen, color);
 				}
 				previous = screen;
 				hasPrevious = true;
@@ -8098,7 +8390,7 @@ void SkillUIManager::DrawRangeCircles()
 			{
 				if (hasPrevious)
 				{
-					surface->DrawLine(&previous, &screen, color);
+					drawClippedLine(previous, screen, color);
 				}
 				previous = screen;
 				hasPrevious = true;

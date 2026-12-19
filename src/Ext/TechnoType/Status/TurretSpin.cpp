@@ -19,20 +19,34 @@ void TechnoStatus::OnUpdate_TurretSpin()
 	}
 
 	TurretSpinData* pData = nullptr;
-	aem->ForeachChild([&pData](Component* c) {
+	bool freeze = false;
+	aem->ForeachChild([&pData, &freeze](Component* c) {
 		auto ae = dynamic_cast<AttachEffectScript*>(c);
 		if (ae && ae->IsAlive() && !ae->IsPaused() && ae->AEData.TurretSpin.Enable)
 		{
 			pData = &ae->AEData.TurretSpin;
+			freeze = freeze || ae->AEData.TurretSpin.Freeze;
 		}
 	});
 	if (!pData)
 	{
 		_turretSpinActive = false;
+		_turretSpinFrozen = false;
 		return;
 	}
 	// 激活标志供 Rotation_AI 的 hook 读取：跳过引擎对炮塔朝向的瞄准/回正覆写
 	_turretSpinActive = true;
+	if (freeze)
+	{
+		if (!_turretSpinFrozen)
+		{
+			_turretSpinFrozenDir = pTechno->SecondaryFacing.Current();
+			_turretSpinFrozen = true;
+		}
+		pTechno->SecondaryFacing.SetCurrent(_turretSpinFrozenDir);
+		return;
+	}
+	_turretSpinFrozen = false;
 
 	int speed = pData->Speed;
 	int period = pData->SweepPeriod;

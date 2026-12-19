@@ -13,15 +13,31 @@ void TechnoStatus::OnUpdate_BodySpin()
 		return;
 
 	BodySpinData* pData = nullptr;
-	aem->ForeachChild([&pData](Component* c) {
+	bool freeze = false;
+	aem->ForeachChild([&pData, &freeze](Component* c) {
 		auto ae = dynamic_cast<AttachEffectScript*>(c);
 		if (ae && ae->IsAlive() && !ae->IsPaused() && ae->AEData.BodySpin.Enable)
 		{
 			pData = &ae->AEData.BodySpin;
+			freeze = freeze || ae->AEData.BodySpin.Freeze;
 		}
 	});
 	if (!pData)
+	{
+		_bodySpinFrozen = false;
 		return;
+	}
+	if (freeze)
+	{
+		if (!_bodySpinFrozen)
+		{
+			_bodySpinFrozenDir = pTechno->PrimaryFacing.Current();
+			_bodySpinFrozen = true;
+		}
+		pTechno->PrimaryFacing.SetCurrent(_bodySpinFrozenDir);
+		return;
+	}
+	_bodySpinFrozen = false;
 
 	int speed = pData->Speed;
 	int period = pData->SweepPeriod;

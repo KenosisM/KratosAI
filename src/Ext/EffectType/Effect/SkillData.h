@@ -61,6 +61,8 @@ public:
 	std::vector<std::string> Removes{};
 	std::vector<std::string> GrantTechs{};
 	std::vector<std::string> RemoveTechs{};
+	std::vector<int> GrantTechStacks{};
+	std::vector<int> RemoveTechStacks{};
 	std::vector<std::string> KillChannelingSkills{};
 	std::vector<std::string> KillChannelingMarks{};
 	std::vector<std::string> KillAffectTypes{};
@@ -97,6 +99,8 @@ public:
 		KillAll = reader->Get<bool>(title + "KillChanneling.KillAll", false);
 		GrantTechs = reader->GetList<std::string>(title + "GrantTech", std::vector<std::string>{});
 		RemoveTechs = reader->GetList<std::string>(title + "RemoveTech", std::vector<std::string>{});
+		GrantTechStacks = reader->GetList<int>(title + "GrantTechStacks", std::vector<int>{});
+		RemoveTechStacks = reader->GetList<int>(title + "RemoveTechStacks", std::vector<int>{});
 		for (std::string& skill : Grants) trim(skill);
 		for (std::string& set : CommandSetGrants) trim(set);
 		for (std::string& skill : Removes) trim(skill);
@@ -111,7 +115,8 @@ public:
 			|| !KillChannelingSkills.empty() || !KillChannelingMarks.empty()
 			|| !KillAffectTypes.empty() || !KillNotAffectTypes.empty()
 			|| !KillAffectMarks.empty() || !KillNotAffectMarks.empty() || KillAll
-			|| !GrantTechs.empty() || !RemoveTechs.empty();
+			|| !GrantTechs.empty() || !RemoveTechs.empty()
+			|| !GrantTechStacks.empty() || !RemoveTechStacks.empty();
 	}
 
 	static std::vector<SkillValueOp> ReadValueOps(INIBufferReader* reader, const std::string& base)
@@ -202,6 +207,8 @@ public:
 			.Process(this->KillAll)
 			.Process(this->GrantTechs)
 			.Process(this->RemoveTechs)
+			.Process(this->GrantTechStacks)
+			.Process(this->RemoveTechStacks)
 			.Success();
 	}
 

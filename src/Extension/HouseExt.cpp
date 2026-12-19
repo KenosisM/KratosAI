@@ -1,5 +1,16 @@
-﻿#include "HouseExt.h"
+#include "HouseExt.h"
 #include <Ext/Skill/SkillUI.h>
+#include <Ext/Helper/StringEx.h>
+
+namespace
+{
+	std::string CanonicalTechName(const std::string& tech)
+	{
+		std::string key = tech;
+		trim(key);
+		return uppercase(key);
+	}
+}
 
 void HouseExt::AddGlobalScripts(std::list<std::string>& globalScripts, ExtData* ext)
 {
@@ -32,31 +43,57 @@ HouseTech* HouseTech::Get(HouseClass* house)
 	return tech;
 }
 
-bool HouseTech::HasTech(const std::string& tech) const
+int HouseTech::GetTechStack(const std::string& tech) const
 {
-	return std::find(this->Techs.begin(), this->Techs.end(), tech) != this->Techs.end();
+	const std::string key = CanonicalTechName(tech);
+	if (key.empty())
+	{
+		return 0;
+	}
+	const auto it = this->TechStacks.find(key);
+	return it == this->TechStacks.end() ? 0 : it->second;
 }
 
-void HouseTech::Grant(const std::string& tech)
+bool HouseTech::HasTech(const std::string& tech) const
 {
-	if (!tech.empty() && !this->HasTech(tech))
+	return this->GetTechStack(tech) > 0;
+}
+
+void HouseTech::Grant(const std::string& tech, int amount)
+{
+	const std::string key = CanonicalTechName(tech);
+	if (!key.empty() && amount > 0)
 	{
-		this->Techs.push_back(tech);
+		const int stack = (this->TechStacks[key] += amount);
 		SkillUIManager::NotifyHouseTechChanged(this->Owner);
-		Debug::Log("[HouseTech] grant [%s] house=%p total=%d\n",
-			tech.c_str(), this->Owner, static_cast<int>(this->Techs.size()));
+		Debug::Log("[HouseTech] grant [%s] amount=%d stack=%d house=%p\n",
+			key.c_str(), amount, stack, this->Owner);
 	}
 }
 
-void HouseTech::Revoke(const std::string& tech)
+void HouseTech::Revoke(const std::string& tech, int amount)
 {
-	const auto it = std::find(this->Techs.begin(), this->Techs.end(), tech);
-	if (it != this->Techs.end())
+	const std::string key = CanonicalTechName(tech);
+	if (key.empty() || amount <= 0)
 	{
-		this->Techs.erase(it);
+		return;
+	}
+	const auto it = this->TechStacks.find(key);
+	if (it != this->TechStacks.end())
+	{
+		it->second -= amount;
+		const int stack = it->second > 0 ? it->second : 0;
+		if (stack > 0)
+		{
+			it->second = stack;
+		}
+		else
+		{
+			this->TechStacks.erase(it);
+		}
 		SkillUIManager::NotifyHouseTechChanged(this->Owner);
-		Debug::Log("[HouseTech] revoke [%s] house=%p total=%d\n",
-			tech.c_str(), this->Owner, static_cast<int>(this->Techs.size()));
+		Debug::Log("[HouseTech] revoke [%s] amount=%d stack=%d house=%p\n",
+			key.c_str(), amount, stack, this->Owner);
 	}
 }
 

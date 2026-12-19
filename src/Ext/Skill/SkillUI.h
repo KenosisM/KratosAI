@@ -46,6 +46,7 @@ struct SkillAggregate
 {
 	bool Visible = false;
 	bool CanCast = false;
+	bool OwnerCanCast = false;
 	int TotalCharges = 0;
 	int TotalOrders = 0;
 	int TotalActive = 0;

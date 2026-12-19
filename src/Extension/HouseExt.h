@@ -1,4 +1,9 @@
-﻿#pragma once
+#pragma once
+
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
 
 #include <HouseClass.h>
 
@@ -13,39 +18,55 @@ public:
 	DECLARE_COMPONENT(HouseTech, Component);
 
 	HouseClass* Owner = nullptr;
-	std::vector<std::string> Techs{};
+	std::map<std::string, int> TechStacks{};
 
 	static HouseTech* Get(HouseClass* house);
+	int GetTechStack(const std::string& tech) const;
 	bool HasTech(const std::string& tech) const;
-	void Grant(const std::string& tech);
-	void Revoke(const std::string& tech);
+	void Grant(const std::string& tech, int amount = 1);
+	void Revoke(const std::string& tech, int amount = 1);
 
 	virtual void Clean() override
 	{
 		Component::Clean();
 		Owner = nullptr;
-		Techs.clear();
+		TechStacks.clear();
 	}
 
 #pragma region save/load
-	template <typename T>
-	bool Serialize(T& stream)
-	{
-		return stream
-			.Process(this->Techs)
-			.Success();
-	}
-
 	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
 	{
 		Component::Load(stream, registerForChange);
-		return this->Serialize(stream);
+		std::vector<std::string> names{};
+		std::vector<int> counts{};
+		stream.Process(names).Process(counts);
+		if (!stream.Success())
+		{
+			return false;
+		}
+		this->TechStacks.clear();
+		const size_t count = std::min(names.size(), counts.size());
+		for (size_t i = 0; i < count; ++i)
+		{
+			this->TechStacks[names[i]] = counts[i];
+		}
+		return true;
 	}
 
 	virtual bool Save(ExStreamWriter& stream) const override
 	{
 		Component::Save(stream);
-		return const_cast<HouseTech*>(this)->Serialize(stream);
+		std::vector<std::string> names{};
+		std::vector<int> counts{};
+		names.reserve(this->TechStacks.size());
+		counts.reserve(this->TechStacks.size());
+		for (const auto& [name, count] : this->TechStacks)
+		{
+			names.push_back(name);
+			counts.push_back(count);
+		}
+		stream.Process(names).Process(counts);
+		return stream.Success();
 	}
 #pragma endregion
 };

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <GeneralStructures.h>
 
@@ -6,6 +6,7 @@
 
 #include <Ext/Helper/CastEx.h>
 #include <Ext/Helper/SurfaceEx.h>
+#include <Utilities/GeneralUtils.h>
 
 enum class PrintTextAlign : int
 {
@@ -119,7 +120,8 @@ public:
 		Align = reader->Get(title + "Align", Align);
 
 		UseSHP = reader->Get(title + "UseSHP", UseSHP);
-		SHPFileName = reader->Get(title + "SHP", SHPFileName);
+		SHPFileName = GeneralUtils::EnsureExtension(
+			reader->Get(title + "SHP", SHPFileName), ".shp");
 		ZeroFrameIndex = reader->Get(title + "ZeroFrameIndex", ZeroFrameIndex);
 		MaxFrameIndex = reader->Get(title + "MaxFrameIndex", MaxFrameIndex);
 		ImageSize = reader->Get(title + "ImageSize", ImageSize);
@@ -127,15 +129,20 @@ public:
 
 		NoNumbers = reader->Get(title + "NoNumbers", NoNumbers);
 		// long text
-		HitSHP = reader->Get(title + "HIT.SHP", HitSHP);
+		HitSHP = GeneralUtils::EnsureExtension(
+			reader->Get(title + "HIT.SHP", HitSHP), ".shp");
 		HitIndex = reader->Get(title + "HIT.Index", HitIndex);
-		MissSHP = reader->Get(title + "MISS.SHP", MissSHP);
+		MissSHP = GeneralUtils::EnsureExtension(
+			reader->Get(title + "MISS.SHP", MissSHP), ".shp");
 		MissIndex = reader->Get(title + "MISS.Index", MissIndex);
-		CritSHP = reader->Get(title + "CRIT.SHP", CritSHP);
+		CritSHP = GeneralUtils::EnsureExtension(
+			reader->Get(title + "CRIT.SHP", CritSHP), ".shp");
 		CritIndex = reader->Get(title + "CRIT.Index", CritIndex);
-		GlancingSHP = reader->Get(title + "GLANCING.SHP", GlancingSHP);
+		GlancingSHP = GeneralUtils::EnsureExtension(
+			reader->Get(title + "GLANCING.SHP", GlancingSHP), ".shp");
 		GlancingIndex = reader->Get(title + "GLANCING.Index", GlancingIndex);
-		BlockSHP = reader->Get(title + "BLOCK.SHP", BlockSHP);
+		BlockSHP = GeneralUtils::EnsureExtension(
+			reader->Get(title + "BLOCK.SHP", BlockSHP), ".shp");
 		BlockIndex = reader->Get(title + "BLOCK.Index", BlockIndex);
 	}
 

@@ -5,6 +5,7 @@
 #include <Common/INI/INI.h>
 #include <Ext/Helper/StringEx.h>
 #include <Utilities/Debug.h>
+#include <Utilities/GeneralUtils.h>
 
 namespace
 {
@@ -163,7 +164,8 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 			&& !linked->GetUnparsed("UI.Layout", probe)
 			&& !linked->GetUnparsed("UI.Collect", probe)
 			&& !linked->GetUnparsed("UI.CollectTags", probe)
-			&& !linked->GetUnparsed("UI.OverrideOriginal", probe)))
+			&& !linked->GetUnparsed("UI.OverrideOriginal", probe)
+			&& !linked->GetUnparsed("UI.RevealToAll", probe)))
 	{
 		return nullptr;
 	}
@@ -171,6 +173,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	CommandSetData data{};
 	data.ID = section;
 	data.IsGlobal = reader->Get("UI.IsGlobal", false);
+	data.RevealToAll = reader->Get("UI.RevealToAll", false);
 	data.Collector = reader->Get("UI.Collect", false);
 	data.CollectTags = reader->GetList<std::string>("UI.CollectTags", {});
 	data.OverrideOriginal = reader->Get("UI.OverrideOriginal", false);
@@ -190,10 +193,14 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.ButtonWidth = ReadInt(reader, "ButtonWidth", data.ButtonWidth);
 	data.ButtonHeight = ReadInt(reader, "ButtonHeight", data.ButtonHeight);
 	data.Spacing = ReadInt(reader, "Spacing", data.Spacing);
-	data.Background = ReadString(reader, "Background", "");
-	data.Palette = ReadString(reader, "Palette", "");
-	data.Cloak = ReadString(reader, "Cloak", "gclock2.shp");
-	data.Darken = ReadString(reader, "Darken", "darken.shp");
+	data.Background = GeneralUtils::EnsureExtension(
+		ReadString(reader, "Background", ""), ".shp");
+	data.Palette = GeneralUtils::EnsureExtension(
+		ReadString(reader, "Palette", ""), ".pal");
+	data.Cloak = GeneralUtils::EnsureExtension(
+		ReadString(reader, "Cloak", "gclock2.shp"), ".shp");
+	data.Darken = GeneralUtils::EnsureExtension(
+		ReadString(reader, "Darken", "darken.shp"), ".shp");
 	const std::string groupText = ReadString(reader, "Group", "");
 	data.GroupSection = groupText;
 	const std::string rawGroup = uppercase(groupText);
@@ -358,9 +365,9 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.CommandSet = ReadString(reader, "CommandSet", "");
 	data.Tags = reader->GetList<std::string>("UI.Tags", {});
 	data.CollectPriority = ReadInt(reader, "CollectPriority", 0);
-	data.Icon = ReadString(reader, "Icon", "");
+	data.Icon = GeneralUtils::EnsureExtension(ReadString(reader, "Icon", ""), ".shp");
 	data.IconFrame = ReadInt(reader, "IconFrame", 0);
-	data.IconPCX = ReadString(reader, "IconPCX", "");
+	data.IconPCX = GeneralUtils::EnsureExtension(ReadString(reader, "IconPCX", ""), ".pcx");
 	data.UIName = ReadString(reader, "UIName", "");
 	data.Text = ReadString(reader, "Text", "");
 	data.Description = ReadString(reader, "Description", "");

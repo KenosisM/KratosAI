@@ -433,7 +433,7 @@ void SkillStatus::OnUpdate()
 		++this->ActionElapsed;
 	}
 
-	if (this->Pending.Active && this->Pending.Channel.Timer > 0)
+	if (this->Pending.Active && this->IsChanneling(this->Pending.SkillId))
 	{
 		this->LockChannel();
 	}
@@ -489,7 +489,12 @@ SkillRuntime SkillStatus::MakeRuntime(const SkillTypeData* data, int order) cons
 	runtime.SkillId = data->Id;
 	runtime.Order = order;
 	runtime.Cooldown = std::max(0, data->InitialCooldown);
-	runtime.AutoCastEnabled = data->AutoCast && data->AutoCastDefaultEnabled;
+	TechnoClass* techno = const_cast<SkillStatus*>(this)->pTechno;
+	const bool aiAutoCast = data->AutoCastForAI
+		&& techno && techno->Owner
+		&& !techno->Owner->IsControlledByHuman();
+	runtime.AutoCastEnabled = aiAutoCast
+		|| (data->AutoCast && data->AutoCastDefaultEnabled);
 	if (data->MaxCharges > 0)
 	{
 		runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
@@ -512,6 +517,10 @@ SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
 	}
 	auto inserted = this->Runtimes.emplace(
 		data->Id, this->MakeRuntime(data, static_cast<int>(this->Runtimes.size())));
+	if (inserted.second && inserted.first->second.AutoCastEnabled)
+	{
+		++this->AutoCastEnabledCount;
+	}
 	return &inserted.first->second;
 }
 
@@ -852,7 +861,11 @@ void SkillStatus::ProcessAutoCast()
 			continue;
 		}
 
-		const int range = data->AutoCastRange != 0 ? data->AutoCastRange : data->Range;
+		const bool aiAutoCast = data->AutoCastForAI
+			&& this->pTechno && this->pTechno->Owner
+			&& !this->pTechno->Owner->IsControlledByHuman();
+		const int range = aiAutoCast ? data->Range
+			: (data->AutoCastRange != 0 ? data->AutoCastRange : data->Range);
 		if (range == 0)
 		{
 			continue;
@@ -3859,11 +3872,11 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 	}
 
 	const int rank = static_cast<int>(this->pTechno->Veterancy.GetRemainingLevel());
-	std::vector<std::string> techs{};
-	if (HouseTech* tech = HouseTech::Get(house))
+	HouseTech* houseTech = HouseTech::Get(house);
+	auto techStack = [&](const std::string& name) -> int
 	{
-		techs = tech->Techs;
-	}
+		return houseTech ? houseTech->GetTechStack(name) : 0;
+	};
 
 	auto countOwned = [&](TechnoTypeClass* type) -> int
 	{
@@ -3933,8 +3946,28 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 			return false;
 		}
 		bool result = false;
-		if (!cond.WithTechs.empty()) result = result || AllPresent(cond.WithTechs, techs);
-		if (!cond.WithoutTechs.empty()) result = result || NonePresent(cond.WithoutTechs, techs);
+		if (!cond.WithTechs.empty())
+		{
+			bool all = true;
+			for (size_t i = 0; i < cond.WithTechs.size(); ++i)
+			{
+				const int threshold = i < cond.WithTechStacks.size()
+					? std::max(1, cond.WithTechStacks[i]) : 1;
+				all = all && techStack(cond.WithTechs[i]) >= threshold;
+			}
+			result = result || all;
+		}
+		if (!cond.WithoutTechs.empty())
+		{
+			bool none = true;
+			for (size_t i = 0; i < cond.WithoutTechs.size(); ++i)
+			{
+				const int threshold = i < cond.WithoutTechStacks.size()
+					? std::max(1, cond.WithoutTechStacks[i]) : 1;
+				none = none && techStack(cond.WithoutTechs[i]) < threshold;
+			}
+			result = result || none;
+		}
 		if (!cond.WithPrerequisites.empty()) result = result || prereq(cond.WithPrerequisites, true);
 		if (!cond.WithoutPrerequisites.empty()) result = result || prereq(cond.WithoutPrerequisites, false);
 				if (!cond.WithOwnedTypeCounts.empty())
@@ -3966,6 +3999,7 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 
 	const bool hideMatch = matches(data->HideConditions);
 	const bool disableMatch = matches(data->DisableConditions);
+	const bool enableMatch = matches(data->EnableConditions);
 	if (hideMatch)
 	{
 		return SkillAvailability::Hide;
@@ -3973,6 +4007,10 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 	if (disableMatch)
 	{
 		return SkillAvailability::Disable;
+	}
+	if (enableMatch)
+	{
+		return SkillAvailability::Available;
 	}
 	return data->DefaultAvailability;
 }
@@ -4396,14 +4434,24 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 }
 
 
-bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
+bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell,
+	bool previewTerrain)
 {
-	if (!data || data->SpawnType.empty())
+	if (!data)
 	{
 		return true;
 	}
 
-	TechnoTypeClass* type = TechnoTypeClass::Find(data->SpawnType.c_str());
+	BuildingTypeClass* placementBuildingType =
+		ResolveSkillPlacementBuildingType(data, this->pTechno);
+	if (!placementBuildingType && data->SpawnType.empty())
+	{
+		return true;
+	}
+
+	TechnoTypeClass* type = placementBuildingType
+		? static_cast<TechnoTypeClass*>(placementBuildingType)
+		: TechnoTypeClass::Find(data->SpawnType.c_str());
 	if (!type)
 	{
 		return false;
@@ -4414,6 +4462,9 @@ bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
 	if (type->WhatAmI() == AbstractType::BuildingType)
 	{
 		BuildingTypeClass* buildingType = static_cast<BuildingTypeClass*>(type);
+		const FoundationTerrainMode terrainMode = previewTerrain
+			? ResolveSkillPreviewTerrainMode(data)
+			: data->Cast.SpawnOnTerrains;
 		placementCell = PlacementManager::GetBuildingAnchor(buildingType, cell);
 		pCell = MapClass::Instance->TryGetCellAt(placementCell);
 		if (!pCell)
@@ -4423,7 +4474,7 @@ bool SkillStatus::CanSpawnAt(const SkillTypeData* data, const CellStruct& cell)
 		FoundationPreview preview{};
 		if (!PlacementManager::PreviewFoundation(buildingType,
 			pCell->GetCoordsWithBridge(), nullptr, preview,
-			data->Cast.SpawnOnTerrains))
+			terrainMode))
 		{
 			return false;
 		}
@@ -4616,24 +4667,24 @@ void SkillStatus::ApplyRemoveEffectsEnd(const SkillStageData& stage)
 	}
 }
 
-bool SkillStatus::GrantTech(const std::string& tech)
+bool SkillStatus::GrantTech(const std::string& tech, int amount)
 {
-	if (!this->pTechno || !this->pTechno->Owner || tech.empty())
+	if (!this->pTechno || !this->pTechno->Owner || tech.empty() || amount <= 0)
 	{
 		return false;
 	}
 	HouseTech* houseTech = HouseTech::Get(this->pTechno->Owner);
-	if (!houseTech || houseTech->HasTech(tech))
+	if (!houseTech)
 	{
 		return false;
 	}
-	houseTech->Grant(tech);
+	houseTech->Grant(tech, amount);
 	return true;
 }
 
-bool SkillStatus::RevokeTech(const std::string& tech)
+bool SkillStatus::RevokeTech(const std::string& tech, int amount)
 {
-	if (!this->pTechno || !this->pTechno->Owner || tech.empty())
+	if (!this->pTechno || !this->pTechno->Owner || tech.empty() || amount <= 0)
 	{
 		return false;
 	}
@@ -4642,16 +4693,30 @@ bool SkillStatus::RevokeTech(const std::string& tech)
 	{
 		return false;
 	}
-	houseTech->Revoke(tech);
+	houseTech->Revoke(tech, amount);
 	return true;
 }
 
 void SkillStatus::ApplyGrantTechs(const SkillStageData& stage)
 {
-	for (const std::string& id : stage.GrantTechs)
+	auto apply = [&](const std::vector<std::string>& techs,
+		const std::vector<int>& stacks, bool grant)
 	{
-		this->GrantTech(id);
-	}
+		for (size_t i = 0; i < techs.size(); ++i)
+		{
+			const int amount = i < stacks.size() ? std::max(1, stacks[i]) : 1;
+			if (grant)
+			{
+				this->GrantTech(techs[i], amount);
+			}
+			else
+			{
+				this->RevokeTech(techs[i], amount);
+			}
+		}
+	};
+	apply(stage.GrantTechs, stage.GrantTechStacks, true);
+	apply(stage.RemoveTechs, stage.RemoveTechStacks, false);
 }
 void SkillStatus::ApplySpawnEnd(const SkillTypeData* data, const std::vector<SkillSpawnData>& spawns,
 	CellStruct cell, bool consumeReady, bool killOccupying,
@@ -4887,7 +4952,7 @@ void SkillStatus::InitStageRuntime(const SkillTypeData* data, const SkillStageDa
 	TargetClass target, CellStruct cell)
 {
 	runtime = {};
-	runtime.Timer = std::max(1, stage.Duration);
+	runtime.Timer = stage.Infinite ? -1 : std::max(1, stage.Duration);
 	runtime.WeaponTimers.resize(stage.Weapons.size());
 	for (size_t i = 0; i < stage.Weapons.size(); ++i)
 	{
@@ -5411,7 +5476,10 @@ void SkillStatus::SetAutoCastEnabled(uint64_t skillId, bool enabled)
 {
 	SkillRuntime* runtime = this->GetRuntime(skillId);
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
-	if (!runtime || !data || !data->AutoCast)
+	const bool aiAutoCast = data && data->AutoCastForAI
+		&& this->pTechno && this->pTechno->Owner
+		&& !this->pTechno->Owner->IsControlledByHuman();
+	if (!runtime || !data || (!data->AutoCast && !aiAutoCast))
 	{
 		return;
 	}
@@ -5764,13 +5832,19 @@ void SkillStatus::CancelPendingCast(bool report)
 
 bool SkillStatus::IsChanneling(uint64_t skillId) const
 {
-	return this->Pending.Active && this->Pending.Channel.Timer > 0
-		&& (skillId == 0 || this->Pending.SkillId == skillId);
+	if (!this->Pending.Active
+		|| (skillId != 0 && this->Pending.SkillId != skillId))
+	{
+		return false;
+	}
+	const SkillTypeData* data = SkillTypeRegistry::Get(this->Pending.SkillId);
+	return this->Pending.Channel.Timer > 0
+		|| (data && data->Channel.Infinite);
 }
 
 bool SkillStatus::KillChanneling(const SkillChannelingFilter& filter)
 {
-	if (!this->Pending.Active || this->Pending.Channel.Timer <= 0)
+	if (!this->IsChanneling(this->Pending.SkillId))
 	{
 		return false;
 	}
@@ -5850,7 +5924,7 @@ void SkillStatus::OnNewOrder()
 
 void SkillStatus::LockChannel()
 {
-	if (!this->pTechno || this->Pending.Channel.Timer <= 0)
+	if (!this->pTechno || !this->IsChanneling(this->Pending.SkillId))
 	{
 		return;
 	}
@@ -6458,7 +6532,7 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 
 	this->ApplyTeleport(data, data->Channel, cell);
 
-	if (data->Channel.Duration <= 0)
+	if (!data->Channel.Infinite && data->Channel.Duration <= 0)
 	{
 		this->ApplyStageHooks(data, data->Channel.Hooks, true, target, cell, data->Channel.Settings);
 		this->FinishStage(data, data->Channel, cell, target, false, false);
@@ -6691,13 +6765,17 @@ void SkillStatus::ProcessPendingCast()
 		}
 		return;
 	}
-	if (this->Pending.Channel.Timer > 0)
+	const bool infiniteChannel = data->Channel.Infinite;
+	if (infiniteChannel || this->Pending.Channel.Timer > 0)
 	{
-		--this->Pending.Channel.Timer;
+		if (!infiniteChannel)
+		{
+			--this->Pending.Channel.Timer;
+		}
 
 		this->TickStageRuntime(data, data->Channel, this->Pending.Channel, this->Pending.Target, this->Pending.Cell, false);
 
-		if (this->Pending.Channel.Timer <= 0)
+		if (!infiniteChannel && this->Pending.Channel.Timer <= 0)
 		{
 			const PendingCastData pending = this->Pending;
 			this->FinishStage(data, data->Channel, pending.Cell,

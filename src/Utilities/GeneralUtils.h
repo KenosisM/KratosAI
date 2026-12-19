@@ -32,6 +32,7 @@ public:
 	static bool HasHealthRatioThresholdChanged(double oldRatio, double newRatio);
 	static bool ApplyTheaterSuffixToString(char* str);
 	static std::string IntToDigits(int num);
+	static std::string EnsureExtension(const std::string& path, const char* extension);
 	static int CountDigitsInNumber(int number);
 
 	template<typename T>

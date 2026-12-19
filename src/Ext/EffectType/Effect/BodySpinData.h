@@ -11,6 +11,7 @@ class BodySpinData : public EffectData
 public:
 	int Speed = 0;
 	int SweepPeriod = 0;
+	bool Freeze = false;
 
 	BodySpinData() : EffectData()
 	{ }
@@ -26,8 +27,9 @@ public:
 
 		Speed = reader->Get(title + "Speed", Speed);
 		SweepPeriod = reader->Get(title + "SweepPeriod", SweepPeriod);
+		Freeze = reader->Get(title + "Freeze", Freeze);
 
-		Enable = Speed != 0 || SweepPeriod > 0;
+		Enable = Freeze || Speed != 0 || SweepPeriod > 0;
 	}
 
 	template <typename T>
@@ -36,6 +38,7 @@ public:
 		stream
 			.Process(Speed)
 			.Process(SweepPeriod)
+			.Process(Freeze)
 			;
 		return true;
 	}

@@ -222,6 +222,8 @@ enum class SkillAvailability : int
 };
 
 class TechnoTypeClass;
+class TechnoClass;
+class BuildingTypeClass;
 
 struct SkillOwnedTypeCount
 {
@@ -233,6 +235,8 @@ struct SkillAvailabilityConditions
 {
 	std::vector<std::string> WithTechs{};
 	std::vector<std::string> WithoutTechs{};
+	std::vector<int> WithTechStacks{};
+	std::vector<int> WithoutTechStacks{};
 	std::vector<std::string> WithPrerequisites{};
 	std::vector<std::string> WithoutPrerequisites{};
 	std::vector<SkillOwnedTypeCount> WithOwnedTypeCounts{};
@@ -247,6 +251,7 @@ struct SkillAvailabilityConditions
 struct SkillStageData
 {
 	int Duration = 0;
+	bool Infinite = false;
 	int SetTarget = -1; // -1=inherit Skill.SetTarget, 0=no, 1=yes
 	int TeleportDistance = -1;
 	bool TeleportEnabled = false;
@@ -256,6 +261,11 @@ struct SkillStageData
 	std::vector<SkillChannelAttachData> AttachEffects{};
 	std::vector<SkillChannelAttachData> RemoveEffects{};
 	std::vector<SkillSpawnData> Spawns{};
+	std::string PreviewBuilding{};
+	bool PreviewBuildingOnTerrainsSet = false;
+	FoundationTerrainMode PreviewBuildingOnTerrains = FoundationTerrainMode::Default;
+	int PreviewSHPOpacity = 75;
+	int PreviewBuildingOpacity = 75;
 	std::string PreviewSHP{};
 	std::string PreviewShards{};
 	std::string PreviewPalette{};
@@ -267,6 +277,9 @@ struct SkillStageData
 	SkillPreviewOrigin PreviewOrigin = SkillPreviewOrigin::Cursor;
 	int AnimRate = 1;
 	std::vector<std::string> GrantTechs{};
+	std::vector<std::string> RemoveTechs{};
+	std::vector<int> GrantTechStacks{};
+	std::vector<int> RemoveTechStacks{};
 	SkillBuildingEffect BuildingEffect = SkillBuildingEffect::None;
 	SkillOwnerTransfer OwnerTransfer = SkillOwnerTransfer::None;
 	bool KillOccupying = false;
@@ -360,6 +373,7 @@ struct SkillTypeData
 	SkillStageData Channel{};
 	SkillAvailabilityConditions HideConditions{};
 	SkillAvailabilityConditions DisableConditions{};
+	SkillAvailabilityConditions EnableConditions{};
 	SkillAvailability DefaultAvailability = SkillAvailability::Available;
 
 	std::string CursorInRange = "Attack";
@@ -372,6 +386,7 @@ struct SkillTypeData
 	bool RangeCircleCombine = false;
 	bool AutoCast = false;
 	bool AutoCastDefaultEnabled = true;
+	bool AutoCastForAI = false;
 	int AutoCastRange = 0;
 	int AutoCastInterval = 15;
 	FilterData AutoCastTargetFilter{};
@@ -406,7 +421,7 @@ struct SkillTypeData
 		{
 			return this->Windup;
 		}
-		if (this->Channel.Duration > 0)
+		if (this->Channel.Infinite || this->Channel.Duration > 0)
 		{
 			return this->Channel;
 		}
@@ -434,6 +449,11 @@ inline bool IsProductionSkill(const SkillTypeData* data)
 {
 	return data && (data->Type == SkillType::Production || data->Type == SkillType::Factory);
 }
+
+BuildingTypeClass* ResolveSkillPlacementBuildingType(
+	const SkillTypeData* data, TechnoClass* caster = nullptr);
+const SkillStageData* ResolveSkillPreviewBuildingStage(const SkillTypeData* data);
+FoundationTerrainMode ResolveSkillPreviewTerrainMode(const SkillTypeData* data);
 
 /// <summary>
 /// 自动注册表：任何地方第一次引用段名时，读 [段名] 并登记。

@@ -287,9 +287,10 @@ public:
 	void CancelProductionReady(uint64_t skillId);
 	bool PlaceProductionAt(uint64_t skillId, const CellStruct& cell);
 	void FinalizePlacedProduction(uint64_t skillId);
-	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell);
-	bool GrantTech(const std::string& tech);
-	bool RevokeTech(const std::string& tech);
+	bool CanSpawnAt(const SkillTypeData* data, const CellStruct& cell,
+		bool previewTerrain = false);
+	bool GrantTech(const std::string& tech, int amount = 1);
+	bool RevokeTech(const std::string& tech, int amount = 1);
 	bool RequestPlaceProduction(uint64_t skillId, const CellStruct& cell);
 	uint64_t TakeReadyNextSkill(uint64_t productionSkillId);
 	void SetPendingReadyProduction(uint64_t productionSkillId);

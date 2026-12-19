@@ -5,9 +5,12 @@
 #include <utility>
 
 #include <TechnoTypeClass.h>
+#include <BuildingClass.h>
+#include <BuildingTypeClass.h>
 #include <Common/INI/INI.h>
 #include <Ext/Helper/StringEx.h>
 #include <Utilities/Debug.h>
+#include <Utilities/GeneralUtils.h>
 #include <Extension/WarheadTypeExt.h>
 
 namespace
@@ -22,6 +25,24 @@ namespace
 	{
 		const std::string full = std::string("Skill.") + key;
 		return reader->Get<int>(full.c_str(), def);
+	}
+
+	FoundationTerrainMode ParseTerrainMode(const std::string& value)
+	{
+		const std::string mode = uppercase(value);
+		if (mode == "AMPHIBIOUS")
+		{
+			return FoundationTerrainMode::Amphibious;
+		}
+		if (mode == "NAVY")
+		{
+			return FoundationTerrainMode::Navy;
+		}
+		if (mode == "EVERYWHERE")
+		{
+			return FoundationTerrainMode::Everywhere;
+		}
+		return FoundationTerrainMode::Default;
 	}
 
 	void ParseSeqAnim(const std::string& text, SkillActionAnimData& data)
@@ -139,6 +160,9 @@ namespace
 		}
 
 		out.GrantTechs = reader->GetList<std::string>(prefix + "GrantTech", {});
+		out.RemoveTechs = reader->GetList<std::string>(prefix + "RemoveTech", {});
+		out.GrantTechStacks = reader->GetList<int>(prefix + "GrantTechStacks", {});
+		out.RemoveTechStacks = reader->GetList<int>(prefix + "RemoveTechStacks", {});
 		const std::string buildingEffect = uppercase(reader->Get<std::string>(
 			(prefix + "BuildingEffect").c_str(), ""));
 		if (buildingEffect == "ENGINEERCAPTURE" || buildingEffect == "ENGINEER"
@@ -165,24 +189,8 @@ namespace
 			(prefix + "KillOccupying").c_str(), out.KillOccupying);
 		out.PlacementWaitFrames = std::max(0, reader->Get(
 			(prefix + "PlacementWaitFrames").c_str(), out.PlacementWaitFrames));
-		const std::string spawnOnTerrains = uppercase(reader->Get<std::string>(
+		out.SpawnOnTerrains = ParseTerrainMode(reader->Get<std::string>(
 			(prefix + "SpawnOnTerrains").c_str(), "DEFAULT"));
-		if (spawnOnTerrains == "AMPHIBIOUS")
-		{
-			out.SpawnOnTerrains = FoundationTerrainMode::Amphibious;
-		}
-		else if (spawnOnTerrains == "NAVY")
-		{
-			out.SpawnOnTerrains = FoundationTerrainMode::Navy;
-		}
-		else if (spawnOnTerrains == "EVERYWHERE")
-		{
-			out.SpawnOnTerrains = FoundationTerrainMode::Everywhere;
-		}
-		else
-		{
-			out.SpawnOnTerrains = FoundationTerrainMode::Default;
-		}
 		if (!buildingEffect.empty() || !ownerTransfer.empty())
 		{
 
@@ -230,6 +238,8 @@ namespace
 	{
 		out.WithTechs = reader->GetList<std::string>(prefix + "WithTech", {});
 		out.WithoutTechs = reader->GetList<std::string>(prefix + "WithoutTech", {});
+		out.WithTechStacks = reader->GetList<int>(prefix + "WithTechStacks", {});
+		out.WithoutTechStacks = reader->GetList<int>(prefix + "WithoutTechStacks", {});
 		out.WithPrerequisites = reader->GetList<std::string>(prefix + "WithPrerequisite", {});
 		ParseOwnedTypeCounts(reader, prefix + "WithOwnedTypes", prefix + "WithOwnedTypesNums", out.WithOwnedTypeCounts);
 		out.WithoutPrerequisites = reader->GetList<std::string>(prefix + "WithoutPrerequisite", {});
@@ -253,17 +263,50 @@ namespace
 	void ReadStagePreview(INIBufferReader* reader, const std::string& stage, SkillStageData& out)
 	{
 		const std::string prefix = stage + ".";
-		out.PreviewSHP = ReadString(reader, (prefix + "PreviewSHP").c_str(), "");
+		out.PreviewSHP = GeneralUtils::EnsureExtension(
+			ReadString(reader, (prefix + "PreviewSHP").c_str(), ""), ".shp");
 		if (out.PreviewSHP.empty())
 		{
-			out.PreviewSHP = ReadString(reader, (prefix + "SpawnUnitPreviewSHP").c_str(), "");
+			out.PreviewSHP = GeneralUtils::EnsureExtension(
+				ReadString(reader, (prefix + "SpawnUnitPreviewSHP").c_str(), ""), ".shp");
 		}
-		out.PreviewPalette = ReadString(reader, (prefix + "PreviewPalette").c_str(), "");
+		out.PreviewPalette = GeneralUtils::EnsureExtension(
+			ReadString(reader, (prefix + "PreviewPalette").c_str(), ""), ".pal");
 		if (out.PreviewPalette.empty())
 		{
-			out.PreviewPalette = ReadString(reader, (prefix + "SpawnUnitPreviewPalette").c_str(), "");
+			out.PreviewPalette = GeneralUtils::EnsureExtension(
+				ReadString(reader, (prefix + "SpawnUnitPreviewPalette").c_str(), ""), ".pal");
 		}
-		out.PreviewShards = ReadString(reader, (prefix + "PreviewShards").c_str(), "");
+		out.PreviewShards = GeneralUtils::EnsureExtension(
+			ReadString(reader, (prefix + "PreviewShards").c_str(), ""), ".shp");
+		out.PreviewBuilding = ReadString(reader, (prefix + "PreviewBuilding").c_str(), "");
+		const std::string previewBuildingOnTerrains = ReadString(reader,
+			(prefix + "PreviewBuildingOnTerrains").c_str(), "");
+		if (!previewBuildingOnTerrains.empty())
+		{
+			out.PreviewBuildingOnTerrainsSet = true;
+			out.PreviewBuildingOnTerrains = ParseTerrainMode(previewBuildingOnTerrains);
+		}
+		auto normalizeOpacity = [](int value) -> int
+		{
+			if (value <= 0)
+			{
+				return 0;
+			}
+			if (value <= 25)
+			{
+				return 25;
+			}
+			if (value <= 50)
+			{
+				return 50;
+			}
+			return 75;
+		};
+		out.PreviewSHPOpacity = normalizeOpacity(
+			ReadInt(reader, (prefix + "PreviewSHPOpacity").c_str(), 75));
+		out.PreviewBuildingOpacity = normalizeOpacity(
+			ReadInt(reader, (prefix + "PreviewBuildingOpacity").c_str(), 75));
 		out.PreviewHigh = ReadInt(reader, (prefix + "PreviewHigh").c_str(), 0);
 		out.PreviewLow = ReadInt(reader, (prefix + "PreviewLow").c_str(), 0);
 		out.PreviewFacings = std::clamp(
@@ -578,6 +621,7 @@ namespace
 
 		data.Windup.Duration = ReadInt(reader, "Windup.Duration", 0);
 		data.Channel.Duration = ReadInt(reader, "Channel.Duration", 0);
+		data.Channel.Infinite = data.Channel.Duration == -1;
 		data.Cast.Duration = ReadInt(reader, "Cast.Duration", 0);
 
 		ReadStageEffects(reader, "Windup", data.Windup);
@@ -631,6 +675,7 @@ namespace
 		}
 		data.AutoCast = reader->Get("Skill.AutoCast", false);
 		data.AutoCastDefaultEnabled = reader->Get("Skill.AutoCast.DefaultEnabled", true);
+		data.AutoCastForAI = reader->Get("Skill.AutoCastForAI", false);
 		data.AutoCastRange = ReadInt(reader, "AutoCast.Range", 0);
 		data.AutoCastInterval = ReadInt(reader, "AutoCast.Interval", 15);
 		data.AutoCastTargetFilter.AffectsOwner = false;
@@ -675,6 +720,7 @@ namespace
 
 		ReadAvailability(reader, "Skill.Hide.", data.HideConditions);
 		ReadAvailability(reader, "Skill.Disable.", data.DisableConditions);
+		ReadAvailability(reader, "Skill.Enable.", data.EnableConditions);
 		data.DefaultAvailability = uppercase(ReadString(reader, "Default", "Available")) == "HIDE"
 			? SkillAvailability::Hide
 			: (uppercase(ReadString(reader, "Default", "Available")) == "DISABLE"
@@ -682,6 +728,113 @@ namespace
 
 		return true;
 	}
+}
+
+const SkillStageData* ResolveSkillPreviewBuildingStage(const SkillTypeData* data)
+{
+	if (!data)
+	{
+		return nullptr;
+	}
+
+	const SkillStageData* previewStages[] = { &data->Cast, &data->Channel, &data->Windup };
+	for (const SkillStageData* stage : previewStages)
+	{
+		if (!stage->PreviewBuilding.empty()
+			&& BuildingTypeClass::Find(stage->PreviewBuilding.c_str()))
+		{
+			return stage;
+		}
+	}
+	return nullptr;
+}
+
+FoundationTerrainMode ResolveSkillPreviewTerrainMode(const SkillTypeData* data)
+{
+	if (!data)
+	{
+		return FoundationTerrainMode::Default;
+	}
+
+	if (const SkillStageData* previewBuildingStage = ResolveSkillPreviewBuildingStage(data))
+	{
+		return previewBuildingStage->PreviewBuildingOnTerrainsSet
+			? previewBuildingStage->PreviewBuildingOnTerrains
+			: previewBuildingStage->SpawnOnTerrains;
+	}
+
+	const SkillStageData* previewStage = nullptr;
+	if (!data->Cast.PreviewSHP.empty() || !data->Cast.PreviewShards.empty())
+	{
+		previewStage = &data->Cast;
+	}
+	else if (!data->Channel.PreviewSHP.empty() || !data->Channel.PreviewShards.empty())
+	{
+		previewStage = &data->Channel;
+	}
+	else if (!data->Windup.PreviewSHP.empty() || !data->Windup.PreviewShards.empty())
+	{
+		previewStage = &data->Windup;
+	}
+	if (previewStage)
+	{
+		return previewStage->PreviewBuildingOnTerrainsSet
+			? previewStage->PreviewBuildingOnTerrains
+			: previewStage->SpawnOnTerrains;
+	}
+
+	const SkillStageData* stages[] = { &data->Cast, &data->Channel, &data->Windup };
+	for (const SkillStageData* stage : stages)
+	{
+		if (stage->PreviewBuildingOnTerrainsSet)
+		{
+			return stage->PreviewBuildingOnTerrains;
+		}
+	}
+	return data->Cast.SpawnOnTerrains;
+}
+
+BuildingTypeClass* ResolveSkillPlacementBuildingType(
+	const SkillTypeData* data, TechnoClass* caster)
+{
+	if (!data)
+	{
+		return nullptr;
+	}
+
+	if (const SkillStageData* previewStage = ResolveSkillPreviewBuildingStage(data))
+	{
+		return BuildingTypeClass::Find(previewStage->PreviewBuilding.c_str());
+	}
+
+	const std::string& directType = ResolveProductionBuildingType(data);
+	if (!directType.empty())
+	{
+		TechnoTypeClass* type = TechnoTypeClass::Find(directType.c_str());
+		return type && type->WhatAmI() == AbstractType::BuildingType
+			? static_cast<BuildingTypeClass*>(type) : nullptr;
+	}
+
+	const SkillStageData* stages[] = { &data->Cast, &data->Channel, &data->Windup };
+	for (const SkillStageData* stage : stages)
+	{
+		for (const SkillSpawnData& spawn : stage->Spawns)
+		{
+			TechnoTypeClass* type = TechnoTypeClass::Find(spawn.Type.c_str());
+			if (type && type->WhatAmI() == AbstractType::BuildingType)
+			{
+				return static_cast<BuildingTypeClass*>(type);
+			}
+		}
+	}
+
+	if (caster && caster->WhatAmI() == AbstractType::Building
+		&& (data->Cast.TeleportEnabled || data->Channel.TeleportEnabled
+			|| data->Windup.TeleportEnabled))
+	{
+		return static_cast<BuildingClass*>(caster)->Type;
+	}
+	return nullptr;
 }
 
 uint64_t SkillTypeRegistry::Hash(const std::string& canonicalId)

@@ -6,6 +6,8 @@
 #include <Extension/TechnoExt.h>
 #include <Extension/HouseExt.h>
 
+#include <algorithm>
+
 namespace
 {
 	SkillStatus* GetStatus(ObjectClass* object)
@@ -85,14 +87,24 @@ void SkillEffect::OnStart()
 		status->PushCommandSetEffectGrant(this->InstanceId, commandSet);
 	}
 
-	for (const std::string& tech : Data->GrantTechs)
+	auto applyTechs = [&](const std::vector<std::string>& techs,
+		const std::vector<int>& stacks, bool grant)
 	{
-		status->GrantTech(tech);
-	}
-	for (const std::string& tech : Data->RemoveTechs)
-	{
-		status->RevokeTech(tech);
-	}
+		for (size_t i = 0; i < techs.size(); ++i)
+		{
+			const int amount = i < stacks.size() ? std::max(1, stacks[i]) : 1;
+			if (grant)
+			{
+				status->GrantTech(techs[i], amount);
+			}
+			else
+			{
+				status->RevokeTech(techs[i], amount);
+			}
+		}
+	};
+	applyTechs(Data->GrantTechs, Data->GrantTechStacks, true);
+	applyTechs(Data->RemoveTechs, Data->RemoveTechStacks, false);
 
 	if (Data->KillAll || !Data->KillAffectTypes.empty() || !Data->KillNotAffectTypes.empty()
 		|| !Data->KillAffectMarks.empty() || !Data->KillNotAffectMarks.empty()

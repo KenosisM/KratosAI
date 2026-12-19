@@ -10,6 +10,22 @@ bool GeneralUtils::IsValidString(const char* str)
 		&& !INIClass::IsBlank(str);
 }
 
+std::string GeneralUtils::EnsureExtension(const std::string& path, const char* extension)
+{
+	if (path.empty() || !extension)
+	{
+		return path;
+	}
+	const size_t separator = path.find_last_of("\\/");
+	const size_t dot = path.find_last_of('.');
+	if (dot != std::string::npos
+		&& (separator == std::string::npos || dot > separator))
+	{
+		return path;
+	}
+	return path + extension;
+}
+
 void GeneralUtils::IntValidCheck(int* source, const char* section, const char* tag, int defaultValue, int min, int max)
 {
 	if (*source < min || *source>max)

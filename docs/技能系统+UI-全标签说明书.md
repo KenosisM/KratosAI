@@ -80,9 +80,9 @@ Skills= ; 该类型拥有的技能段名列表，逗号分隔；空=该类型没
 UI.CommandSets= ; 该类型绑定的顶层 CommandSet 段名列表，逗号分隔；空=该类型不参与任何技能面板；其他可用值：CommandSet 段名=引用该面板定义，多套 Set 按 UI.Group 归并到同一块面板
 ```
 
-技能段要能被当成技能，段内至少要有 `Skill.Name`、`Skill.Type`、`Skill.Cast.AttachEffects`、`Skill.Cast.Weapon` 之一，四者都没有时该段读不出来，引用了也不报错、只是不产生技能。CommandSet 段要能被当成面板，段内至少要有 `UI.Buttons`、`UI.Slot1`、`UI.Layout`、`UI.Collect`、`UI.CollectTags`、`UI.OverrideOriginal` 之一。按钮只在单位确实拥有对应技能、且技能当前可见时才出现，单位类型写了技能不等于按钮一定在。
+技能段要能被当成技能，段内至少要有 `Skill.Name`、`Skill.Type`、`Skill.Cast.AttachEffects`、`Skill.Cast.Weapon` 之一，四者都没有时该段读不出来，引用了也不报错、只是不产生技能。CommandSet 段要能被当成面板，段内至少要有 `UI.Buttons`、`UI.Slot1`、`UI.Layout`、`UI.Collect`、`UI.CollectTags`、`UI.OverrideOriginal`、`UI.RevealToAll` 之一。按钮只在单位确实拥有对应技能、且技能当前可见时才出现，单位类型写了技能不等于按钮一定在。
 
-面板成员的条件是单位存活、不在 limbo、属于当前玩家。本地面板还要求单位在当前选中列表里；全局面板只收在该面板里至少有一个可见按钮的单位。附加效果可以在运行时给单位授予技能与面板，被授予的技能与面板会和单位类型绑定的技能与面板一起进同一个组。
+面板成员的条件是单位存活、不在 limbo、属于当前玩家。本地面板还要求单位在当前选中列表里；全局面板只收在该面板里至少有一个可见按钮的单位。`UI.RevealToAll=Yes` 的本地 Set 允许当前选中的非当前玩家单位进入该 Set 的只读面板：能看到按钮、冷却/充能/生产倒计时和 tooltip，但只有拥有者能施法、切换自动施法或下单。全局面板仍只收当前玩家单位，不因 `UI.RevealToAll` 收入敌方单位。附加效果可以在运行时给单位授予技能与面板，被授予的技能与面板会和单位类型绑定的技能与面板一起进同一个组。
 
 ## 三、CommandSet
 
@@ -91,6 +91,7 @@ UI.CommandSets= ; 该类型绑定的顶层 CommandSet 段名列表，逗号分�
 ```ini
 UI.Group= ; 面板分组键，引用组名（面板身份）；空=落入默认组 THISPANELISBLESSEDBYKENOSIS，所有不写 UI.Group 的 Set 共用一块面板；其他可用值：任意组名=同一组名并进同一块面板，该名字同时就是承载整组设置的同名组段的段名
 UI.IsGlobal=No ; 该 Set 属于哪类面板；其他可用值：Yes=全局面板，成员取当前玩家所有拥有可见按钮的单位，始终显示且不参与循环；No=本地面板，成员只取当前选中的单位，同一时刻只显示一个本地面板
+UI.RevealToAll=No ; 本地面板是否允许非当前玩家单位只读显示；其他可用值：Yes=当前选中的非当前玩家单位也可进入该本地 Set，显示按钮和倒计时/充能/生产状态，但不能施法、切换自动施法或下单；No=只收当前玩家单位；全局面板不生效
 UI.Priority=0 ; 组优先级，取组内各 Set 的最大值，决定本地面板的显示顺序与 base 的选取；其他可用值：任意整数=优先级，数值大者优先，同值优先 StackMode=Add 的 Set
 UI.Combine=No ; 是否把其余 Set 的按钮填进 base 的空槽，与 StackMode=Add 同时开时按合并处理；其他可用值：Yes=全部按钮按槽号排成网格，base 的 UI.SlotN 先占槽、base 的 UI.Buttons 顺序补最小空槽、其余 Set 填剩余空槽；No=面板只显示 base 这一套
 UI.StackMode=Replace ; 多套 Set 的接续方式；其他可用值：Replace=只显示 base 这一套；Add=其余 Set 依次接在上一套最后一个按钮的位置上，按优先级从高到低接续
@@ -113,10 +114,10 @@ UI.Columns=0 ; 每行按钮数；其他可用值：0=按按钮数单行排列；
 UI.ButtonWidth=60 ; 本套按钮宽度（像素）；其他可用值：16..128=实际宽度，越界夹到边界
 UI.ButtonHeight=48 ; 本套按钮高度（像素）；其他可用值：16..128=实际高度，越界夹到边界
 UI.Spacing=4 ; 本套按钮间距（像素）；其他可用值：0..32=实际间距，越界夹到边界
-UI.Background= ; 面板底板 SHP，取第 0 帧，只有 base Set 的值生效；空=不画底板，悬浮面板用纯色深底加灰边；其他可用值：SHP 文件名=按 UI.Palette 绘制底板
-UI.Palette= ; 底板 SHP 的调色板，引用调色板名（绘图调色板）；空=引用 PALETTE.PAL（原版默认调色板）；其他可用值：调色板名=按该调色板绘制底板
-UI.Cloak=gclock2.shp ; 进度时钟遮罩 SHP，按面板 base Set 读取，引用 SHP 文件名（时钟图）；空 或 加载失败=不画时钟；其他可用值：SHP 文件名=至少 2 帧，按冷却或生产的剩余比例切帧
-UI.Darken=darken.shp ; 变灰遮罩 SHP，按面板 base Set 读取，引用 SHP 文件名（变灰图）；空 或 加载失败=不画遮罩；其他可用值：SHP 文件名=技能不可释放或充能为 0 时盖在按钮上
+UI.Background= ; 面板底板 SHP，取第 0 帧，只有 base Set 的值生效；文件名可省略 .shp；空=不画底板，悬浮面板用纯色深底加灰边；其他可用值：SHP 文件名=按 UI.Palette 绘制底板
+UI.Palette= ; 底板 SHP 的调色板，引用调色板名（绘图调色板）；文件名可省略 .pal；空=引用 PALETTE.PAL（原版默认调色板）；其他可用值：调色板名=按该调色板绘制底板
+UI.Cloak=gclock2.shp ; 进度时钟遮罩 SHP，按面板 base Set 读取，引用 SHP 文件名（时钟图）；文件名可省略 .shp；空 或 加载失败=不画时钟；其他可用值：SHP 文件名=至少 2 帧，按冷却或生产的剩余比例切帧
+UI.Darken=darken.shp ; 变灰遮罩 SHP，按面板 base Set 读取，引用 SHP 文件名（变灰图）；文件名可省略 .shp；空 或 加载失败=不画遮罩；其他可用值：SHP 文件名=技能不可释放或充能为 0 时盖在按钮上
 ```
 
 单位锚点跟随代表单位：代表单位是当前选中列表里第一个属于该组的单位，没有选中成员时回退到该组的焦点成员；面板每帧按代表单位的屏幕位置平移，并整块夹在视口内、四周留 4 像素。
@@ -145,7 +146,7 @@ UI.OriginalTab=-1 ; 面板排进侧栏时落在第几页，按钮的 UI.Override
 
 ## 四、CommandButton
 
-按钮是独立段：一个按钮绑定一次施法或一次面板跳转，图标、提示、热键与出现条件都在按钮上，技能定义本身不带图标。段内至少要有 `UI.Action`、`UI.Skill`、`UI.Icon`、`UI.IconPCX`、`UI.UIName`、`UI.Text` 之一，否则整段不注册；SHP 图标固定按 CAMEO_PAL 绘制，PCX 图标按按钮尺寸铺开。
+按钮是独立段：一个按钮绑定一次施法或一次面板跳转，图标、提示、热键与出现条件都在按钮上，技能定义本身不带图标。段内至少要有 `UI.Action`、`UI.Skill`、`UI.Icon`、`UI.IconPCX`、`UI.UIName`、`UI.Text` 或 `UI.Info.*` 之一，否则整段不注册；SHP 图标固定按 CAMEO_PAL 绘制，PCX 图标按按钮尺寸铺开。
 
 ```ini
 UI.Action=CastSkill ; 按钮触发的动作；其他可用值：CastSkill=释放 UI.Skill 绑定的技能；OpenSet=把 UI.CommandSet 指向的面板压入本地覆盖栈；Back=弹出覆盖栈最上面一层；Cancel=清空覆盖栈；Nothing=只显示图标与提示、不响应点击；ChannelTogglePause 与 ChannelCancel=按 Nothing 处理；其余写法=按 CastSkill
@@ -153,11 +154,19 @@ UI.Skill= ; CastSkill 绑定的技能段名，引用技能段名（要释放的�
 UI.CommandSet= ; OpenSet 打开的面板段名，引用 CommandSet 段名（要打开的面板）；空=该 OpenSet 按钮不出现；其他可用值：CommandSet 段名=点击后压入本地覆盖栈，重复点击不重复入栈，指向全局面板时忽略
 UI.Tags= ; 供 Collector 收集的标签，逗号分隔、不区分大小写；空=不带标签；其他可用值：标签列表=与 UI.CollectTags 有交集即被收集，写了 UI.Tags 的段即使没有被任何 Set 引用也会被登记
 UI.CollectPriority=0 ; Collector 内的排序优先级，降序排列，同优先级按按钮段名排序；其他可用值：任意整数=优先级
-UI.Icon= ; 按钮图标的 SHP 文件名，固定用 CAMEO_PAL 绘制；空=改用 UI.IconPCX；其他可用值：SHP 文件名=取 UI.IconFrame 指定的帧
+UI.Icon= ; 按钮图标的 SHP 文件名，固定用 CAMEO_PAL 绘制；文件名可省略 .shp；空=改用 UI.IconPCX；其他可用值：SHP 文件名=取 UI.IconFrame 指定的帧
 UI.IconFrame=0 ; UI.Icon 使用的帧号；其他可用值：0 及以上=该 SHP 的帧索引
-UI.IconPCX= ; 按钮图标的 PCX 文件名，只在没有 SHP 图标时使用；空=没有图标，按钮只画底色；其他可用值：PCX 文件名=按按钮尺寸铺开该图
+UI.IconPCX= ; 按钮图标的 PCX 文件名，只在没有 SHP 图标时使用；文件名可省略 .pcx；空=没有图标，按钮只画底色；其他可用值：PCX 文件名=按按钮尺寸铺开该图
 UI.UIName= ; 提示文本的 CSF 字符串名，引用 CSF 键名（提示字符串）；空=改用 UI.Text；其他可用值：CSF 键名=按该键取字符串，取不到时继续回退
 UI.Text= ; 提示文本的直接文本，在 UI.UIName 取不到字符串时使用；空=回退到技能名，再回退到按钮段名；其他可用值：任意文本=直接显示
+UI.Info.Counter.Watch= ; 按钮读取哪个 AE 的计数器，写 AE 段名；空=不显示计数器；其他可用值：AE 段名=从按钮来源单位身上的该 AE 读取 Counter 数值
+UI.Info.Counter.Mode=Text ; 计数器显示方式，必须写非 NONE 才会启用；其他可用值：Text=按文字显示当前数值；SHP=按 UI.Info.Counter.SHPFileName 的数字 SHP 显示；Image=按 SHP 进度图显示
+UI.Info.Stack.Watch= ; 按钮读取哪个 AE 的叠层数，写 AE 段名或叠层键；空=不显示叠层；其他可用值：键名=从按钮来源单位的 AEStacks 读取数值
+UI.Info.Stack.Mode=Text ; 叠层数显示方式；其他可用值：Text=文字；SHP=数字 SHP；Image=进度图
+UI.Info.Duration.Watch= ; 按钮读取哪个 AE 的剩余时间，写 AE 段名；空=不显示时间；其他可用值：AE 段名=用 gclock 显示该 AE 的剩余/总时长比例
+UI.Info.Duration.Mode=Text ; 时间显示启用项；其他可用值：Text=启用 gclock 总比例（不画数字）；SHP=同样启用 gclock；Image=同样启用 gclock
+UI.Info.InitDelay.Watch= ; 按钮读取哪个 AE 的初始延迟剩余；空=不显示；其他可用值：AE 段名=读取该 AE 的 InitDelay 剩余帧并显示数字
+UI.Info.InitDelay.Mode=Text ; 初始延迟显示方式；其他可用值：Text=文字；SHP=数字 SHP；Image=进度图
 UI.Hotkey= ; 按钮热键，按下沿触发一次，只对当前激活面板里的按钮生效；空=无热键；其他可用值：A-Z、0-9、F1-F12、Space、Tab、Enter、Esc=对应按键
 UI.RequireAE= ; 按钮出现所需的 AE 名列表，逗号分隔、不区分大小写；空=不要求 AE；其他可用值：AE 名列表=面板成员里要有单位满足这些 AE 才显示按钮
 UI.RequireMark= ; 按钮出现所需的 AE mark 列表，逗号分隔、不区分大小写；空=不要求 mark；其他可用值：mark 名列表=面板成员里要有单位满足这些 mark 才显示按钮
@@ -167,6 +176,22 @@ UI.OverrideGoTo=-1 ; 该按钮排进原版侧栏时强制所在的页，优先�
 ```
 
 CastSkill 按钮的可见性由技能决定：面板作用域里至少一个单位拥有该技能、且该技能当前可见，按钮才进面板；这些单位都不可释放时按钮变灰，变灰的 CastSkill 按钮左键不响应。按钮上的 `UI.RequireAE`、`UI.RequireMark` 只决定按钮列不列出来，不参与变灰。非 CastSkill 按钮（`OpenSet`、`Back`、`Cancel`、`Nothing`）不绑定技能，按动作类型决定是否可见。
+
+`UI.Info.*` 是按钮自己的信息标签，不要求来源单位存在同名 Info/AE 段；按钮只按 `Watch` 去读来源单位身上的 AE Counter、AEStacks、Duration 与 InitDelay。来源单位优先取当前面板代表单位，取不到时取面板作用域里第一个存活单位；没有可用单位就不画。纯信息按钮写 `UI.Action=Nothing`，只要段内有 `UI.Info.*` 或图标/文本就会注册。
+
+`UI.Info.*` 下的 SHP 文件名键（`SHP`、`HIT.SHP`、`MISS.SHP`、`CRIT.SHP`、`GLANCING.SHP`、`BLOCK.SHP`）均可省略 `.shp`。
+
+```text
+UI.Info.Counter / UI.Info.Stack / UI.Info.InitDelay
+  按 InfoEntity 的 Text/SHP/Image 模式显示数值
+  颜色、PrintOffset、Align、字体等样式键沿用 InfoEntity 的同名键
+
+UI.Info.Duration
+  不画数字，直接复用面板 gclock 的总比例（剩余/总时长）
+  总时长取该 AE 的 GetDurationTotal，不用已过期的百分比缓存
+```
+
+`UI.Info.*` 的启用条件是对应字段的 `Mode` 不能为 NONE；只写 Watch 不写 Mode 时不会显示。
 
 覆盖栈只作用于本地面板：`OpenSet` 压一层并把该 Set 所属的组重建，`Back` 弹一层，`Cancel` 清空；目标为全局面板时 `OpenSet` 忽略。提示文本取 `UI.UIName` 解析出的 CSF 字符串，取不到时用 `UI.Text`，再取不到用技能名，最后用按钮段名；CastSkill 按钮需要资金时在提示末尾追加一行资金费用。右键对生产技能做暂停与撤销，对写了 `Skill.AutoCast=Yes` 的技能切换自动施法开关，其余技能右键不响应。
 
@@ -313,6 +338,8 @@ Skill.RequireMode=All ; 附加效果与标记的判定方式；其他可用值�
 Skill.OnFail=Hide ; 附加效果与标记要求不满足时的表现，只作用于这两项要求；其他可用值：Hide=按钮不出现；Disable=按钮出现但变灰
 Skill.Hide.WithTech=空 ; 阵营科技全部具备时隐藏；其他可用值：科技名列表=全部具备才命中；空=不启用
 Skill.Hide.WithoutTech=空 ; 阵营科技一个都不具备时隐藏；其他可用值：科技名列表=一个都没有才命中；空=不启用
+Skill.Hide.WithTechStacks=空 ; Skill.Hide.WithTech 的逐项层数阈值列表；其他可用值：正整数列表=逐项对齐，缺项按 1，0 与负数按 1
+Skill.Hide.WithoutTechStacks=空 ; Skill.Hide.WithoutTech 的逐项层数阈值列表；其他可用值：正整数列表=逐项对齐，缺项按 1，0 与负数按 1
 Skill.Hide.WithPrerequisite=空 ; 阵营当前拥有这些类型时隐藏，算的是拥有总数，含未完工与不在场；其他可用值：类型名列表=全部拥有才命中；空=不启用
 Skill.Hide.WithoutPrerequisite=空 ; 阵营当前不拥有这些类型时隐藏；其他可用值：类型名列表=全部都不拥有才命中；空=不启用
 Skill.Hide.WithOwnedTypes=空 ; 这些类型在场数量分别达到阈值时隐藏；其他可用值：类型名列表=全部达到阈值才命中；空=不启用
@@ -327,6 +354,8 @@ Skill.Hide.BelowVeteran=No ; 等级低于老兵时是否隐藏；其他可用值
 Skill.Hide.BelowElite=No ; 等级低于精英时是否隐藏；其他可用值：Yes=没有低于精英的等级，永不命中；No=不按等级隐藏
 Skill.Disable.WithTech=空 ; 阵营科技全部具备时变灰；其他可用值：科技名列表=全部具备才命中；空=不启用
 Skill.Disable.WithoutTech=空 ; 阵营科技一个都不具备时变灰；其他可用值：科技名列表=一个都没有才命中；空=不启用
+Skill.Disable.WithTechStacks=空 ; Skill.Disable.WithTech 的逐项层数阈值列表；其他可用值：正整数列表=逐项对齐，缺项按 1，0 与负数按 1
+Skill.Disable.WithoutTechStacks=空 ; Skill.Disable.WithoutTech 的逐项层数阈值列表；其他可用值：正整数列表=逐项对齐，缺项按 1，0 与负数按 1
 Skill.Disable.WithPrerequisite=空 ; 阵营当前拥有这些类型时变灰，算的是拥有总数，含未完工与不在场；其他可用值：类型名列表=全部拥有才命中；空=不启用
 Skill.Disable.WithoutPrerequisite=空 ; 阵营当前不拥有这些类型时变灰；其他可用值：类型名列表=全部都不拥有才命中；空=不启用
 Skill.Disable.WithOwnedTypes=空 ; 这些类型在场数量分别达到阈值时变灰；其他可用值：类型名列表=全部达到阈值才命中；空=不启用
@@ -341,7 +370,17 @@ Skill.Disable.BelowVeteran=No ; 等级低于老兵时是否变灰；其他可用
 Skill.Disable.BelowElite=No ; 等级低于精英时是否变灰；其他可用值：Yes=没有低于精英的等级，永不命中；No=不按等级变灰
 ```
 
-判定顺序固定：前置不通过就隐藏；隐藏条件命中就隐藏；变灰条件命中就变灰；都没有才落到默认状态。前置不通过一定隐藏，与默认状态无关。隐藏与变灰条件只会把技能隐藏或变灰，不会反过来让它变成可用。
+判定顺序固定：前置不通过就隐藏；隐藏条件命中就隐藏；变灰条件命中就变灰；否则 Enable 条件命中则可用；都没有才落到默认状态。前置不通过一定隐藏，与默认状态无关。Hide/Disable 条件仍然只会隐藏或变灰，Enable 只负责把默认 Disable/Hide 的技能提升为 Available。
+
+`Skill.Enable.*` 支持与 `Skill.Hide.*` / `Skill.Disable.*` 相同的全部条件键：`WithTech`、`WithoutTech`、`WithTechStacks`、`WithoutTechStacks`、`WithPrerequisite`、`WithoutPrerequisite`、`WithOwnedTypes`、`WithOwnedTypesNums`、`WithoutOwnedTypes`、`WithoutOwnedTypesNums`、`WithAttachEffects`、`WithoutAttachEffects`、`WithMarks`、`WithoutMarks`、`BelowVeteran`、`BelowElite`。例如：
+
+```ini
+Skill.Default=Disable
+Skill.Enable.WithTech=TECH_A
+Skill.Enable.WithTechStacks=2
+```
+
+表示默认不可用，tech 层数达到 2 后变为 Available；如果同时命中 Hide/Disable 条件，仍按 Hide、Disable、Enable、Default 的顺序取结果。
 
 隐藏与变灰条件里，不同项之间是或，同一项内的多个名字是和：带 With 的要全部具备，带 Without 的要全部不具备。
 
@@ -404,7 +443,10 @@ Skill.<Stage>.SpawnIntervals=0 ; 与 SpawnTypes 逐项对齐的间隔帧；其�
 Skill.<Stage>.SpawnAttachEffects= ; 附加到本段每个生成物上的 AE，整段共用同一份名单；其他可用值：留空=不附加；AE 名列表=每个生成物各附加一次
 Skill.<Stage>.SpawnForceMissions= ; 与 SpawnTypes 逐项对齐的初始任务；其他可用值：留空=用 Spawn.ForceMission；任务名列表=生成后按项下任务，生成物是建筑时不下任务
 Skill.<Stage>.Spawn.ForceMission=None ; SpawnForceMissions 没写到对应项时的默认任务；其他可用值：None=不下任务；任务名=生成后下该任务
-Skill.<Stage>.GrantTech= ; 这一段结束时给施法者所属阵营追加的科技；其他可用值：留空=不追加；科技名列表=逐个追加，已有的不重复加，只加不减
+Skill.<Stage>.GrantTech= ; 这一段结束时给施法者所属阵营增加科技层数；其他可用值：留空=不追加；科技名列表=逐个增加，缺省每项 1 层
+Skill.<Stage>.GrantTechStacks= ; 与 Skill.<Stage>.GrantTech 逐项对齐的加层数量；其他可用值：正整数列表=逐项对齐，缺项按 1，0 与负数按 1
+Skill.<Stage>.RemoveTech= ; 这一段结束时减少施法者所属阵营的科技层数；其他可用值：留空=不减少；科技名列表=逐个减少，缺省每项 1 层，最低 0
+Skill.<Stage>.RemoveTechStacks= ; 与 Skill.<Stage>.RemoveTech 逐项对齐的减层数量；其他可用值：正整数列表=逐项对齐，缺项按 1，0 与负数按 1
 Skill.<Stage>.BuildingEffect= ; 这一段结束时对目标建筑执行工程师语义；其他可用值：留空=不执行；ENGINEER / ENGINEERCAPTURE / CAPTURE=己方或盟友修理、中立不可占领建筑修理、可占领建筑改归属，敌方不可占领建筑无效；SPY / SPYINFILTRATE / INFILTRATE=目标必须可渗透，按目标建筑自身的渗透规则结算
 Skill.<Stage>.OwnerTransfer= ; 这一段结束时改归属；其他可用值：留空=不改；TOCASTER=目标归施法者；TOTARGET=施法者归目标
 Skill.<Stage>.TeleportDistance= ; 这一段开始时把施法者向目标传送；其他可用值：不写=不传送；-1=直接到点击格；0=原地不动；正整数=沿施法者到点击格的连线最多走 N 格；-2 及以下=关闭
@@ -418,6 +460,12 @@ Skill.Cast.SpawnType= ; 单数写法的生成类型，仅在 Cast.SpawnTypes 为
 
 - 间隔不大于 0 是「整段只结算一次」：Weapons 与 AttachEffects 在段开始时结算，RemoveEffects 与 SpawnTypes 在段结束时结算。
 - 间隔为正数是「段内周期触发」：第一次落在第 N 帧，段结束时不再补一次。间隔大于段长时，这一项在段内一次都不触发。
+
+传送落点：
+
+- 地面单位从目标格开始，在周围最多 12 格内按欧氏距离找最近的合法落点；水面、建筑、占用格等按该单位的移动规则过滤，找不到合法落点就取消这次传送，不会强行落进非法格。
+- Jumpjet 与空中单位保留传送前的当前高度：落点 Z 取目标格地面高度再加原高度，桥面高度会先扣掉；传送后仍保持原飞行高度，不会被压到地面。
+- `TeleportDistance` 先限制目标格，再按上述规则选最终落点。
 
 结算顺序：
 
@@ -462,9 +510,13 @@ Skill.<Stage>.AttachEffectTargetType=Auto ; 段内 AE 附加给谁；其他可�
 指向与建筑放置过程中可以画自定义预览图。预览按段配置，取段顺序是释放、引导、前摇，取第一个写了单图或 Shard 的段。
 
 ```ini
-Skill.<Stage>.PreviewSHP= ; 预览用的 SHP；其他可用值：留空=这一段没有自定义预览；SHP 文件名=按该图预览
-Skill.<Stage>.PreviewShards= ; Shard 链预览用的 SHP 名，非空时整段只走 Shard 模式并忽略 PreviewSHP；其他可用值：留空=不进入 Shard 模式；SHP 文件名=按该图铺 Shard 链
-Skill.<Stage>.PreviewPalette= ; 预览使用的调色板文件名；其他可用值：留空=用预览类型自身的调色板并取当前玩家配色；调色板文件名=按该文件取色，名字无效时回落 PALETTE.PAL
+Skill.<Stage>.PreviewSHP= ; 预览用的 SHP；文件名可省略 .shp；其他可用值：留空=这一段没有自定义预览；SHP 文件名=按该图预览
+Skill.<Stage>.PreviewShards= ; Shard 链预览用的 SHP 名，文件名可省略 .shp；非空时整段只走 Shard 模式并忽略 PreviewSHP；其他可用值：留空=不进入 Shard 模式；SHP 文件名=按该图铺 Shard 链
+Skill.<Stage>.PreviewPalette= ; 预览使用的调色板文件名；文件名可省略 .pal；其他可用值：留空=用预览类型自身的调色板并取当前玩家配色；调色板文件名=按该文件取色，名字无效时回落 PALETTE.PAL
+Skill.<Stage>.PreviewBuilding= ; 建筑预览使用的建筑类型；空=按技能实际建筑配置推导；其他可用值：任一建筑类型名=读取该建筑的图像和 foundation，供预览和目标格检查
+Skill.<Stage>.PreviewBuildingOnTerrains= ; 建筑预览阻挡红格使用的 terrain mode；空=跟随本段 SpawnOnTerrains；其他可用值：Default、Amphibious、Navy、Everywhere
+Skill.<Stage>.PreviewSHPOpacity=75 ; 自定义 SHP/Shard 与单位图像预览的透明度档；其他可用值：0=不透明；25、50、75=半透明档
+Skill.<Stage>.PreviewBuildingOpacity=75 ; 建筑图像预览的透明度档；其他可用值：0=不透明；25、50、75=半透明档
 Skill.<Stage>.PreviewLow=0 ; 预览的起始帧，也是多方向时的第 0 面基址；其他可用值：0=从第 0 帧开始；正整数=起始帧，超过总帧数时夹到最后一帧；负数=按 0
 Skill.<Stage>.PreviewHigh=0 ; 不画方向时的播放上限帧；其他可用值：0=上限等于 PreviewLow，只播一张；正整数=上限帧，夹在 PreviewLow 与最后一帧之间
 Skill.<Stage>.PreviewFacings=1 ; 预览方向数；其他可用值：1=不画方向；2..128=按该方向数取面，超出范围时夹到 1 或 128
@@ -481,6 +533,11 @@ Skill.<Stage>.PreviewOrigin=Cursor ; 预览原点与朝向的来源；其他可�
 - Cursor 原点下 Shard 模式只画一块，不铺链。
 - 建筑放置是 Cursor 原点的唯一例外：预览固定画在建筑锚点上，不跟随鼠标格。大于 2×2 的地基会把锚点向左上偏一格。
 - 建筑预览还会标出地基格：被地形、Overlay 或已有建筑占住的是红块，可放置的是绿块。
+- `Skill.<Stage>.PreviewBuilding` 会覆盖预览图像和 foundation；同一技能即使写了 `PreviewSHP`/`PreviewShards`，也按该建筑图像预览。实际生成/放置仍读取技能自己的建筑配置；目标格检查也使用这个预览建筑类型。段优先级为 Cast、Channel、Windup。
+- 预览阻挡红格使用 `PreviewBuildingOnTerrains`；未写时使用该预览阶段的 `SpawnOnTerrains`；Target 点击预检使用同一套预览 terrain mode，实际生成/放置仍读取原来的 `SpawnOnTerrains`。
+- 透明度的数值直接对应引擎的 Blitter 半透明档位：默认 75；0 为不透明，25/50/75 为半透明档。自定义 `PreviewSHP`/`PreviewShards` 与单位图像回退使用 `PreviewSHPOpacity`，建筑图像回退使用 `PreviewBuildingOpacity`。
+- 未配置 `PreviewBuilding` 时，普通 `Skill.Type=Target` 技能也可以使用建筑占地预览：建筑类型取 `Skill.Production.BuildingType`、`Skill.Cast.SpawnType`，或释放/引导/前摇段 `SpawnTypes` 中第一个建筑类型；如果施法者是建筑且某阶段启用了 `TeleportDistance`，则使用施法者自身的建筑类型。
+- 上述 Target 技能点击目标格时先按同一套地基检查，合法后才进入原有的走路与施法流程；真正生成/放置建筑仍复用原有 `ApplySpawnType` / `PlacementManager` 路径，不依赖 Production。
 - 方向按 Ares 自定义单位的 Facings 约定换算：先按 方向角 × Facings / 65536 取整，再偏移 Facings / 8，最后对 Facings 取模。Facings 为 128 时偏移是 16，推荐用 2 的幂且不小于 8。
 - 画方向时帧号 = PreviewLow + 方向索引 × PreviewAnimLength + 播放步进，PreviewHigh 不参与；不画方向时帧号在 PreviewLow 到 PreviewHigh 之间循环，只有这时 PreviewHigh 才生效。
 - PreviewAnimLength 会夹到 (帧数 - PreviewLow) / Facings，保证每个方向都能播完整帧；帧数不足时夹到最后一帧。
@@ -594,6 +651,7 @@ Skill.FailEva= ; 释放失败时的 EVA 语音；其他可用值：留空=不播
 ```ini
 Skill.AutoCast=No ; 是否允许自动施法；其他可用值：No=不允许，单位创建时也不会开，按钮右键打不开；Yes=允许，初始开关由 DefaultEnabled 决定
 Skill.AutoCast.DefaultEnabled=Yes ; 允许自动施法时单位创建后的初始状态；其他可用值：Yes=默认开启；No=默认关闭
+Skill.AutoCastForAI=No ; 技能持有者由非人类控制时强制开启自动施法；其他可用值：No=按普通 AutoCast 规则；Yes=无视 AutoCast/DefaultEnabled，AI 持有者自动开启，索敌范围改用 Skill.Range
 Skill.AutoCast.Range=0 ; 索敌半径（格）；其他可用值：0=引用 Skill.Range（仍为 0 时不索敌）；正整数=该半径；负数=全图扫描
 Skill.AutoCast.Interval=15 ; 两次索敌尝试之间的帧数；其他可用值：小于 1=按 1；正整数=间隔帧数
 Skill.AutoCast.AffectsOwner=No ; 是否把同阵营自己的单位算作目标；其他可用值：No=不算；Yes=算
@@ -612,8 +670,9 @@ Skill.AutoCast.NotAffectMarks= ; 目标不能带的 AE 标记；其他可用值�
 
 开关：
 
-- 只有 AutoCast=Yes 才存在自动施法；非生产技能可以在按钮上右键切换，同一按钮下的单位一起改——只要有一个已开就全部关掉，否则全部打开。
-- 生产与工厂技能的右键用于暂停与取消，不能切自动施法，只能在创建时由 DefaultEnabled 打开。
+- 普通自动施法只有 AutoCast=Yes 才存在；非生产技能可以在按钮上右键切换，同一按钮下的单位一起改——只要有一个已开就全部关掉，否则全部打开。
+- `Skill.AutoCastForAI=Yes` 时，非人类控制的持有者会强制开启自动施法，不再要求 `Skill.AutoCast=Yes`，也不看 `DefaultEnabled`；人类玩家控制的持有者仍按普通 AutoCast 规则。
+- 生产与工厂技能的右键用于暂停与取消，不能切自动施法，只能在创建时由 DefaultEnabled 打开（AutoCastForAI 的 AI 持有者会自动开启）。
 - 关闭会立刻取消这个单位正在进行的自动施法。
 
 节奏：
@@ -625,6 +684,7 @@ Skill.AutoCast.NotAffectMarks= ; 目标不能带的 AE 标记；其他可用值�
 
 - 自己技能直接对自己释放；生产与工厂技能按 Interval 下一单，和玩家下单走同一条订单路径，失败静默。
 - 目标技能必须接受对象目标：写了建筑效果，或允许打空中、地面。射程写成 GLOBAL 的技能不参与自动施法。
+- 射程取值：普通自动施法按 `Skill.AutoCast.Range`，未写时回退 `Skill.Range`；`Skill.AutoCastForAI` 的 AI 持有者直接使用 `Skill.Range`，不采用 `Skill.AutoCast.Range`。
 - 只扫单位、建筑、步兵、载具、飞机这些对象，不点地面格，施法者自己永远不作为目标。
 - 写了建筑效果的技能只把建筑当目标，此时不再判空中与地面开关。
 - 目标先过自动施法的阵营、类型、标记过滤，再过技能自身的目标过滤（含护甲与地形），最后按平面距离取最近的一个，最小射程以内的跳过。
@@ -670,7 +730,7 @@ Skill.QueueName= ; 订单队列名，同一施法者上的同名队列共用一�
 
 ```ini
 Skill.Factory.UnitType= ; 读条完成后要生成并送出的单位类型；空=这一单作废，不生成单位；其他可用值：任一非建筑类型名=生成该单位；建筑类型名=这一单作废，不生成单位
-Skill.Factory.SpawnCell=0,0 ; 生成格，相对工厂左上角格的偏移（格）；其他可用值：任意 X,Y 整数偏移=在该格生成
+Skill.Factory.SpawnCell=0,0 ; 生成格，相对工厂左上角格的 X,Y 偏移；默认两参数高度 0；其他可用值：X,Y=按该格地面生成；X,Y,Height=在地面 Z 上加 Height 后生成，Height 为 lepton，负数按 0 处理
 Skill.Factory.ExitFLH=0,0,0 ; 出厂终点，相对生成单位当时坐标的 FLH（lepton）；其他可用值：任意 F,L,H 整数三元组=以该点为出厂终点；0,0,0=原地出厂
 Skill.Factory.MoveTime=0 ; 出厂运动总帧数；其他可用值：0=不插值，下一帧直接到点；1=下一帧直接到点；2 及以上=按该帧数逐帧插值移动
 Skill.Factory.SpawnInitialDelay=0 ; 读条完成后延迟多少帧才真正生成单位；其他可用值：0=读条完成当帧生成；正整数=延迟该帧数后生成（1 表示下一帧生成），延迟期间读条槽已经释放
@@ -703,6 +763,8 @@ Skill.Factory.Air.Over.ZAdjust=0 ; 空中组门上动画的 Z 偏移（lepton）
 Skill.Factory.Air.Over.YSort=0 ; 空中组门上动画的 Y 排序偏移；其他可用值：0=不偏移；正整数=在绘制排序上加该值；负整数=在绘制排序上减该值
 ```
 
+`SpawnCell` 的第三参数是 lepton 高度，叠加在目标格子的地面 Z 上：只写 `X,Y` 时高度为 0，完全保持原行为；写 `X,Y,Height` 时单位在指定高度生成。高度同时作用于 `CreateAtRally=Yes` 的集结点生成和 `SpawnInitialDelay` 的延迟生成；`CreatePointAnim` 仍按格子地面播放，不随高度上移。`MoveToExit` 的起点和终点都使用带高度的单位坐标，所以高度会保留在出厂路径中，不会自动下落到地面。
+
 `MoveToExit=Yes` 的出厂流程：单位生成到 SpawnCell，随即取消占格并停止当前移动；之后每帧从生成点向出厂终点插值移动，Z 再按弧高曲线抬高；`MoveTime` 到点精确落在出厂终点，恢复占格；有集结点就设焦点、起移动任务，并在集结点播一次 `RallyPointAnim`。
 
 `MoveToExit=No` 时生成阶段同样取消占格、停止移动，但出厂流程不改单位位置，只负责计时；`MoveTime` 到点按单位当前位置恢复占格，有集结点同样设焦点、起移动任务并播 `RallyPointAnim`。这个模式用于让附加效果（例如位移类效果）完全接管出厂运动；`MoveToExit=Yes` 时不要再用会持续改位置的附加效果，两套控制器会互相抢位置。
@@ -717,7 +779,7 @@ Skill.Factory.Air.Over.YSort=0 ; 空中组门上动画的 Y 排序偏移；其�
 
 `SpawnFacing` 在生成当帧设置，有炮塔的单位同时设置炮塔朝向。N、NE、E、SE、S、SW、W、NW 与全称都接受，也接受 0-255 的数字；数字会夹到 -1..255，负数一律视为不修改；非关键字按数字解析，解析不出来按 0（北）。不写时为东。
 
-Factory 的边界：SpawnCell 是相对工厂左上角格的偏移，ExitFLH 是相对生成单位当时坐标的 FLH；`MoveTime` 写 0 与 1 等价，都是下一帧到点；`MoveToExit=No` 且没有附加效果接管时，单位会停在 SpawnCell；出厂流程不等待附加效果结束；施法者不是建筑、`UnitType` 为空、找不到或写成建筑类型时，这一单直接作废，不生成单位；`SpawnInitialDelay` 期间地图上没有单位，工厂死亡或进出场会让这次生成作废；单位或工厂在出厂途中消失时，这次出厂直接丢弃，不再恢复占格；Factory 不产生待用、不消耗充能，订单上限仍按当前充能数量算；读条完成不播完成提示，单位真正生成时播单位就绪提示 EVA_UnitReady。
+Factory 的边界：SpawnCell 是相对工厂左上角格的偏移，第三参数是叠加到该格地面 Z 的 lepton 高度，只写两参数时高度为 0；ExitFLH 是相对生成单位当时坐标的 FLH；`MoveTime` 写 0 与 1 等价，都是下一帧到点；`MoveToExit=No` 且没有附加效果接管时，单位会停在 SpawnCell 的生成高度；出厂流程不等待附加效果结束；施法者不是建筑、`UnitType` 为空、找不到或写成建筑类型时，这一单直接作废，不生成单位；`SpawnInitialDelay` 期间地图上没有单位，工厂死亡或进出场会让这次生成作废；单位或工厂在出厂途中消失时，这次出厂直接丢弃，不再恢复占格；Factory 不产生待用、不消耗充能，订单上限仍按当前充能数量算；读条完成不播完成提示，单位真正生成时播单位就绪提示 EVA_UnitReady。
 
 ## 六、AE：Skill 效果器
 
@@ -767,8 +829,10 @@ SET 直接覆盖，不读当前值；ADD / SUB 以当前值为起点
 Skill.Grant= ; 效果启动时给宿主加上的技能段名，逗号分隔；空=不授予任何技能；其他可用值：技能段名=带本实例与触发顺序入栈，栈顶是授予时该技能存在
 Skill.CommandSetGrant= ; 效果启动时给宿主加上的面板段名，逗号分隔；空=不授予任何面板；其他可用值：面板段名=单位自己没有这个面板时加入，并按面板的 UI.Group 并入同组或另开一组
 Skill.Remove= ; 效果启动时从宿主身上撤掉的技能段名，逗号分隔；空=不撤掉任何技能；其他可用值：技能段名=入同一套栈，栈顶是移除时该技能不存在
-Skill.GrantTech= ; 效果启动时永久给宿主所属阵营追加 Tech，与 AE 持续时间无关，结束不回滚；空=不追加；其他可用值：Tech 名列表=已有不重复加，只加不减
-Skill.RemoveTech= ; 效果启动时永久移除宿主所属阵营的 Tech，与 AE 持续时间无关，结束不回滚；空=不移除；其他可用值：Tech 名列表=逐个移除
+Skill.GrantTech= ; 效果启动时永久给宿主所属阵营增加 Tech 层数，与 AE 持续时间无关，结束不回滚；空=不追加；其他可用值：Tech 名列表=逐个增加，缺省每项 1 层
+Skill.GrantTechStacks= ; 与 Skill.GrantTech 逐项对齐的加层数量；其他可用值：正整数列表=逐项对齐，缺项按 1，0 与负数按 1
+Skill.RemoveTech= ; 效果启动时永久减少宿主所属阵营的 Tech 层数，与 AE 持续时间无关，结束不回滚；空=不减少；其他可用值：Tech 名列表=逐个减少，缺省每项 1 层，最低 0
+Skill.RemoveTechStacks= ; 与 Skill.RemoveTech 逐项对齐的减层数量；其他可用值：正整数列表=逐项对齐，缺项按 1，0 与负数按 1
 ```
 
 规则：
@@ -839,7 +903,3 @@ NotAffect* 优先：命中排除名单就不打断，不再看允许名单
 打断方式是直接取消这次施法：不播提示音，不退已经付出的费用与充能，已经开始走的冷却照常走
 被取消的引导不会再进入 Cast 阶段
 ```
-
-
-
-

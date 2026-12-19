@@ -1,4 +1,4 @@
-﻿# 技能 UI 已实现能力清单
+# 技能 UI 已实现能力清单
 
 > 规则：任何技能 UI/交互/tooltip 改动前必须先读本文件。
 > 任何验证通过的新能力，必须在同一轮立刻登记到本文件，否则视为未完成。
@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | CommandSet / CommandButton 解析 | `CommandUI.cpp` `CommandSetRegistry` / `CommandButtonData` | `UI.Action`、`UI.Skill`、`UI.Icon`、`UI.SlotN`、`UI.Group`、`UI.OriginalTab` |
 | 技能定义解析 | `SkillTypeData.cpp` `SkillTypeRegistry` | `Skill.*` 全字段 |
+| 文件名后缀自动补全 | `GeneralUtils::EnsureExtension` | `UI.Icon`/`UI.IconPCX`/`UI.Background`/`UI.Palette`/`UI.Cloak`/`UI.Darken`、`Skill.<Stage>.PreviewSHP`/`PreviewShards`/`PreviewPalette`、`UI.Info.*` SHP 字段；已有后缀原样保留 |
 | 分组配置 | `CommandUI.cpp` `SkillGroupRegistry` | `[Group] UI.OverrideOriginal/UI.OriginalTab` |
 | 技能状态/生产/充能 | `SkillStatus.cpp` | `StartProduction`、`CanPay`、`Pay`、`GetProduction*` |
 
@@ -590,3 +591,31 @@ src/Ext/Skill/SkillStatus.cpp
   CanCastByDesignators
   CanBeBase / BaseUnitArray / BaseStandArray
 ```
+
+## 7. 按钮 Info 信息载体
+
+| 能力 | 唯一实现 | 证据 |
+| --- | --- | --- |
+| 按钮读取来源单位 Info | `InfoEffect::Resolve` | `AttachEffect` 的 Counters / AEStacks / Duration / InitDelay |
+| 按钮文本渲染 | `InfoEffect::PrintInfoNumber` | 复用 `PrintTextManager` 与 `InfoEntity` 样式 |
+| 按钮 Info 进度条 | `PrintTextManager::Print` 的 `SHPDrawStyle::PROGRESS` 分支 | `InfoData` 的 `Mode=Image` 设 `UseSHP` + `PROGRESS`，按钮走同一个 `PrintInfoNumber`，不另写进度条 |
+| 按钮时间比例 | `SkillButton::Draw` 的 `DrawButtonClock` | 复用面板 gclock，总时长来自 `AttachEffectScript::GetDurationTotal` |
+| 按钮 Info 配置 | `CommandButtonData::Info` | `UI.Info.*`，按钮自己持有，不要求来源单位有同名 AE |
+
+`UI.Info.Duration` 只画 gclock 总比例；`UI.Info.Counter/Stack/InitDelay` 走 Info 文本/SHP。世界内 Info 与按钮 Info 共用 `InfoEffect::Resolve`，禁止新增第二套 AE 遍历。
+
+## 8. 2026-12-15 新标签与权限
+
+| 能力 | 唯一实现 | 证据 |
+| --- | --- | --- |
+| 非当前玩家单位的只读技能面板 | `CommandSetData::RevealToAll` | `UI.RevealToAll`；本地收集走 `IsLocalPanelUnit` / `UnitMatchesSet` / `UnitMatchesPanelSets`，全局面板仍只收当前玩家单位 |
+| 只读按钮的 owner 操作限制 | `SkillAggregate::OwnerCanCast` | `BuildButtonAggregate` 只由当前玩家贡献置位；`SkillButton::CastDisabled` 要求 `CanCast && OwnerCanCast` |
+| owner-only 施法/生产/自动施法操作 | `SkillUIManager::OnButtonClick` / `OnButtonRightClick` | 只从 `ButtonUnits` 中保留 `IsPanelUnit` 的 owner 单位后再执行 |
+| AI 强制自动施法 | `SkillTypeData::AutoCastForAI` | `Skill.AutoCastForAI`；`MakeRuntime` 对非人类控制者强制开启；`SetAutoCastEnabled` 接受该路径 |
+| AI 自动施法范围 | `SkillStatus::ProcessAutoCast` | `AutoCastForAI` 的 AI 持有者使用 `Skill.Range`，不采用 `Skill.AutoCast.Range` |
+
+`UI.RevealToAll` 是 **CommandSet 标签**，不是 CommandButton 标签；写在全局面板上不生效，因为全局面板仍只收当前玩家单位。非当前玩家单位的面板只能显示、hover 和读取倒计时/充能/生产状态，不能施法、不能右键切自动施法、不能下生产订单。
+
+`Skill.AutoCastForAI` 只在技能持有者的 `Owner->IsControlledByHuman()` 为 false 时生效；人类玩家单位即使写了该标签，也仍按普通 `Skill.AutoCast` / `Skill.AutoCast.DefaultEnabled` 规则。默认关闭。
+
+状态：已实现并构建部署；游戏内回归用例见本节标签说明与测试记录。

@@ -96,6 +96,7 @@ struct CommandSetData
 	std::string ID{};
 
 	bool IsGlobal = false;
+	bool RevealToAll = false;
 	bool Collector = false;
 	std::vector<std::string> CollectTags{};
 	bool OverrideOriginal = false;
