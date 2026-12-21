@@ -13,6 +13,7 @@
 | 文件名后缀自动补全 | `GeneralUtils::EnsureExtension` | `UI.Icon`/`UI.IconPCX`/`UI.Background`/`UI.Palette`/`UI.Cloak`/`UI.Darken`、`Skill.<Stage>.PreviewSHP`/`PreviewShards`/`PreviewPalette`、`UI.Info.*` SHP 字段；已有后缀原样保留 |
 | 分组配置 | `CommandUI.cpp` `SkillGroupRegistry` | `[Group] UI.OverrideOriginal/UI.OriginalTab` |
 | 技能状态/生产/充能 | `SkillStatus.cpp` | `StartProduction`、`CanPay`、`Pay`、`GetProduction*` |
+| CommandLink 技能传递与原生命令转发 | `SkillStatus::ApplyCommandLink` / `CommandLink::GetExecutors` / `CommandLinkHook.cpp` | 仅 `CommandLink.Enable=Yes` 识别 Link；`Skill.<Stage>.CommandLink.Skill` 按阶段标记；Link 叠加只由 `Cumulative` 决定；CanCast 不额外要求 Link；原生 Attack/Move/AttackMove/Guard/AreaGuard/Stop/Scatter/Deploy 走 `Queue_Mission` / `ClickedEvent` 原版事件；已构建并部署，未实机验证 |
 
 ## 2. 面板与布局
 
@@ -619,3 +620,38 @@ src/Ext/Skill/SkillStatus.cpp
 `Skill.AutoCastForAI` 只在技能持有者的 `Owner->IsControlledByHuman()` 为 false 时生效；人类玩家单位即使写了该标签，也仍按普通 `Skill.AutoCast` / `Skill.AutoCast.DefaultEnabled` 规则。默认关闭。
 
 状态：已实现并构建部署；游戏内回归用例见本节标签说明与测试记录。
+
+## 9. 2026-12-20 CommandLink 指令链与原生指令转发
+
+完整配置说明见[CommandLink 全标签说明书](CommandLink-全标签说明书.md)。
+
+| 能力 | 唯一实现 | 证据 |
+| --- | --- | --- |
+| CommandLink 链路组件与查询 | `CommandLinkEffect` / `CommandLink::GetExecutors` / `CommandLinkData` | AE 宿主=控制器 A，`pSource`=执行者 B；只有 `CommandLink.Enable=Yes` 的 AE 是 Link；Link 存在即筛选；Link 叠加与去重只走 AE 的 `Cumulative`，`GetExecutors` 不按 B 二次去重 |
+| CommandLink 技能绑定 | `SkillStageData::CommandLinkSkill` | `Skill.<Stage>.CommandLink.Skill`；仅 A 的 `Skill.Type=Target` 且该阶段键非空时在该阶段转发 B 的目标技能 |
+| CommandLink 技能传递 | `SkillStatus::ApplyCommandLink` | 每个阶段开始时按该阶段的 `CommandLinkSkill` 构造结构化 `CommandLink::Command`，逐个有效 Link 调用 B 的 `RequestCast`；不按 B 去重；不新增同步事件，不使用 `ForceCast` |
+| CommandLink 按命令同步开关 | `CommandLinkData::Sync*` / `CommandLink::Endpoint` | `CommandLink.SyncSkill/SyncAttack/SyncMove/SyncAttackMove/SyncGuard/SyncAreaGuard/SyncStop/SyncScatter/SyncDeploy`，默认 Yes；每个 Link 实例独立；No 时只跳过该命令 |
+| 原生 Attack/Move/AttackMove/Guard/AreaGuard 转发 | `CommandLinkHook.cpp` 0x646E90 `Queue_Mission` hook | 只在本地玩家发令且 A 为控制器时，向全部有效 B 追加同 House/Whom/Mission/Target/Destination 的 MEGAMISSION 事件；不按选中集、队列内容或 B 身份额外去重；保留 A 自身事件槽；AttackMove 最终 mission 和目标语义原样传递 |
+| 原生 Stop/Scatter/Deploy 转发 | `CommandLinkHook.cpp` 0x6FFE00 `ClickedEvent` hook | 只在本地玩家发令且 A 为控制器时，在抑制 guard 内调用 B 的 `ClickedEvent(NetworkEvents::Idle/Scatter/Deploy)`，由原版构造对应 EventClass 并加入 `EventClass::OutList`；不按选中集或事件队列额外去重；planning 时不转发 |
+| 原生 B 有效性/能力检查 | 原版 `Can_Player_Move` / `Can_Player_Fire` | Move 查 Move，Attack 查 Fire，AttackMove 要求 FootClass 且 Move/Fire 至少一项，Guard/AreaGuard/Stop/Scatter/Deploy 查 Move 或 Fire 至少一项；不新写能力规则，不修改 YRpp |
+| 原生转发抑制 | `src/Ext/Common/CommandLinkNative.h` | 只在 Kratos 内部 `SkillStatus` 靠近目标与 `Stand` 中继的 `ClickedMission`/`ClickedEvent` 外围加 RAII guard，避免内部命令被当作玩家原生命令 |
+
+状态：已构建并部署到三个目标目录；尚未进入游戏实机验证。运行时验收清单：
+
+```text
+Skill.Windup / Skill.Channel / Skill.Cast 三段都能读取并执行 CommandLink.Skill
+Skill.Cast.CommandLink.Skill 仍可用；不再只有 Cast
+CommandLink.Sync* 默认全部 Yes；每个 Link 可独立关闭某个命令
+同源叠加与去重只由 Cumulative 决定；Cumulative=Attacker 下不同 B 并存
+A 的 CanCast 不自动要求 Link；可用性由 Skill 自己的条件控制
+B 死亡或 Link 移除：后续命令跳过该 B
+B 不 READY/目标不合法：静默跳过，不播放 B 失败反馈
+新格式存档/读档后多条 Link 恢复；旧原型存档兼容未处理、未实机验证
+原生 Attack/Move/AttackMove/Guard/AreaGuard/Stop/Scatter/Deploy：A 为本地玩家控制器时，每个有效 B 收到对应的原版事件；A 继续收到自身原事件
+B 的转发事件在 A 自身事件之前入队；同帧执行顺序未实机验证
+B 是否允许被选中由 B 的 Selectable 配置决定；CommandLink 不再按选中集过滤
+B 失效/无能力/Limbo：跳过；AttackMove 由原版 RespondMegaEventMission 按 B 的能力转换
+planning 下四种原生命令均不触发 CommandLink 转发，并保留原版拒绝/计划路径（未覆盖，未实机验证）
+Kratos 技能靠近目标与 Stand 中继不触发 CommandLink 原生转发
+原生转发与既有 Kratos hook、多客户端、队列满载的共存未实机验证
+```

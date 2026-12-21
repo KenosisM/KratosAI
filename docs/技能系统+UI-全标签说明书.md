@@ -2,13 +2,14 @@
 
 ## 阅读约定
 
-本手册按配置所在的位置组织，顺序固定为：全局配置、单位类型、CommandSet、CommandButton、Skill、AE Skill 效果器。
+本手册按配置所在的位置组织，顺序固定为：全局配置、单位类型、CommandSet、CommandButton、Skill、AE Skill 效果器、AE CommandLink 指令链。
 
 - `[General]`、`[SkillUI]`：全局段。
 - `[TechnoType]`：单位类型段，载入技能与面板引用。
 - `[CommandSet]`、`[CommandButton]`：面板与按钮定义。
 - `[SkillXxx]`：技能定义。
 - `[EffectXxx]` 的 Skill 效果器：写在 AE 段里的技能操作。
+- `[EffectXxx]` 的 CommandLink：写在 AE 段里的控制器→执行者链路。
 
 每条配置统一写成：
 
@@ -48,6 +49,7 @@
    - 5.14 Production
    - 5.15 Factory
 6. AE：Skill 效果器
+7. AE：CommandLink 指令链
 
 ## 一、General（全局配置）
 
@@ -454,6 +456,7 @@ Skill.<Stage>.KillOccupying=No ; 生成或放置建筑时是否压掉地基上�
 Skill.<Stage>.SpawnOnTerrains=Default ; 生成或放置建筑时的地形通过条件；其他可用值：Default=Overlay、地形对象、Rock、Wall、Water 都拒绝；Amphibious=Overlay、地形对象、Rock、Wall 拒绝，放行水面；Navy=整片地基都必须是水面，且没有 Overlay 与地形对象；Everywhere=不看地形
 Skill.Cast.PlacementWaitFrames=0 ; 建筑延迟落地的最大等待帧数；其他可用值：0=按地基格数自动（120 + 格数 × 3）；正整数=等待帧数
 Skill.Cast.SpawnType= ; 单数写法的生成类型，仅在 Cast.SpawnTypes 为空时生效；其他可用值：留空=不生成；类型名=等价于 Cast.SpawnTypes 写这一项、间隔写 0
+Skill.<Stage>.CommandLink.Skill= ; 该阶段开始时向已连接执行者下发技能命令的执行者技能段名；空=该阶段不转发；其他可用值：技能段名=执行者 B 要释放的 Skill.Type=Target 技能
 ```
 
 间隔的真实含义只有两种：
@@ -482,6 +485,15 @@ Skill.Cast.SpawnType= ; 单数写法的生成类型，仅在 Cast.SpawnTypes 为
 - 传送落点不可用时，建筑会就近找可放置格，仍找不到就退回原位。
 - 压掉地基建筑与地形判定是两件事：地形与 Overlay 在 Default、Amphibious、Navy 下始终是硬拒绝，KillOccupying 不能绕过；地基上的建筑只看 KillOccupying。单位生成不看这两项。
 - 生产建筑的放置固定读取释放段的 KillOccupying、SpawnOnTerrains 与 PlacementWaitFrames。
+
+CommandLink 技能传递：
+
+- 技能效果器统一按 `Skill.<Stage>.CommandLink.Skill` 读取；Windup / Channel / Cast 三段各自读取自己的键，`Skill.Cast.CommandLink.Skill` 只是 Cast 段的写法。A 的 `Skill.Type` 仍须为 `Target`，且该阶段的键非空时才在该阶段转发。
+- `CanCast` 不再自动要求 A 身上有 Link；A 的可用性只由普通 Skill 条件（Tech、前置、AE、标记、资源等）控制。Link 的新增/失效不通知 Skill UI。
+- 每个阶段的开始时对 A 身上全部有效 CommandLink 的执行者逐个处理，不按 B 指针去重；每个 B 必须是 Target 技能的执行者，先预检 B 的 `CanCast` 与目标合法性，再调用 B 的 `RequestCast`，传入 A 本次的 TargetKind / Cell / Target。Object 目标用 `IsValidTarget`，Cell 目标要求该技能 `AllowGround` 且 `IsCellAllowed`；B 的 READY、费用、冷却、充能、射程与 pending 仍由 B 自己的技能系统结算。
+- 预检不通过的 B 静默跳过，不调用它的 `RequestCast`，不播放它的失败反馈；没有可执行 B 时只记 debug log，A 的阶段继续。
+- 零时长规则沿用阶段系统：Windup 时长为 0 时整段跳过；Channel / Cast 时长为 0 时仍执行阶段开始效果，因此对应 CommandLink.Skill 仍执行。不在阶段结束时补发。
+- 该传递不额外发送 `SkillCastEvent::EnqueueBatch`，不调用 `ForceCast`。Link 变化本身不会改变 B 的技能状态。
 
 ### 5.8 阶段效果设置
 
@@ -902,4 +914,99 @@ Skill.KillChannelingMarks= ; 按标签打断的简写；空=不启用；其他�
 NotAffect* 优先：命中排除名单就不打断，不再看允许名单
 打断方式是直接取消这次施法：不播提示音，不退已经付出的费用与充能，已经开始走的冷却照常走
 被取消的引导不会再进入 Cast 阶段
+```
+
+## 七、AE：CommandLink 指令链
+
+> 完整标签、挂载示例、生命周期和原生命令转发说明见[CommandLink 全标签说明书](CommandLink-全标签说明书.md)。本节保留的是早期摘要；与完整手册冲突时以完整手册和当前阶段效果实现为准。
+
+CommandLink 是写在 AE 段里的关系组件。约定方向固定为：
+
+```text
+AE 宿主 pObject / 控制器 = 主控 A
+AE 来源 pSource / 执行者 = 被控 B
+```
+
+CommandLink 只描述“A 连接了 B”这一关系，不写死技能、目标、命令类型或筛选维度。A 的技能段决定技能路径要下发的技能；玩家直接对 A 使用的原版 Attack / Move / AttackMove / Stop 走原生命令通道转发给所有有效执行者。
+
+```ini
+CommandLink.Enable=Yes ; 唯一启用标记；Yes=本 AE 段是 CommandLink；No 或不写=普通 AE，不是 Link
+```
+
+规则：
+
+```text
+只有显式写 CommandLink.Enable=Yes 的 AE 段才是 CommandLink；没有该键时效果器不启用
+CommandLink 的执行者只由有效 Link 决定，不提供额外的分组过滤键
+AE 宿主必须是 Techno；宿主为 Bullet 或其他对象时该 Link 不生效
+AE 来源必须解析为 Techno：直接传 Techno 时记录该单位，传 Bullet 时按现有 AttachEffect::Attach 逻辑解析为 Bullet 的 owner，其他来源在 AttachEffect::Attach 中拒绝
+解析后的来源等于宿主时视为自链，拒绝挂载
+CommandLink 不会在 WhoIsShooter 中把被运输的执行者替换成运输载具，来源保持执行者 B
+```
+
+挂载与并存：
+
+```text
+本轮不提供自动挂载字段。需要通过现有 AE 施加路径把 CommandLink AE 施加到控制器 A，并以执行者 B 作为来源；GiftBox/Host 的 AttachEffectsToOwner 留待后续。
+同一 A 上可以同时存在多条同名 CommandLink：
+  以同一个 AE 段名、同一个来源 B 为一条 Link
+  不同 B 的 Link 并存
+  同一 B 的同名 Link 重复施加只保留一条；ResetDurationOnReapply=Yes 时沿用 AE 原有逻辑重置持续时间
+CommandLink 的并存不依赖 Cumulative=Attacker，Cumulative=Yes 也不会绕过去重
+CommandLink 不参与通用 Group 合并；不同来源不会被同组覆盖
+```
+
+生命周期与失效：
+
+```text
+Link 跟随 AttachEffectScript 生命周期
+A 死亡或 AE 被移除/到期：链路随 AE 清理
+B 死亡：现有 ObjectUnInit 监听清空 pSource，CommandLink 效果判定失效，A 的 AE 随之下线
+B 换 House：不清除 Link；技能路径按 B 当前 owner 校验，原生路径按本机玩家的原版能力检查，B 不再能被本机操作时通常跳过
+存档/读档：复用 AttachEffectScript 的 AEData、pSource 与 Token 序列化；多条 Link 随 A 的 AE 子树恢复，不另建关系表；旧原型的序列化字段已缩减，未做旧存档迁移/兼容验证
+执行者暂时进入 Limbo 不会立刻删除 Link；B 的技能执行仍会因 Limbo 被拒绝
+```
+
+有效 Link 与技能可用性：
+
+```text
+有效 Link = 当前激活的 CommandLinkEffect、宿主是控制器 Techno、执行者 B 未死亡且不等于 A
+Link 存在即筛选：A 身上全部有效 Link 的执行者都是候选，不按额外过滤键决定 A 命令哪个 B
+技能可用性只检查 A 身上是否存在至少一条有效 Link
+不检查 B 是否有目标技能、READY、费用、充能、冷却、目标合法性或射程
+Link 激活/暂停/恢复/失效时刷新 A 的技能可用性；刷新复用现有技能 UI 可用性通知
+```
+
+技能执行：
+
+```text
+示例：GHOST 的 Skill.Type=Target 技能在 CommandLink 相关配置中只写 Skill.Cast.CommandLink.Skill=SiloLaunchNuke，不写额外过滤键；SiloLaunchNuke 自身仍是 Skill.Type=Target
+A 的 Skill.Type=Target 技能在 Cast 阶段开始时触发
+按 B 指针去重后逐个检查：B 的 Target 技能存在、CanCast 通过、目标合法
+Object 目标走 IsValidTarget；Cell 目标要求 B 技能 AllowGround 且有 IsCellAllowed
+预检不过的 B 静默跳过，不播放 B 的失败反馈
+预检通过的 B 调用自己的 RequestCast，传入 A 的 TargetKind / Cell / Target
+B 走自己的费用、冷却、充能、射程、pending 规则；不调用 ForceCast
+不额外发送 SkillCastEvent::EnqueueBatch；命令只在 A 已同步的 Cast 阶段两端各执行一次
+只在 Cast 阶段开始时触发一次；技能引导段结束、持续引导、取消、预留充能、A 死亡取消 B 不在本轮实现
+```
+
+原生指令转发：
+
+```text
+原版 Attack / Move / AttackMove / Stop 不经过 SkillStatus，也不使用 Skill.Cast.CommandLink.Command
+A 必须是本地当前玩家拥有的有效 CommandLink 宿主；A 的有效 Link 执行者全部收到同一目标、同一目的地的原生命令
+Attack / Move / AttackMove 走 Queue_Mission → MEGAMISSION 事件通道；Stop 走 ClickedEvent(6) → IDLE 事件通道
+B 的有效性检查复用原版事件门槛（有效对象、未死亡、非 Limbo、IsActive）；能力检查复用原版 Can_Player_Move / Can_Player_Fire
+能力对应：Move 要 Can_Player_Move；Attack 要 Can_Player_Fire；AttackMove 要求 FootClass 且二者至少一项；Stop 要求二者至少一项
+原生转发不改写攻击移动语义：Queue_Mission 收到的是已经完成 AttackMove 转换的最终 mission；B 的 AttackMove 仍由原版 RespondMegaEventMission 按其能力转换
+B 已在本机选中集（ObjectClass::CurrentObjects）里时跳过，避免与 UI 直接下发给 B 的命令重复
+B 失效、无能力、或同一玩家事件队列里已有同一 House/Whom/Mission/Target/Destination 的事件时跳过
+多个控制器指向同一 B 时，以事件队列去重；转发为单跳，B 收到后不会继续转发
+原版事件队列容量为 128；转发时为 A 自身事件保留 1 个槽位，容量不足时停止追加 B 事件
+只在本地玩家输入路径生成 B 事件；A 和 B 的命令事件各生成一次，由原版事件系统同步广播，不新增 SkillCastEvent、ForceCast 或同步事件
+Kratos 自身技能靠近目标与 Stand 中继产生的 ClickedMission/ClickedEvent 处在抑制作用域内，不触发 CommandLink 原生转发
+planning 模式：Player_Assign_Mission 的 planning 分支不调用 Queue_Mission，Stop 在 planning 下由本实现跳过，保留原版拒绝路径；该模式未覆盖
+转发事件在 A 的自身事件之前入队；同帧执行顺序及目标在 B 先执行后失效的情况未实机验证
+未实机验证：多客户端同步、队列满载、B 同时被选中、多个控制器、planning、同帧顺序、与既有 hook 共存；其余见 SkillUI_IMPLEMENTED 的运行验收清单
 ```

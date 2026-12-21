@@ -93,6 +93,7 @@
     <ClCompile Include="src\Ext\EffectType\Effect\VectorEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\Effect\TurretSpinEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\Effect\BodySpinEffect.cpp" />
+    <ClCompile Include="src\Ext\EffectType\Effect\CommandLinkEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\State\StateEffect.cpp" />
     <ClCompile Include="src\Ext\EffectType\State\StateEffectScript.cpp" />
     <ClCompile Include="src\Ext\Helper\CastEx.cpp" />
@@ -181,6 +182,7 @@
     <ClCompile Include="src\Hooks\BuildingExtHook.cpp" />
     <ClCompile Include="src\Hooks\BulletExtHook.cpp" />
     <ClCompile Include="src\Hooks\BulletTypeExtHook.cpp" />
+    <ClCompile Include="src\Hooks\CommandLinkHook.cpp" />
     <ClCompile Include="src\Hooks\EBoltExtHook.cpp" />
     <ClCompile Include="src\Hooks\HouseExtHook.cpp" />
     <ClCompile Include="src\Hooks\GeneralHook.cpp" />
@@ -284,6 +286,7 @@
     <ClInclude Include="src\Ext\BulletType\Trajectory\StraightTrajectory.h" />
     <ClInclude Include="src\Ext\BulletType\Trajectory\TrajectoryData.h" />
     <ClInclude Include="src\Ext\Common\CommonStatus.h" />
+    <ClInclude Include="src\Ext\Common\CommandLinkNative.h" />
     <ClInclude Include="src\Ext\Common\ExpandAnimsData.h" />
     <ClInclude Include="src\Ext\Common\ExpandAnimsManager.h" />
     <ClInclude Include="src\Ext\Common\FireSuperManager.h" />
@@ -326,6 +329,8 @@
     <ClInclude Include="src\Ext\EffectType\Effect\FireSuperEffect.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\HostData.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\HostEffect.h" />
+    <ClInclude Include="src\Ext\EffectType\Effect\CommandLinkData.h" />
+    <ClInclude Include="src\Ext\EffectType\Effect\CommandLinkEffect.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\ImmuneData.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\ImmuneEffect.h" />
     <ClInclude Include="src\Ext\EffectType\Effect\InfoData.h" />

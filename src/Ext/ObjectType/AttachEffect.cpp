@@ -394,6 +394,7 @@ void AttachEffect::Attach(const AttachEffectData& data,
 
 	TechnoClass* pAttacker = nullptr;
 	HouseClass* pAttackingHouse = pSourceHouse;
+	const bool isCommandLink = data.CommandLink.Enable;
 	// 调整所属
 	if (!pSource)
 	{
@@ -422,6 +423,13 @@ void AttachEffect::Attach(const AttachEffectData& data,
 		Debug::Log("Warning: Attach AE [%s] to [%s] form a unknow source!\n", data.Name.c_str(), pObject->GetType()->ID);
 		return;
 	}
+	// CommandLink 的宿主是控制器，来源是执行者；两端都必须是 Techno 且不能自链
+	if (isCommandLink
+		&& (!pTechno || !pAttacker || pAttacker == pTechno))
+	{
+		Debug::Log("Warning: CommandLink AE [%s] needs a Techno host and a distinct Techno source!\n", data.Name.c_str());
+		return;
+	}
 	// 更改所属，如果需要
 	if (data.ReceiverOwn && pSource != pObject)
 	{
@@ -436,7 +444,7 @@ void AttachEffect::Attach(const AttachEffectData& data,
 		}
 	}
 	// 调整攻击者
-	if (!fromPassenger && data.FromTransporter && !IsDead(pAttacker))
+	if (!fromPassenger && data.FromTransporter && !IsDead(pAttacker) && !isCommandLink)
 	{
 		pAttacker = WhoIsShooter(pAttacker);
 	}

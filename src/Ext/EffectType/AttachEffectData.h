@@ -35,6 +35,7 @@
 #include "Effect/CopyData.h"
 #include "Effect/TraceData.h"
 #include "Effect/DamageControlData.h"
+#include "Effect/CommandLinkData.h"
 // State Effects
 #include <Ext/StateType/State/AntiBulletData.h>
 #include <Ext/StateType/State/BlackHoleData.h>
@@ -187,6 +188,7 @@ public:
 	EFFECT_VAR_DEFINE(Copy);
 	EFFECT_VAR_DEFINE(Trace);
 	EFFECT_VAR_DEFINE(DamageControl);
+	EFFECT_VAR_DEFINE(CommandLink);
 	// State Effects
 	EFFECT_VAR_DEFINE(AntiBullet);
 	EFFECT_VAR_DEFINE(BlackHole);
@@ -236,6 +238,7 @@ public:
 		EFFECT_VAR_READ(Copy);
 		EFFECT_VAR_READ(Trace);
 		EFFECT_VAR_READ(DamageControl);
+		EFFECT_VAR_READ(CommandLink);
 		// State Effects
 		EFFECT_VAR_READ(AntiBullet);
 		EFFECT_VAR_READ(BlackHole);
@@ -288,6 +291,7 @@ public:
 		EFFECT_VAR_SCRIPT_NAME(Stack);
 		EFFECT_VAR_SCRIPT_NAME(Vampire);
 		EFFECT_VAR_SCRIPT_NAME(DamageControl);
+		EFFECT_VAR_SCRIPT_NAME(CommandLink);
 		// State Effects
 		EFFECT_VAR_SCRIPT_NAME(AntiBullet);
 		EFFECT_VAR_SCRIPT_NAME(BlackHole);
@@ -342,6 +346,7 @@ public:
 			EFFECT_VAR_PROCESS(Copy)
 			EFFECT_VAR_PROCESS(Trace)
 			EFFECT_VAR_PROCESS(DamageControl)
+			EFFECT_VAR_PROCESS(CommandLink)
 			// State Effects
 			EFFECT_VAR_PROCESS(AntiBullet)
 			EFFECT_VAR_PROCESS(BlackHole)
@@ -492,5 +497,4 @@ public:
 	}
 
 };
-
 

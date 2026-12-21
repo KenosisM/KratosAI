@@ -163,6 +163,8 @@ namespace
 		out.RemoveTechs = reader->GetList<std::string>(prefix + "RemoveTech", {});
 		out.GrantTechStacks = reader->GetList<int>(prefix + "GrantTechStacks", {});
 		out.RemoveTechStacks = reader->GetList<int>(prefix + "RemoveTechStacks", {});
+		out.CommandLinkSkill = ReadString(reader, (prefix + "CommandLink.Skill").c_str(), "");
+		trim(out.CommandLinkSkill);
 		const std::string buildingEffect = uppercase(reader->Get<std::string>(
 			(prefix + "BuildingEffect").c_str(), ""));
 		if (buildingEffect == "ENGINEERCAPTURE" || buildingEffect == "ENGINEER"

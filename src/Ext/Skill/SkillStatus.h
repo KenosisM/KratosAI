@@ -741,6 +741,8 @@ private:
 	void MoveAwayFromTarget(const CellStruct& targetCell, int minRange);
 	bool StartEngineApproach(AbstractClass* target);
 	void StartActionAnim(const SkillActionAnimData& action, bool shpOnly);
+	void ApplyCommandLink(const SkillTypeData* data, const SkillStageData& stage,
+		uint8_t targetKind, CellStruct cell, TargetClass target);
 	void StartCast(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast);
 	void StartChannel(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast);
 	void BeginStage(const SkillTypeData* data, const SkillStageData& stage,

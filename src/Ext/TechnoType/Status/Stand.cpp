@@ -5,6 +5,7 @@
 #include <Ext/Helper/Scripts.h>
 
 #include <Ext/EffectType/AttachEffectScript.h>
+#include <Ext/Common/CommandLinkNative.h>
 #include <Ext/EffectType/Effect/StandEffect.h>
 #include <Ext/SyncEventType/TechnoScriptCommandEvent.h>
 
@@ -203,6 +204,7 @@ void TechnoStatus::OnGuardCommand_Stand()
 		if (!TechnoScriptCommandEvent::IsEngineAlreadySent() && TechnoScriptCommandEvent::IsCurrentInitiator())
 		{
 			CellClass* pCell = pTechno->GetCellAgain();
+			CommandLink::NativeForwardGuard nativeForwardGuard;
 			pTechno->ClickedMission(Mission::Area_Guard, reinterpret_cast<ObjectClass*>(pCell), nullptr, nullptr);
 		}
 	}
@@ -215,6 +217,7 @@ void TechnoStatus::OnStopCommand_Stand()
 		// 同 OnGuardCommand_Stand：Stop 的原版命令是那条 IDLE（vtable+0x374）。
 		if (!TechnoScriptCommandEvent::IsEngineAlreadySent() && TechnoScriptCommandEvent::IsCurrentInitiator())
 		{
+			CommandLink::NativeForwardGuard nativeForwardGuard;
 			pTechno->ClickedEvent(NetworkEvents::Idle);
 		}
 	}

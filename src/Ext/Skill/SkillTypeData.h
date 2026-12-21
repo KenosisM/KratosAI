@@ -261,6 +261,7 @@ struct SkillStageData
 	std::vector<SkillChannelAttachData> AttachEffects{};
 	std::vector<SkillChannelAttachData> RemoveEffects{};
 	std::vector<SkillSpawnData> Spawns{};
+	std::string CommandLinkSkill{};
 	std::string PreviewBuilding{};
 	bool PreviewBuildingOnTerrainsSet = false;
 	FoundationTerrainMode PreviewBuildingOnTerrains = FoundationTerrainMode::Default;

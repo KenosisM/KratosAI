@@ -17,6 +17,7 @@ namespace SkillPerf
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Common/PlacementManager.h>
 #include <Ext/Common/CommonStatus.h>
+#include <Ext/Common/CommandLinkNative.h>
 #include <Utilities/GeneralUtils.h>
 #include <Ext/Helper/Status.h>
 
@@ -51,6 +52,7 @@ namespace SkillUiReport
 #include <Ext/EffectType/Effect/CounterData.h>
 #include <Ext/EffectType/Effect/CounterEffect.h>
 #include <Ext/EffectType/Effect/VectorEffect.h>
+#include <Ext/EffectType/Effect/CommandLinkEffect.h>
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Gift.h>
 #include <LocomotionClass.h>
@@ -4275,7 +4277,6 @@ bool SkillStatus::CanCast(uint64_t skillId, SkillAvailability availability)
 	{
 		return false;
 	}
-
 	return this->CheckPreconditions(data) && this->CanPay(data);
 }
 
@@ -5449,6 +5450,7 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		{
 			ObjectClass* object = target.As_Object()
 				? abstract_cast<ObjectClass*>(target.As_Object()) : nullptr;
+			CommandLink::NativeForwardGuard nativeForwardGuard;
 			issued = object && this->pTechno->ClickedMission(
 				Mission::Attack, object, nullptr, nullptr);
 		}
@@ -5457,6 +5459,7 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			CellClass* targetCell = MapClass::Instance->GetCellAt(cell);
 			ObjectClass* targetObject = target.As_Object()
 				? abstract_cast<ObjectClass*>(target.As_Object()) : nullptr;
+			CommandLink::NativeForwardGuard nativeForwardGuard;
 			issued = targetCell && this->pTechno->ClickedMission(
 				Mission::Attack, targetObject, targetCell, nullptr);
 		}
@@ -6078,6 +6081,7 @@ void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 	if (pTargetCell)
 	{
 		this->Pending.IssuingCommand = true;
+		CommandLink::NativeForwardGuard nativeForwardGuard;
 		this->pTechno->ClickedMission(Mission::Move, nullptr, pTargetCell, nullptr);
 		this->Pending.IssuingCommand = false;
 	}
@@ -6434,6 +6438,7 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 	}
 	this->LockInfantryFacing(targetKind, target, cell);
 	this->ApplyStageTarget(data, stage, targetKind, target, cell);
+	this->ApplyCommandLink(data, stage, targetKind, cell, target);
 	if (hooksBeforePending)
 	{
 		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
@@ -6488,6 +6493,146 @@ void SkillStatus::FinishStage(const SkillTypeData* data, const SkillStageData& s
 	}
 }
 
+namespace
+{
+	bool CanExecuteCommandLinkSkillTarget(const SkillTypeData* data, SkillStatus* status,
+		uint8_t targetKind, const CellStruct& cell, TargetClass target)
+	{
+		if (!data || !status || data->Type != SkillType::Target)
+		{
+			return false;
+		}
+		if (data->HasBuildingEffect() || data->HasOwnerTransfer())
+		{
+			if (targetKind != 2)
+			{
+				return false;
+			}
+			if (data->HasBuildingEffect()
+				&& !abstract_cast<BuildingClass*>(target.As_Object()))
+			{
+				return false;
+			}
+		}
+		if (targetKind == 2)
+		{
+			AbstractClass* targetObject = target.As_Object();
+			if (!targetObject)
+			{
+				return false;
+			}
+			if (!status->IsCellAllowed(data->Id, cell))
+			{
+				return false;
+			}
+			return status->IsValidTarget(data->Id, targetObject);
+		}
+		if (targetKind == 1)
+		{
+			return data->AllowGround && status->IsCellAllowed(data->Id, cell);
+		}
+		if (targetKind == 0)
+		{
+			return data->UseOnSelf;
+		}
+		return false;
+	}
+
+	bool ExecuteCommandLinkSkill(const CommandLink::Command& command)
+	{
+		if (command.Kind != CommandLink::CommandKind::Skill
+			|| command.SkillId == 0
+			|| !command.Controller
+			|| !command.Executor
+			|| command.Executor == command.Controller)
+		{
+			return false;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(command.Executor);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (!status)
+		{
+			return false;
+		}
+		SkillTypeData* skill = SkillTypeRegistry::Get(command.SkillId);
+		if (!skill || skill->Type != SkillType::Target)
+		{
+			return false;
+		}
+		if (!status->CanCast(command.SkillId))
+		{
+			return false;
+		}
+		if (!CanExecuteCommandLinkSkillTarget(skill, status,
+			command.TargetKind, command.Cell, command.Target))
+		{
+			return false;
+		}
+		status->RequestCast(command.SkillId, command.TargetKind, command.Cell, command.Target);
+		return true;
+	}
+
+	bool ExecuteCommandLinkCommand(const CommandLink::Command& command)
+	{
+		switch (command.Kind)
+		{
+		case CommandLink::CommandKind::Skill:
+			return ExecuteCommandLinkSkill(command);
+		default:
+			return false;
+		}
+	}
+}
+
+void SkillStatus::ApplyCommandLink(const SkillTypeData* data, const SkillStageData& stage,
+	uint8_t targetKind, CellStruct cell, TargetClass target)
+{
+	if (!data || !this->pTechno || data->Type != SkillType::Target || stage.CommandLinkSkill.empty())
+	{
+		return;
+	}
+	SkillTypeData* executorSkill = SkillTypeRegistry::GetOrRegister(stage.CommandLinkSkill);
+	if (!executorSkill)
+	{
+		Debug::Log("[CommandLink] controller=%s unknown executor skill [%s]\n",
+			this->pTechno->GetTechnoType()->ID, stage.CommandLinkSkill.c_str());
+		return;
+	}
+	if (executorSkill->Type != SkillType::Target)
+	{
+		Debug::Log("[CommandLink] controller=%s executor skill [%s] is not Target type\n",
+			this->pTechno->GetTechnoType()->ID, executorSkill->ID.c_str());
+		return;
+	}
+	const std::vector<CommandLink::Endpoint> endpoints =
+		CommandLink::GetExecutors(this->pTechno);
+	int requested = 0;
+	for (const CommandLink::Endpoint& endpoint : endpoints)
+	{
+		if (!endpoint.SyncSkill)
+		{
+			continue;
+		}
+		CommandLink::Command command{};
+		command.Kind = CommandLink::CommandKind::Skill;
+		command.Controller = this->pTechno;
+		command.Executor = endpoint.Executor;
+		command.SkillId = executorSkill->Id;
+		command.TargetKind = targetKind;
+		command.Cell = cell;
+		command.Target = target;
+		if (ExecuteCommandLinkCommand(command))
+		{
+			++requested;
+		}
+	}
+	if (requested == 0)
+	{
+		Debug::Log("[CommandLink] controller=%s skill=%s links=%zu requested=0\n",
+			this->pTechno->GetTechnoType()->ID, stage.CommandLinkSkill.c_str(), endpoints.size());
+	}
+}
+
 void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	CellStruct cell, TargetClass target, bool autoCast)
 {
@@ -6502,6 +6647,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 	// Instant cast: apply every configured cast effect once.
 	if (data->Cast.Duration <= 0)
 	{
+		this->ApplyCommandLink(data, data->Cast, targetKind, cell, target);
 		this->ApplyStageHooks(data, data->Cast.Hooks, true, target, cell, data->Cast.Settings);
 		for (const SkillChannelWeaponData& weapon : data->Cast.Weapons)
 		{
@@ -6534,6 +6680,7 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 
 	if (!data->Channel.Infinite && data->Channel.Duration <= 0)
 	{
+		this->ApplyCommandLink(data, data->Channel, targetKind, cell, target);
 		this->ApplyStageHooks(data, data->Channel.Hooks, true, target, cell, data->Channel.Settings);
 		this->FinishStage(data, data->Channel, cell, target, false, false);
 		this->StartCast(data, targetKind, cell, target, autoCast);
@@ -6718,6 +6865,7 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRa
 	if (pTargetCell)
 	{
 		this->Pending.IssuingCommand = true;
+		CommandLink::NativeForwardGuard nativeForwardGuard;
 		this->pTechno->ClickedMission(Mission::Move, nullptr, pTargetCell, nullptr);
 		this->Pending.IssuingCommand = false;
 	}
