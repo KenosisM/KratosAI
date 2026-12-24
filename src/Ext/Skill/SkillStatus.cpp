@@ -920,6 +920,18 @@ void SkillStatus::ProcessAutoCast()
 		{
 			return;
 		}
+		const CoordStruct targetPos = target->GetCoords();
+		const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
+		const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
+		const long long distance = dx * dx + dy * dy;
+		if (!unlimitedRange && distance > maxRange * maxRange)
+		{
+			return;
+		}
+		if (data->MinRange > 0 && distance < minRange * minRange)
+		{
+			return;
+		}
 		if (data->AutoCastTargetFilter.HasMarks())
 		{
 			std::vector<std::string> marks{};
@@ -936,19 +948,6 @@ void SkillStatus::ProcessAutoCast()
 		{
 			return;
 		}
-
-			const CoordStruct targetPos = target->GetCoords();
-			const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
-			const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
-			const long long distance = dx * dx + dy * dy;
-			if (!unlimitedRange && distance > maxRange * maxRange)
-			{
-				return;
-			}
-			if (data->MinRange > 0 && distance < minRange * minRange)
-			{
-				return;
-			}
 
 			if (!bestTarget || distance < bestDistance)
 			{
