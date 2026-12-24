@@ -647,11 +647,53 @@ static std::vector<TechnoClass*> ResolveUnitKeys(const std::vector<UnitKey>& key
 {
 	std::vector<TechnoClass*> units{};
 	units.reserve(keys.size());
-	for (const UnitKey& key : keys)
+	if (keys.empty() || !TechnoClass::Array)
 	{
-		if (TechnoClass* unit = key.Resolve())
+		return units;
+	}
+	if (keys.size() == 1)
+	{
+		if (TechnoClass* unit = keys.front().Resolve())
 		{
 			units.push_back(unit);
+		}
+		return units;
+	}
+
+	std::unordered_map<DWORD, TechnoClass*> resolved{};
+	resolved.reserve(keys.size());
+	size_t unresolved = 0;
+	for (const UnitKey& key : keys)
+	{
+		if (key.UniqueID && resolved.emplace(key.UniqueID, nullptr).second)
+		{
+			++unresolved;
+		}
+	}
+	if (resolved.empty())
+	{
+		return units;
+	}
+	for (int i = 0; i < TechnoClass::Array->Count && unresolved > 0; ++i)
+	{
+		TechnoClass* unit = TechnoClass::Array->Items[i];
+		if (!unit)
+		{
+			continue;
+		}
+		auto it = resolved.find(unit->UniqueID);
+		if (it != resolved.end() && !it->second)
+		{
+			it->second = unit;
+			--unresolved;
+		}
+	}
+	for (const UnitKey& key : keys)
+	{
+		auto it = resolved.find(key.UniqueID);
+		if (it != resolved.end() && it->second)
+		{
+			units.push_back(it->second);
 		}
 	}
 	return units;

@@ -92,6 +92,15 @@ namespace
 		}
 		return false;
 	}
+	bool RuntimeHasTimerWork(const SkillRuntime& runtime, const SkillTypeData* data)
+	{
+		if (runtime.Cooldown > 0 || runtime.RechargeTimer > 0)
+		{
+			return true;
+		}
+		return data && data->MaxCharges > 0 && data->ChargeTime > 0
+			&& runtime.ChargeCount < data->MaxCharges;
+	}
 
 	constexpr int64_t FixedScale = 1000;
 	int64_t Quantize(double value)
@@ -283,8 +292,9 @@ void SkillStatus::RefreshLimboTimerWatcher()
 	bool hasTimer = false;
 	for (const auto& [skillId, runtime] : this->Runtimes)
 	{
-		(void)skillId;
-		if (runtime.Cooldown > 0 || runtime.RechargeTimer > 0)
+		const SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (RuntimeHasTimerWork(runtime, data))
 		{
 			hasTimer = true;
 			break;
@@ -328,10 +338,7 @@ bool SkillStatus::ScanPendingWork() const
 	{
 		const SkillTypeData* data = runtime.Data
 			? runtime.Data : SkillTypeRegistry::Get(skillId);
-		if (runtime.Cooldown > 0
-			|| runtime.RechargeTimer > 0
-			|| (data && data->MaxCharges > 0 && data->ChargeTime > 0
-				&& runtime.ChargeCount < data->MaxCharges))
+		if (RuntimeHasTimerWork(runtime, data))
 		{
 			return true;
 		}
@@ -489,6 +496,7 @@ SkillRuntime SkillStatus::MakeRuntime(const SkillTypeData* data, int order) cons
 		return runtime;
 	}
 	runtime.SkillId = data->Id;
+	runtime.Data = const_cast<SkillTypeData*>(data);
 	runtime.Order = order;
 	runtime.Cooldown = std::max(0, data->InitialCooldown);
 	TechnoClass* techno = const_cast<SkillStatus*>(this)->pTechno;
@@ -816,7 +824,8 @@ void SkillStatus::ProcessAutoCast()
 
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
-		SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+		SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
 		if (!data || !runtime.AutoCastEnabled)
 		{
 			continue;
@@ -957,10 +966,6 @@ void SkillStatus::ProcessAutoCast()
 				}
 			};
 			scanArray(TechnoClass::Array.get());
-			scanArray(InfantryClass::Array.get());
-			scanArray(UnitClass::Array.get());
-			scanArray(BuildingClass::Array.get());
-			scanArray(AircraftClass::Array.get());
 		}
 		else
 		{
@@ -2855,12 +2860,19 @@ void SkillStatus::OnLogicUpdate(EventSystem* sender, Event e, void* args)
 	{
 		return;
 	}
-	const std::vector<DWORD> watchers{
-		SkillUiReport::LimboTimerWatchers.begin(), SkillUiReport::LimboTimerWatchers.end() };
-	for (DWORD unitId : watchers)
+	if (SkillUiReport::LimboTimerWatchers.empty() || !TechnoClass::Array)
 	{
-		TechnoClass* unit = FindTechnoById(unitId);
+		return;
+	}
+	for (int i = 0; i < TechnoClass::Array->Count; ++i)
+	{
+		TechnoClass* unit = TechnoClass::Array->Items[i];
 		if (!unit || !unit->InLimbo)
+		{
+			continue;
+		}
+		if (SkillUiReport::LimboTimerWatchers.find(unit->UniqueID)
+			== SkillUiReport::LimboTimerWatchers.end())
 		{
 			continue;
 		}
@@ -3077,6 +3089,10 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 		--this->AutoCastEnabledCount;
 	}
 	this->Runtimes[skillId] = runtime;
+	if (SkillRuntime* restored = this->GetRuntime(skillId))
+	{
+		restored->Data = SkillTypeRegistry::Get(skillId);
+	}
 	if (runtime.AutoCastEnabled)
 	{
 		++this->AutoCastEnabledCount;
