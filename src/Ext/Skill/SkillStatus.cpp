@@ -2937,14 +2937,32 @@ void SkillStatus::OnAmmoChanged(TechnoClass* unit, int oldValue, int newValue)
 
 void SkillStatus::OnMoneyChanged(HouseClass* house, int oldValue, int newValue)
 {
-	if (!house || oldValue == newValue)
+	if (!house || oldValue == newValue || SkillUiReport::MoneyWatchers.empty()
+		|| !TechnoClass::Array)
 	{
 		return;
 	}
-	for (DWORD unitId : SkillUiReport::MoneyWatchers)
+	if (SkillUiReport::MoneyWatchers.size() == 1)
 	{
-		TechnoClass* unit = FindTechnoById(unitId);
+		TechnoClass* unit = FindTechnoById(*SkillUiReport::MoneyWatchers.begin());
 		if (!unit || unit->Owner != house)
+		{
+			return;
+		}
+		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		if (status)
+		{
+			status->CheckCostReports(newValue);
+		}
+		return;
+	}
+	for (int i = 0; i < TechnoClass::Array->Count; ++i)
+	{
+		TechnoClass* unit = TechnoClass::Array->Items[i];
+		if (!unit || unit->Owner != house
+			|| SkillUiReport::MoneyWatchers.find(unit->UniqueID)
+				== SkillUiReport::MoneyWatchers.end())
 		{
 			continue;
 		}
