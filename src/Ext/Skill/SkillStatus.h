@@ -727,7 +727,7 @@ private:
 	bool HasPendingWork() const;
 	bool ScanPendingWork() const;
 	void InvalidateWorkCache() const;
-	void ProcessRuntimeRemaining();
+	void ProcessRuntimeRemaining(bool advanceAutoCastTimers = false);
 	void RefreshLimboTimerWatcher();
 	void ProcessPendingCast();
 	void UpdateProductions();

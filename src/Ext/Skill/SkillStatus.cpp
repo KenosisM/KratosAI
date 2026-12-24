@@ -233,7 +233,7 @@ void SkillStatus::Awake()
 	RebuildRuntimes();
 }
 
-void SkillStatus::ProcessRuntimeRemaining()
+void SkillStatus::ProcessRuntimeRemaining(bool advanceAutoCastTimers)
 {
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
@@ -278,6 +278,22 @@ void SkillStatus::ProcessRuntimeRemaining()
 			else
 			{
 				runtime.RechargeTimer = 0;
+			}
+		}
+
+		if (advanceAutoCastTimers)
+		{
+#ifdef _DEBUG
+			if (runtime.Cooldown > 0 || runtime.AutoCastEnabled
+				|| (data->MaxCharges > 0 && data->ChargeTime > 0
+					&& runtime.ChargeCount < data->MaxCharges))
+			{
+				++SkillPerf::StatusUpdateTicks;
+			}
+#endif
+			if (runtime.AutoCastEnabled && runtime.AutoCastTimer > 0)
+			{
+				--runtime.AutoCastTimer;
 			}
 		}
 	}
@@ -441,7 +457,7 @@ void SkillStatus::OnUpdate()
 	}
 	this->InvalidateWorkCache();
 	this->HoldInfantryFacing();
-	this->ProcessRuntimeRemaining();
+	this->ProcessRuntimeRemaining(true);
 	if (this->ActionActive)
 	{
 		++this->ActionElapsed;
@@ -457,30 +473,6 @@ void SkillStatus::OnUpdate()
 		if (--this->ActionOneShotTimer <= 0)
 		{
 			this->StopActionAnim();
-		}
-	}
-
-	for (auto& [skillId, runtime] : this->Runtimes)
-	{
-		SkillTypeData* data = runtime.Data
-			? runtime.Data : SkillTypeRegistry::Get(skillId);
-		if (!data)
-		{
-			continue;
-		}
-		if (runtime.Cooldown <= 0 && !runtime.AutoCastEnabled
-			&& (data->MaxCharges <= 0 || data->ChargeTime <= 0
-				|| runtime.ChargeCount >= data->MaxCharges))
-		{
-			continue;
-		}
-
-#ifdef _DEBUG
-		++SkillPerf::StatusUpdateTicks;
-#endif
-		if (runtime.AutoCastEnabled && runtime.AutoCastTimer > 0)
-		{
-			--runtime.AutoCastTimer;
 		}
 	}
 
