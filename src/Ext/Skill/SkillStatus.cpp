@@ -2580,9 +2580,18 @@ void SkillStatus::FinalizePlacedProduction(uint64_t skillId)
 
 void SkillStatus::UpdateFactoryRuntime()
 {
-	this->UpdateFactoryDoors();
-	this->UpdateFactoryPendingSpawns();
-	this->UpdateFactoryUnitRuntimes();
+	if (!this->FactoryDoors.empty())
+	{
+		this->UpdateFactoryDoors();
+	}
+	if (!this->FactoryPendingSpawns.empty())
+	{
+		this->UpdateFactoryPendingSpawns();
+	}
+	if (!this->FactoryRuntimes.empty())
+	{
+		this->UpdateFactoryUnitRuntimes();
+	}
 }
 
 void SkillStatus::UpdateProductions()
