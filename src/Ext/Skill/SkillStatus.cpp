@@ -430,7 +430,12 @@ void SkillStatus::OnUpdate()
 
 	if (!this->HasPendingWork())
 	{
-		this->RefreshLimboTimerWatcher();
+		if (this->pTechno
+			&& SkillUiReport::LimboTimerWatchers.find(this->pTechno->UniqueID)
+				!= SkillUiReport::LimboTimerWatchers.end())
+		{
+			this->RefreshLimboTimerWatcher();
+		}
 		perfFinish();
 		return;
 	}
