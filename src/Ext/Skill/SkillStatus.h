@@ -732,6 +732,8 @@ private:
 	void ProcessPendingCast();
 	void UpdateProductions();
 	void ProcessAutoCast();
+	bool IsValidTargetWithMarks(uint64_t skillId, AbstractClass* target,
+		const std::vector<std::string>* marks);
 	bool IsInRangeFrom(const CellStruct& targetCell, int range, int minRange,
 		const CoordStruct& origin);
 	bool IsTooCloseFrom(const CellStruct& targetCell, int minRange,

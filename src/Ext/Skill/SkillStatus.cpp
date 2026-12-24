@@ -892,6 +892,11 @@ void SkillStatus::ProcessAutoCast()
 		const bool unlimitedRange = range < 0;
 		const long long maxRange = static_cast<long long>(range) * 256;
 		const long long minRange = static_cast<long long>(data->MinRange) * 256;
+		const bool autoCastMarks = data->AutoCastTargetFilter.HasMarks();
+		const bool targetMarks = data->Type == SkillType::Target
+			&& data->TargetFilter.HasMarks();
+		const bool shareMarks = autoCastMarks && targetMarks;
+		std::vector<std::string> marksBuffer{};
 		auto considerTarget = [&](TechnoClass* target)
 		{
 			if (!target || target == this->pTechno || !target->IsAlive || target->InLimbo)
@@ -932,19 +937,21 @@ void SkillStatus::ProcessAutoCast()
 		{
 			return;
 		}
-		if (data->AutoCastTargetFilter.HasMarks())
+		if (autoCastMarks)
 		{
-			std::vector<std::string> marks{};
+			marksBuffer.clear();
 			if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
 			{
-				targetAE->GetMarks(marks);
+				targetAE->GetMarks(marksBuffer);
 			}
-			if (!data->AutoCastTargetFilter.OnMark(marks))
+			if (!data->AutoCastTargetFilter.OnMark(marksBuffer))
 			{
 				return;
 			}
 		}
-		if (data->Type == SkillType::Target && !this->IsValidTarget(skillId, target))
+		if (data->Type == SkillType::Target
+			&& !this->IsValidTargetWithMarks(skillId, target,
+				shareMarks ? &marksBuffer : nullptr))
 		{
 			return;
 		}
@@ -5547,6 +5554,12 @@ void SkillStatus::SetAutoCastEnabled(uint64_t skillId, bool enabled)
 }
 bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 {
+	return this->IsValidTargetWithMarks(skillId, target, nullptr);
+}
+
+bool SkillStatus::IsValidTargetWithMarks(uint64_t skillId, AbstractClass* target,
+	const std::vector<std::string>* cachedMarks)
+{
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	TechnoClass* techno = abstract_cast<TechnoClass*>(target);
 	if (!data || data->Type != SkillType::Target || !techno)
@@ -5580,14 +5593,24 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 		}
 		if (data->TargetFilter.HasMarks())
 		{
-			std::vector<std::string> marks{};
-			if (AttachEffect* targetAE = GetAEManager<TechnoExt>(building))
+			if (cachedMarks)
 			{
-				targetAE->GetMarks(marks);
+				if (!data->TargetFilter.OnMark(*cachedMarks))
+				{
+					return false;
+				}
 			}
-			if (!data->TargetFilter.OnMark(marks))
+			else
 			{
-				return false;
+				std::vector<std::string> marks{};
+				if (AttachEffect* targetAE = GetAEManager<TechnoExt>(building))
+				{
+					targetAE->GetMarks(marks);
+				}
+				if (!data->TargetFilter.OnMark(marks))
+				{
+					return false;
+				}
 			}
 		}
 		return true;
@@ -5626,14 +5649,24 @@ bool SkillStatus::IsValidTarget(uint64_t skillId, AbstractClass* target)
 
 	if (data->TargetFilter.HasMarks())
 	{
-		std::vector<std::string> marks{};
-		if (AttachEffect* targetAE = GetAEManager<TechnoExt>(techno))
+		if (cachedMarks)
 		{
-			targetAE->GetMarks(marks);
+			if (!data->TargetFilter.OnMark(*cachedMarks))
+			{
+				return false;
+			}
 		}
-		if (!data->TargetFilter.OnMark(marks))
+		else
 		{
-			return false;
+			std::vector<std::string> marks{};
+			if (AttachEffect* targetAE = GetAEManager<TechnoExt>(techno))
+			{
+				targetAE->GetMarks(marks);
+			}
+			if (!data->TargetFilter.OnMark(marks))
+			{
+				return false;
+			}
 		}
 	}
 
