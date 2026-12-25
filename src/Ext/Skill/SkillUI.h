@@ -576,6 +576,7 @@ public:
 	void DrawRangeCircles();
 	void DrawCastQueueLines();
 	void DrawPlacementPreview();
+	void RenderTacticalOverlays();
 	void ProcessTargetingInput();
 	bool IsTargeting() const;
 	void RecordResolvedTargetingClick(const CellStruct& cell, ObjectClass* object);

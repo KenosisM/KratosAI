@@ -7563,8 +7563,7 @@ void SkillUIManager::ProcessTargetingInput()
 		return;
 	}
 
-	if (!this->TargetingRepeat
-		&& IsGameplayKeyboardAllowed()
+	if (IsGameplayKeyboardAllowed()
 		&& (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0)
 	{
 		this->CancelTargeting();
@@ -8590,6 +8589,7 @@ void SkillUIManager::DrawCastQueueLines()
 			continue;
 		}
 
+		const RectangleStruct& clipRect = DSurface::ViewBounds.get();
 		CoordStruct start = unit->GetCoords();
 		Point2D previous{};
 		bool hasPrevious = false;
@@ -8600,7 +8600,12 @@ void SkillUIManager::DrawCastQueueLines()
 			{
 				if (hasPrevious)
 				{
-					surface->DrawLine(&previous, &screen, color);
+					Point2D a = previous;
+					Point2D b = screen;
+					if (ClipOverlayLine(a, b, clipRect))
+					{
+						surface->DrawLine(&a, &b, color);
+					}
 				}
 				previous = screen;
 				hasPrevious = true;
@@ -9049,20 +9054,26 @@ void SkillUIManager::OnLoadGame(EventSystem* sender, Event e, void* args)
 	}
 }
 
+void SkillUIManager::RenderTacticalOverlays()
+{
+	try
+	{
+		this->DrawCastQueueLines();
+		this->DrawRangeCircles();
+		this->DrawPlacementPreview();
+	}
+	catch (...)
+	{
+		Debug::Log("[SkillUI] range circle or placement preview draw exception\n");
+	}
+}
+
 void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 {
+	(void)sender;
+	(void)e;
 	if (args == EventArgsLate)
 	{
-		try
-		{
-			SkillUIManager::Instance.DrawCastQueueLines();
-			SkillUIManager::Instance.DrawRangeCircles();
-			SkillUIManager::Instance.DrawPlacementPreview();
-		}
-		catch (...)
-		{
-			Debug::Log("[SkillUI] range circle or placement preview draw exception\n");
-		}
 		return;
 	}
 

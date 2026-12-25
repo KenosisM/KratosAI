@@ -186,6 +186,66 @@ DEFINE_HOOK(0x69317D, ScrollClass_WM_LButtonDown_SkillUI, 0x8)
 	return 0;
 }
 
+// ScrollClass::Message_Handler (0x6930A0) -> WM_RBUTTONDOWN branch, right after
+// Resolve_Point succeeded. Skipping to 0x693408 when hovering an on-screen
+// SkillPanel keeps ScrollClass::IsMouseDown false so nudging or releasing RMB
+// off the button never coast-scrolls or runs Unselect_All().
+DEFINE_HOOK(0x69330E, ScrollClass_WM_RButtonDown_SkillUI, 0x6)
+{
+	enum { BreakSwitch = 0x693408 };
+
+	if (SkillUIManager::Instance.IsMouseOver())
+	{
+		return BreakSwitch;
+	}
+
+	return 0;
+}
+
+// Keyboard_Process (0x55DEE0) -> `if (plain == KN_ESC) Queue_Options();`.
+// Cancel skill targeting / building placement (including Shift-repeat) on ESC
+// without opening the pause/options dialog.
+DEFINE_HOOK(0x55E07E, KeyboardProcess_EscCancelTargeting_SkillUI, 0x5)
+{
+	enum { SkipQueueOptions = 0x55E083 };
+	static bool swallowNextEscRelease = false;
+
+	const int* const pInput = R->EBP<const int*>();
+	const bool isRelease = pInput && ((*pInput & 0x0800) != 0);
+	if (isRelease)
+	{
+		if (swallowNextEscRelease)
+		{
+			swallowNextEscRelease = false;
+			return SkipQueueOptions;
+		}
+		return 0;
+	}
+
+	if (SkillUIManager::Instance.IsTargeting())
+	{
+		swallowNextEscRelease = true;
+		SkillUIManager::Instance.CancelActiveTargetingFromRightClick();
+		if (MouseClass* mouse = MouseClass::Instance)
+		{
+			mouse->UpdateCursor(MouseCursorType::Default, false);
+		}
+		return SkipQueueOptions;
+	}
+
+	swallowNextEscRelease = false;
+	return 0;
+}
+
+// GScreenClass::Render (0x4F4480) -> immediately after TacticalMap foreground
+// and Sidebar blit, BEFORE GScreenClass::Buttons->Draw_All(false), chat messages,
+// and tooltips so tactical overlays render beneath UI panels and tooltips.
+DEFINE_HOOK(0x4F4547, GScreenClass_Render_BeforeButtons_SkillUI, 0x6)
+{
+	SkillUIManager::Instance.RenderTacticalOverlays();
+	return 0;
+}
+
 DEFINE_HOOK(0x4AAE90, DisplayClass_MouseLeftUp_SkillUI, 0x8)
 {
 	enum { SkipHoverCursor = 0x4AB796 };

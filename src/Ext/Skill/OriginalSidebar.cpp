@@ -710,21 +710,29 @@ void OriginalSidebar::SyncSkillTooltip()
 DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)
 {
 	if (!SidebarClass::Instance
-		|| !OriginalSidebar::TabOverrideActive(SidebarClass::Instance->ActiveTabIndex)
-		|| !WWMouseClass::Instance)
+		|| !OriginalSidebar::TabOverrideActive(SidebarClass::Instance->ActiveTabIndex))
 	{
 		return 0;
 	}
 
-	Point2D point{};
-	if (!WWMouseClass::Instance->GetCoords(&point))
+	// SelectClass::Action(unsigned flags, KeyNumType& key, int modifier)
+	// Prologue at 0x6AAD00 did `sub esp, 9Ch; push edi`, so `flags` is at [esp + 0xA4].
+	// SelectButton includes LEFTUP (hover); only forward actual press events, and
+	// always skip native SelectClass::Action while this tab is overridden.
+	const int rawFlags = R->Stack<int>(0xA4);
+	const int leftPress = static_cast<int>(GadgetFlag::LeftPress);
+	const int rightPress = static_cast<int>(GadgetFlag::RightPress);
+	if ((rawFlags & (leftPress | rightPress)) != 0 && WWMouseClass::Instance)
 	{
-		return 0;
+		Point2D point{};
+		if (WWMouseClass::Instance->GetCoords(&point))
+		{
+			const GadgetFlag pressFlag = (rawFlags & rightPress) != 0
+				? GadgetFlag::RightPress : GadgetFlag::LeftPress;
+			OriginalSidebar::HandleClickAt(point, pressFlag);
+		}
 	}
-
-	const GadgetFlag flags = (GetAsyncKeyState(VK_RBUTTON) & 0x8000)
-		? GadgetFlag::RightPress : GadgetFlag::LeftPress;
-	return OriginalSidebar::HandleClickAt(point, flags) ? 0x6AAD14 : 0;
+	return 0x6AAD14;
 }
 
 DEFINE_HOOK(0x6A6FDF, OriginalSidebar_SkipNativeStrip, 0x5)
@@ -739,6 +747,12 @@ DEFINE_HOOK(0x6A6FDF, OriginalSidebar_SkipNativeStrip, 0x5)
 	if (tab < 0 || tab >= 4
 		|| !OriginalSidebar::TabOverrideActive(tab))
 	{
+		if (OriginalSidebar::LastRenderedActiveTab != -1)
+		{
+			OriginalSidebar::LastRenderedActiveTab = -1;
+			OriginalSidebar::ClearPanelSidebarFlags();
+			OriginalSidebar::SyncSkillTooltip();
+		}
 		return 0;
 	}
 
@@ -784,13 +798,17 @@ DEFINE_HOOK(0x777991, OriginalSidebar_WheelScroll, 0x7)
 		if (OriginalSidebar::IsCursorOverSidebar())
 		{
 			OriginalSidebar::ScrollActiveTab(delta > 0 ? -1 : 1);
+			SkillUIManager::Instance.RefreshHoverButton();
 		}
 		else if (WWMouseClass::Instance)
 		{
 			Point2D point{};
 			if (WWMouseClass::Instance->GetCoords(&point))
 			{
-				SkillUIManager::Instance.ScrollPanelAt(point, delta > 0 ? -1 : 1);
+				if (SkillUIManager::Instance.ScrollPanelAt(point, delta > 0 ? -1 : 1))
+				{
+					SkillUIManager::Instance.RefreshHoverButton();
+				}
 			}
 		}
 	}
