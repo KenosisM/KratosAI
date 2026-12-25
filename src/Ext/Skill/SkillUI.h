@@ -147,6 +147,13 @@ public:
 			? nullptr : &*skill->second.begin();
 	}
 
+	int MaxDeadlineForSkill(uint64_t skillId) const
+	{
+		auto skill = Entries.find(skillId);
+		return skill == Entries.end() || skill->second.empty()
+			? 0 : skill->second.rbegin()->Deadline;
+	}
+
 	bool TryGetDeadline(uint64_t skillId, const UnitKey& unit, int& deadline) const
 	{
 		auto known = Deadlines.find({ unit, skillId });
@@ -160,25 +167,19 @@ public:
 
 	void EraseUnit(const UnitKey& unit)
 	{
-		for (auto it = Deadlines.begin(); it != Deadlines.end();)
+		for (auto it = Deadlines.lower_bound({ unit, 0 });
+			it != Deadlines.end() && it->first.first == unit;)
 		{
-			if (it->first.first == unit)
+			auto skill = Entries.find(it->first.second);
+			if (skill != Entries.end())
 			{
-				auto skill = Entries.find(it->first.second);
-				if (skill != Entries.end())
+				skill->second.erase(CooldownEntry{ unit, it->second });
+				if (skill->second.empty())
 				{
-					skill->second.erase(CooldownEntry{ unit, it->second });
-					if (skill->second.empty())
-					{
-						Entries.erase(skill);
-					}
+					Entries.erase(skill);
 				}
-				it = Deadlines.erase(it);
 			}
-			else
-			{
-				++it;
-			}
+			it = Deadlines.erase(it);
 		}
 	}
 
@@ -335,7 +336,7 @@ public:
 	void ApplyContribution(TechnoClass* unit, const SkillContribution* newValue);
 	void RemoveContribution(TechnoClass* unit);
 	SkillClockState ComputeClock(const SkillAggregate* aggregate,
-		const SkillTypeData* skill) const;
+		const SkillTypeData* skill, const ButtonRuntime* runtimeOverride = nullptr) const;
 	void SetUiHidden(bool hidden)
 	{
 		this->UiHidden = hidden;
@@ -626,6 +627,19 @@ public:
 
 	bool Visible = false;
 	std::vector<UnitKey> SelectedUnits{};
+	std::unordered_set<DWORD> SelectedUnitIds{};
+	bool IsUnitSelected(DWORD uniqueId) const
+	{
+		return uniqueId != 0 && this->SelectedUnitIds.find(uniqueId) != this->SelectedUnitIds.end();
+	}
+	bool IsUnitSelected(const UnitKey& key) const
+	{
+		return this->IsUnitSelected(key.UniqueID);
+	}
+	bool IsUnitSelected(const TechnoClass* unit) const
+	{
+		return unit && this->IsUnitSelected(unit->UniqueID);
+	}
 	bool Targeting = false;
 	bool TargetingRepeat = false;
 	bool PlacementMode = false;

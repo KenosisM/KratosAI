@@ -181,6 +181,7 @@ struct SkillChannelWeaponData
 struct SkillChannelAttachData
 {
 	std::string Effect{};
+	std::vector<std::string> SingleEffectList{};
 	int Interval = 0;
 };
 
@@ -229,8 +230,19 @@ struct SkillOwnedTypeCount
 {
 	std::string Type{};
 	int Minimum = 1;
-	TechnoTypeClass* Resolved = nullptr;
+	mutable TechnoTypeClass* Resolved = nullptr;
+	mutable bool IsResolved = false;
 };
+
+struct SkillPrerequisiteItem
+{
+	int Generic = 0; // -1..-6 for POWER/FACTORY/BARRACKS/RADAR/TECH/PROC, 0 for specific building
+	std::string UpperName{};
+	mutable BuildingTypeClass* Type = nullptr;
+	mutable BuildingTypeClass* CoreType = nullptr;
+	mutable bool Resolved = false;
+};
+
 struct SkillAvailabilityConditions
 {
 	std::vector<std::string> WithTechs{};
@@ -239,6 +251,9 @@ struct SkillAvailabilityConditions
 	std::vector<int> WithoutTechStacks{};
 	std::vector<std::string> WithPrerequisites{};
 	std::vector<std::string> WithoutPrerequisites{};
+	mutable std::vector<TechnoTypeClass*> ResolvedWithPrerequisites{};
+	mutable std::vector<TechnoTypeClass*> ResolvedWithoutPrerequisites{};
+	mutable bool PrerequisitesResolved = false;
 	std::vector<SkillOwnedTypeCount> WithOwnedTypeCounts{};
 	std::vector<SkillOwnedTypeCount> WithoutOwnedTypeCounts{};
 	std::vector<std::string> WithAttachEffects{};
@@ -247,6 +262,8 @@ struct SkillAvailabilityConditions
 	std::vector<std::string> WithoutMarks{};
 	bool BelowVeteran = false;
 	bool BelowElite = false;
+
+	void EnsureTypesResolved() const;
 
 	bool Empty() const
 	{
@@ -433,6 +450,9 @@ struct SkillTypeData
 	std::vector<std::vector<std::string>> PrerequisiteLists{};
 	std::vector<std::string> PrerequisiteOverrides{};
 	std::vector<std::string> PrerequisiteNegatives{};
+	std::vector<std::vector<SkillPrerequisiteItem>> ParsedPrerequisiteLists{};
+	std::vector<SkillPrerequisiteItem> ParsedPrerequisiteOverrides{};
+	std::vector<SkillPrerequisiteItem> ParsedPrerequisiteNegatives{};
 	std::vector<std::string> RequireAE{};
 	std::vector<std::string> RequireMark{};
 	SkillRequireMode RequireMode = SkillRequireMode::All;
@@ -446,6 +466,25 @@ struct SkillTypeData
 	bool UsesAttachConditions = false;
 	bool UsesVeterancyConditions = false;
 	bool UsesInventoryConditions = false;
+
+	mutable uint64_t CachedNextSkillId = 0;
+	mutable bool NextSkillIdResolved = false;
+	mutable const SkillStageData* CachedPreviewBuildingStage = nullptr;
+	mutable bool PreviewBuildingStageResolved = false;
+	mutable BuildingTypeClass* CachedStaticPlacementBuilding = nullptr;
+	mutable bool StaticPlacementBuildingResolved = false;
+	mutable TechnoTypeClass* CachedDynamicCostType = nullptr;
+	mutable bool DynamicCostTypeResolved = false;
+	mutable BuildingTypeClass* CachedGlobalBuildTimeType = nullptr;
+	mutable bool GlobalBuildTimeTypeResolved = false;
+	mutable TechnoTypeClass* CachedPreviewTechnoType = nullptr;
+	mutable bool PreviewTechnoTypeResolved = false;
+	mutable uint32_t CachedCursorInRange = 0;
+	mutable uint32_t CachedCursorOutOfRange = 0;
+	mutable uint32_t CachedCursorNoCast = 0;
+	mutable bool CursorsResolved = false;
+
+	uint64_t GetNextSkillId() const;
 
 	bool HasBuildingEffect() const
 	{
@@ -497,6 +536,8 @@ inline bool IsProductionSkill(const SkillTypeData* data)
 }
 
 BuildingTypeClass* ResolveSkillPlacementBuildingType(
+	const SkillTypeData* data, TechnoClass* caster = nullptr);
+TechnoTypeClass* ResolveSkillPreviewTechnoType(
 	const SkillTypeData* data, TechnoClass* caster = nullptr);
 const SkillStageData* ResolveSkillPreviewBuildingStage(const SkillTypeData* data);
 FoundationTerrainMode ResolveSkillPreviewTerrainMode(const SkillTypeData* data);

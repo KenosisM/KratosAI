@@ -136,7 +136,7 @@ namespace
 		for (size_t i = 0; i < aeIds.size(); ++i)
 		{
 			const int interval = i < aeIntervals.size() ? aeIntervals[i] : 0;
-			out.AttachEffects.push_back({ aeIds[i], std::max(0, interval) });
+			out.AttachEffects.push_back({ aeIds[i], { aeIds[i] }, std::max(0, interval) });
 		}
 
 		const auto removeIds = reader->GetList<std::string>(prefix + "RemoveEffects", {});
@@ -144,7 +144,7 @@ namespace
 		for (size_t i = 0; i < removeIds.size(); ++i)
 		{
 			const int interval = i < removeIntervals.size() ? removeIntervals[i] : 0;
-			out.RemoveEffects.push_back({ removeIds[i], std::max(0, interval) });
+			out.RemoveEffects.push_back({ removeIds[i], { removeIds[i] }, std::max(0, interval) });
 		}
 
 		const auto spawnIds = reader->GetList<std::string>(prefix + "SpawnTypes", {});
@@ -228,13 +228,21 @@ namespace
 				? std::max(1, std::atoi(minimums[i].c_str()))
 				: 1;
 			TechnoTypeClass* type = TechnoTypeClass::Find(typeId.c_str());
-			if (!type)
-			{
-
-				continue;
-			}
-			out.push_back(SkillOwnedTypeCount{ typeId, minimum, type });
+			out.push_back(SkillOwnedTypeCount{ typeId, minimum, type, type != nullptr });
 		}
+	}
+
+	SkillPrerequisiteItem ParsePrerequisiteToken(const std::string& raw)
+	{
+		SkillPrerequisiteItem item{};
+		item.UpperName = uppercase(raw);
+		if (item.UpperName == "POWER") item.Generic = -1;
+		else if (item.UpperName == "FACTORY") item.Generic = -2;
+		else if (item.UpperName == "BARRACKS") item.Generic = -3;
+		else if (item.UpperName == "RADAR") item.Generic = -4;
+		else if (item.UpperName == "TECH") item.Generic = -5;
+		else if (item.UpperName == "PROC") item.Generic = -6;
+		return item;
 	}
 	void ReadAvailability(INIBufferReader* reader, const std::string& prefix, SkillAvailabilityConditions& out)
 	{
@@ -599,6 +607,10 @@ namespace
 		data.CostAmmo = ReadInt(reader, "Cost.Ammo", 0);
 		data.CostCounter = ReadString(reader, "Cost.Counter", "");
 		data.CostCounterMarks = reader->GetList<std::string>("Skill.Cost.CounterMark", {});
+		if (data.CostCounterMarks.empty() && !data.CostCounter.empty())
+		{
+			data.CostCounterMarks.push_back(data.CostCounter);
+		}
 		data.CostCounterOr = uppercase(ReadString(reader, "Cost.CounterGate", "AND")) == "OR";
 
 		std::string amountText = ReadString(reader, "Cost.CounterAmount", "1");
@@ -707,6 +719,33 @@ namespace
 		data.PrerequisiteNegatives = reader->GetList<std::string>("Skill.Prerequisite.Negative", {});
 		for (std::string& item : data.PrerequisiteOverrides) trim(item);
 		for (std::string& item : data.PrerequisiteNegatives) trim(item);
+		data.PrerequisiteOverrides.erase(
+			std::remove(data.PrerequisiteOverrides.begin(), data.PrerequisiteOverrides.end(), ""),
+			data.PrerequisiteOverrides.end());
+		data.PrerequisiteNegatives.erase(
+			std::remove(data.PrerequisiteNegatives.begin(), data.PrerequisiteNegatives.end(), ""),
+			data.PrerequisiteNegatives.end());
+		data.ParsedPrerequisiteLists.reserve(data.PrerequisiteLists.size());
+		for (const auto& list : data.PrerequisiteLists)
+		{
+			std::vector<SkillPrerequisiteItem> parsed{};
+			parsed.reserve(list.size());
+			for (const std::string& item : list)
+			{
+				parsed.push_back(ParsePrerequisiteToken(item));
+			}
+			data.ParsedPrerequisiteLists.push_back(std::move(parsed));
+		}
+		data.ParsedPrerequisiteOverrides.reserve(data.PrerequisiteOverrides.size());
+		for (const std::string& item : data.PrerequisiteOverrides)
+		{
+			data.ParsedPrerequisiteOverrides.push_back(ParsePrerequisiteToken(item));
+		}
+		data.ParsedPrerequisiteNegatives.reserve(data.PrerequisiteNegatives.size());
+		for (const std::string& item : data.PrerequisiteNegatives)
+		{
+			data.ParsedPrerequisiteNegatives.push_back(ParsePrerequisiteToken(item));
+		}
 		data.RequireAE = reader->GetList<std::string>("Skill.RequireAE", {});
 		data.RequireMark = reader->GetList<std::string>("Skill.RequireMark", {});
 		data.RequireMode = uppercase(ReadString(reader, "RequireMode", "All")) == "ANY"
@@ -763,23 +802,75 @@ namespace
 	}
 }
 
+void SkillAvailabilityConditions::EnsureTypesResolved() const
+{
+	if (!this->PrerequisitesResolved)
+	{
+		this->PrerequisitesResolved = true;
+		this->ResolvedWithPrerequisites.clear();
+		this->ResolvedWithPrerequisites.reserve(this->WithPrerequisites.size());
+		for (const std::string& id : this->WithPrerequisites)
+		{
+			this->ResolvedWithPrerequisites.push_back(TechnoTypeClass::Find(id.c_str()));
+		}
+		this->ResolvedWithoutPrerequisites.clear();
+		this->ResolvedWithoutPrerequisites.reserve(this->WithoutPrerequisites.size());
+		for (const std::string& id : this->WithoutPrerequisites)
+		{
+			this->ResolvedWithoutPrerequisites.push_back(TechnoTypeClass::Find(id.c_str()));
+		}
+	}
+	for (const SkillOwnedTypeCount& item : this->WithOwnedTypeCounts)
+	{
+		if (!item.IsResolved)
+		{
+			item.IsResolved = true;
+			item.Resolved = TechnoTypeClass::Find(item.Type.c_str());
+		}
+	}
+	for (const SkillOwnedTypeCount& item : this->WithoutOwnedTypeCounts)
+	{
+		if (!item.IsResolved)
+		{
+			item.IsResolved = true;
+			item.Resolved = TechnoTypeClass::Find(item.Type.c_str());
+		}
+	}
+}
+
+uint64_t SkillTypeData::GetNextSkillId() const
+{
+	if (!this->NextSkillIdResolved)
+	{
+		this->NextSkillIdResolved = true;
+		this->CachedNextSkillId = this->NextSkill.empty()
+			? 0 : SkillTypeRegistry::GetId(this->NextSkill);
+	}
+	return this->CachedNextSkillId;
+}
+
 const SkillStageData* ResolveSkillPreviewBuildingStage(const SkillTypeData* data)
 {
 	if (!data)
 	{
 		return nullptr;
 	}
-
-	const SkillStageData* previewStages[] = { &data->Cast, &data->Channel, &data->Windup };
-	for (const SkillStageData* stage : previewStages)
+	if (!data->PreviewBuildingStageResolved)
 	{
-		if (!stage->PreviewBuilding.empty()
-			&& BuildingTypeClass::Find(stage->PreviewBuilding.c_str()))
+		data->PreviewBuildingStageResolved = true;
+		data->CachedPreviewBuildingStage = nullptr;
+		const SkillStageData* previewStages[] = { &data->Cast, &data->Channel, &data->Windup };
+		for (const SkillStageData* stage : previewStages)
 		{
-			return stage;
+			if (!stage->PreviewBuilding.empty()
+				&& BuildingTypeClass::Find(stage->PreviewBuilding.c_str()))
+			{
+				data->CachedPreviewBuildingStage = stage;
+				break;
+			}
 		}
 	}
-	return nullptr;
+	return data->CachedPreviewBuildingStage;
 }
 
 FoundationTerrainMode ResolveSkillPreviewTerrainMode(const SkillTypeData* data)
@@ -835,30 +926,52 @@ BuildingTypeClass* ResolveSkillPlacementBuildingType(
 		return nullptr;
 	}
 
-	if (const SkillStageData* previewStage = ResolveSkillPreviewBuildingStage(data))
+	if (!data->StaticPlacementBuildingResolved)
 	{
-		return BuildingTypeClass::Find(previewStage->PreviewBuilding.c_str());
-	}
-
-	const std::string& directType = ResolveProductionBuildingType(data);
-	if (!directType.empty())
-	{
-		TechnoTypeClass* type = TechnoTypeClass::Find(directType.c_str());
-		return type && type->WhatAmI() == AbstractType::BuildingType
-			? static_cast<BuildingTypeClass*>(type) : nullptr;
-	}
-
-	const SkillStageData* stages[] = { &data->Cast, &data->Channel, &data->Windup };
-	for (const SkillStageData* stage : stages)
-	{
-		for (const SkillSpawnData& spawn : stage->Spawns)
+		data->StaticPlacementBuildingResolved = true;
+		data->CachedStaticPlacementBuilding = nullptr;
+		if (const SkillStageData* previewStage = ResolveSkillPreviewBuildingStage(data))
 		{
-			TechnoTypeClass* type = TechnoTypeClass::Find(spawn.Type.c_str());
-			if (type && type->WhatAmI() == AbstractType::BuildingType)
+			data->CachedStaticPlacementBuilding =
+				BuildingTypeClass::Find(previewStage->PreviewBuilding.c_str());
+		}
+		if (!data->CachedStaticPlacementBuilding)
+		{
+			const std::string& directType = ResolveProductionBuildingType(data);
+			if (!directType.empty())
 			{
-				return static_cast<BuildingTypeClass*>(type);
+				TechnoTypeClass* type = TechnoTypeClass::Find(directType.c_str());
+				if (type && type->WhatAmI() == AbstractType::BuildingType)
+				{
+					data->CachedStaticPlacementBuilding = static_cast<BuildingTypeClass*>(type);
+				}
 			}
 		}
+		if (!data->CachedStaticPlacementBuilding)
+		{
+			const SkillStageData* stages[] = { &data->Cast, &data->Channel, &data->Windup };
+			for (const SkillStageData* stage : stages)
+			{
+				for (const SkillSpawnData& spawn : stage->Spawns)
+				{
+					TechnoTypeClass* type = TechnoTypeClass::Find(spawn.Type.c_str());
+					if (type && type->WhatAmI() == AbstractType::BuildingType)
+					{
+						data->CachedStaticPlacementBuilding = static_cast<BuildingTypeClass*>(type);
+						break;
+					}
+				}
+				if (data->CachedStaticPlacementBuilding)
+				{
+					break;
+				}
+			}
+		}
+	}
+
+	if (data->CachedStaticPlacementBuilding)
+	{
+		return data->CachedStaticPlacementBuilding;
 	}
 
 	if (caster && caster->WhatAmI() == AbstractType::Building
@@ -868,6 +981,27 @@ BuildingTypeClass* ResolveSkillPlacementBuildingType(
 		return static_cast<BuildingClass*>(caster)->Type;
 	}
 	return nullptr;
+}
+
+TechnoTypeClass* ResolveSkillPreviewTechnoType(
+	const SkillTypeData* data, TechnoClass* caster)
+{
+	if (!data)
+	{
+		return nullptr;
+	}
+	if (BuildingTypeClass* placementBuilding = ResolveSkillPlacementBuildingType(data, caster))
+	{
+		return placementBuilding;
+	}
+	if (!data->PreviewTechnoTypeResolved)
+	{
+		data->PreviewTechnoTypeResolved = true;
+		const std::string& directType = ResolveProductionBuildingType(data);
+		data->CachedPreviewTechnoType = directType.empty()
+			? nullptr : TechnoTypeClass::Find(directType.c_str());
+	}
+	return data->CachedPreviewTechnoType;
 }
 
 uint64_t SkillTypeRegistry::Hash(const std::string& canonicalId)

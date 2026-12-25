@@ -230,11 +230,13 @@ public:
 	void RemoveSkillEffectOperations(const std::string& ownerInstanceId);
 	void SetSkillCooldown(uint64_t skillId, int cooldown);
 	void SetSkillCharges(uint64_t skillId, int charges);
-	std::vector<std::string> GetGrantedCommandSets() const;
+	const std::vector<std::string>& GetGrantedCommandSets() const;
 
 	/// <summary>UI/执行共用的可用性判定（冷却、充能、前置条件、当前可付代价）。</summary>
 	bool CanCast(uint64_t skillId);
 	bool CanCast(uint64_t skillId, SkillAvailability availability);
+	void EvaluateUiVisibilityAndCast(const SkillTypeData* data, const SkillRuntime& runtime,
+		bool& outVisible, bool& outCanCast);
 	bool CanCastByDesignators(uint64_t skillId, const CellStruct& cell, bool force);
 	bool PollDesignators(uint64_t skillId, const CellStruct& cell);
 
@@ -243,6 +245,7 @@ public:
 	bool CheckPrerequisites(const std::vector<std::vector<std::string>>& lists,
 		const std::vector<std::string>& overrides,
 		const std::vector<std::string>& negatives);
+	bool CheckSkillPrerequisites(const SkillTypeData* data);
 
 	/// <summary>前置条件失败时按 OnFail 决定按钮是否还显示。</summary>
 	bool IsVisible(uint64_t skillId);

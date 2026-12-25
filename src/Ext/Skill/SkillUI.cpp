@@ -535,10 +535,28 @@ namespace
 		return cursor;
 	}
 
-	const std::map<std::string, MouseCursor>& CustomCursors()
+	std::map<std::string, MouseCursor>& CustomCursorsMap()
 	{
 		static std::map<std::string, MouseCursor> cursors{};
+		return cursors;
+	}
+
+	bool& CustomCursorsLoadedFlag()
+	{
 		static bool loaded = false;
+		return loaded;
+	}
+
+	void ResetCustomCursorsCache()
+	{
+		CustomCursorsMap().clear();
+		CustomCursorsLoadedFlag() = false;
+	}
+
+	const std::map<std::string, MouseCursor>& CustomCursors()
+	{
+		auto& cursors = CustomCursorsMap();
+		bool& loaded = CustomCursorsLoadedFlag();
 		if (!loaded)
 		{
 			loaded = true;
@@ -591,6 +609,42 @@ namespace
 		}
 
 		return BuiltinCursor(name) == MouseCursorType::Default ? fallback : BuiltinCursor(name);
+	}
+
+	void EnsureSkillCursorsResolved(const SkillTypeData* skill)
+	{
+		if (!skill || skill->CursorsResolved)
+		{
+			return;
+		}
+		skill->CursorsResolved = true;
+		const MouseCursorType inRange = ResolveCursor(skill->CursorInRange, MouseCursorType::Attack);
+		const MouseCursorType outOfRange = ResolveCursor(skill->CursorOutOfRange, MouseCursorType::AttackOutOfRange);
+		const MouseCursorType noCast = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
+		skill->CachedCursorInRange = static_cast<uint32_t>(inRange);
+		skill->CachedCursorOutOfRange = static_cast<uint32_t>(outOfRange);
+		skill->CachedCursorNoCast = static_cast<uint32_t>(noCast);
+	}
+
+	MouseCursorType SkillCursorInRange(const SkillTypeData* skill)
+	{
+		if (!skill) return MouseCursorType::Attack;
+		EnsureSkillCursorsResolved(skill);
+		return static_cast<MouseCursorType>(skill->CachedCursorInRange);
+	}
+
+	MouseCursorType SkillCursorOutOfRange(const SkillTypeData* skill)
+	{
+		if (!skill) return MouseCursorType::AttackOutOfRange;
+		EnsureSkillCursorsResolved(skill);
+		return static_cast<MouseCursorType>(skill->CachedCursorOutOfRange);
+	}
+
+	MouseCursorType SkillCursorNoCast(const SkillTypeData* skill)
+	{
+		if (!skill) return MouseCursorType::NoMove;
+		EnsureSkillCursorsResolved(skill);
+		return static_cast<MouseCursorType>(skill->CachedCursorNoCast);
 	}
 
 
@@ -1269,15 +1323,9 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	SkillContribution contribution{};
 	contribution.Unit = UnitKey(unit);
 	contribution.SkillId = skillId;
-	const SkillTypeData* skillData = SkillTypeRegistry::Get(skillId);
-	const SkillAvailability availability = skillData
-		? status->EvaluateAvailabilityRaw(skillData)
-		: SkillAvailability::Available;
-	contribution.Visible = status->IsVisible(skillId)
-		&& availability != SkillAvailability::Hide;
-	contribution.CanCast = contribution.Visible
-		&& status->CanCast(skillId, availability);
-	contribution.AutoCast = status->IsAutoCastEnabled(skillId);
+	status->EvaluateUiVisibilityAndCast(data, *runtime,
+		contribution.Visible, contribution.CanCast);
+	contribution.AutoCast = runtime->AutoCastEnabled;
 	contribution.Charges = runtime->ChargeCount;
 	contribution.ChargeRemain = std::max(0, runtime->RechargeTimer);
 	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
@@ -1313,9 +1361,7 @@ static bool UnitBelongsToButtonPanel(SkillButton* button, TechnoClass* unit)
 		return false;
 	}
 	if (!button->GetPanel()->Global
-		&& std::find(SkillUIManager::Instance.SelectedUnits.begin(),
-			SkillUIManager::Instance.SelectedUnits.end(), UnitKey(unit))
-			== SkillUIManager::Instance.SelectedUnits.end())
+		&& !SkillUIManager::Instance.IsUnitSelected(unit))
 	{
 		return false;
 	}
@@ -1709,7 +1755,8 @@ void SkillButton::RefreshAvailability(const std::vector<TechnoClass*>& units)
 }
 
 SkillClockState SkillButton::ComputeClock(
-	const SkillAggregate* aggregate, const SkillTypeData* skill) const
+	const SkillAggregate* aggregate, const SkillTypeData* skill,
+	const ButtonRuntime* runtimeOverride) const
 {
 	SkillClockState clock{};
 	if (!skill || !this->Button)
@@ -1718,13 +1765,18 @@ SkillClockState SkillButton::ComputeClock(
 	}
 
 	static const std::map<UnitKey, UnitContribution> emptyContributions{};
-	const ButtonRuntime* runtimeButton = this->GetPanel()
-		? SkillUIManager::Instance.FindButtonRuntime(this->GetPanel()->Group,
-			this->Button)
-		: nullptr;
+	SkillPanel* const panel = this->GetPanel();
+	const ButtonRuntime* runtimeButton = runtimeOverride
+		? runtimeOverride
+		: (panel ? SkillUIManager::Instance.FindButtonRuntime(panel->Group, this->Button) : nullptr);
 	const auto& contributions = runtimeButton
 		? runtimeButton->Contributions : emptyContributions;
+	if (contributions.empty())
+	{
+		return clock;
+	}
 
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
 	const bool isProduction = IsProductionSkill(skill);
 	const SkillProductionState prodState = aggregate
 		? aggregate->ProdState : SkillProductionState::Idle;
@@ -1749,8 +1801,7 @@ SkillClockState SkillButton::ComputeClock(
 			const int progress = std::clamp(
 				contribution.Progress, 0, unitDuration);
 			const int unitRemain = contribution.ProductionDeadline > 0
-				? std::max(0, contribution.ProductionDeadline
-					- static_cast<int>(Unsorted::CurrentFrame.get()))
+				? std::max(0, contribution.ProductionDeadline - frame)
 				: std::clamp(unitDuration - progress, 0, unitDuration);
 			if (liveRemain < 0 || unitRemain < liveRemain)
 			{
@@ -1769,36 +1820,36 @@ SkillClockState SkillButton::ComputeClock(
 
 	int maxCharge = -1;
 	int maxCooldown = -1;
-	if (this->GetPanel() && !this->GetPanel()->Group.empty())
+	const CooldownView* cooldowns = nullptr;
+	if (skill->Cooldown > 0 && panel && !panel->Group.empty())
 	{
-		auto group = SkillUIManager::Instance.Groups.find(this->GetPanel()->Group);
-		if (group != SkillUIManager::Instance.Groups.end())
+		auto group = SkillUIManager::Instance.Groups.find(panel->Group);
+		if (group != SkillUIManager::Instance.Groups.end()
+			&& !group->second.Cooldowns.Empty()
+			&& group->second.Cooldowns.MaxDeadlineForSkill(this->Button->SkillId) > frame)
 		{
-			const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
-			for (const auto& [unit, contribution] : contributions)
-			{
-				if (!contribution.Visible)
-				{
-					continue;
-				}
-				int deadline = 0;
-				if (group->second.Cooldowns.TryGetDeadline(
-					this->Button->SkillId, unit, deadline))
-				{
-					maxCooldown = std::max(maxCooldown, std::max(0, deadline - frame));
-				}
-			}
+			cooldowns = &group->second.Cooldowns;
 		}
+	}
+	const bool checkCharges = skill->MaxCharges > 0 && skill->ChargeTime > 0;
+	if (!cooldowns && !checkCharges)
+	{
+		return clock;
 	}
 	for (const auto& [unit, contribution] : contributions)
 	{
-		(void)unit;
-		if (skill->MaxCharges > 0 && skill->ChargeTime > 0
-			&& contribution.Charges < skill->MaxCharges)
+		if (cooldowns && contribution.Visible)
+		{
+			int deadline = 0;
+			if (cooldowns->TryGetDeadline(this->Button->SkillId, unit, deadline))
+			{
+				maxCooldown = std::max(maxCooldown, std::max(0, deadline - frame));
+			}
+		}
+		if (checkCharges && contribution.Charges < skill->MaxCharges)
 		{
 			const int remain = contribution.ChargeDeadline > 0
-				? std::max(0, contribution.ChargeDeadline
-					- static_cast<int>(Unsorted::CurrentFrame.get()))
+				? std::max(0, contribution.ChargeDeadline - frame)
 				: std::max(0, contribution.ChargeRemain);
 			maxCharge = std::max(maxCharge, remain);
 		}
@@ -2071,7 +2122,7 @@ bool SkillButton::Draw(bool forced)
 				ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 		}
 	}
-	const SkillClockState clock = this->ComputeClock(aggregate, skill);
+	const SkillClockState clock = this->ComputeClock(aggregate, skill, runtimeButton);
 
 	InfoEffect::Snapshot infoValues{};
 	const InfoData* infoData = nullptr;
@@ -2152,55 +2203,54 @@ bool SkillButton::Draw(bool forced)
 	}
 
 	RectangleStruct bounds = surface->GetRect();
+	wchar_t numberBuf[32]{};
 
 	if (cast && clock.Remain > 0)
 	{
-		std::wstring cooldown = std::to_wstring(clock.Remain);
+		swprintf_s(numberBuf, L"%d", clock.Remain);
 		Point2D cooldownPos{ drawX + 2, drawY + this->Height - 14 };
-		surface->DrawText(cooldown.c_str(), &bounds, &cooldownPos,
+		surface->DrawText(numberBuf, &bounds, &cooldownPos,
 			Drawing::RGB_To_Int(255, 220, 120), 0,
 			TextPrintType::Point8 | TextPrintType::FullShadow);
 	}
 
 	if (cast && skill->MaxCharges > 0)
 	{
-		std::wstring charges = L"x" + std::to_wstring(totalCharges);
-		const int boxWidth = 6 * static_cast<int>(charges.size()) + 4;
+		const int len = swprintf_s(numberBuf, L"x%d", totalCharges);
+		const int boxWidth = 6 * std::max(1, len) + 4;
 		RectangleStruct bg{ drawX + this->Width - boxWidth - 2, drawY + this->Height - 14, boxWidth, 12 };
 		surface->FillRect(&bg, Drawing::RGB_To_Int(0, 0, 0));
 		Point2D chargesPos{ bg.X + 2, bg.Y + 1 };
-		RectangleStruct fullBounds = surface->GetRect();
 		const COLORREF chargeColor = noCharges
 			? Drawing::RGB_To_Int(45, 45, 45)
 			: Drawing::RGB_To_Int(80, 255, 80);
-		surface->DrawText(charges.c_str(), &fullBounds, &chargesPos, chargeColor, 0,
+		surface->DrawText(numberBuf, &bounds, &chargesPos, chargeColor, 0,
 			TextPrintType::Point8 | TextPrintType::FullShadow);
 	}
 
 	if (isProduction)
 	{
 		const int total = totalOrders;
-		RectangleStruct fullBounds = surface->GetRect();
 		if (total > 1 || (total == 1 && !productionBuilding))
 		{
-			std::wstring count = std::to_wstring(total);
+			const int len = swprintf_s(numberBuf, L"%d", total);
 			Point2D countPos{ drawX + this->Width - 14, drawY + 2 };
-			const int countBoxWidth = 6 * static_cast<int>(count.size()) + 4;
+			const int countBoxWidth = 6 * std::max(1, len) + 4;
 			RectangleStruct countBg{ countPos.X - 2, countPos.Y - 1,
 				countBoxWidth, 12 };
 			surface->FillRect(&countBg, Drawing::RGB_To_Int(0, 0, 0));
-			surface->DrawText(count.c_str(), &fullBounds, &countPos,
+			surface->DrawText(numberBuf, &bounds, &countPos,
 				Drawing::RGB_To_Int(255, 255, 0), 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);
 		}
 		if (totalReady > 0)
 		{
-			std::wstring ready = std::to_wstring(totalReady);
-			const int boxWidth = 6 * static_cast<int>(ready.size()) + 4;
+			const int len = swprintf_s(numberBuf, L"%d", totalReady);
+			const int boxWidth = 6 * std::max(1, len) + 4;
 			RectangleStruct bg{ drawX + 2, drawY + 5, boxWidth, 12 };
 			surface->FillRect(&bg, Drawing::RGB_To_Int(0, 0, 0));
 			Point2D readyPos{ bg.X + 2, drawY + 2 };
-			surface->DrawText(ready.c_str(), &fullBounds, &readyPos,
+			surface->DrawText(numberBuf, &bounds, &readyPos,
 				Drawing::RGB_To_Int(80, 255, 80), 0,
 				TextPrintType::Point8 | TextPrintType::FullShadow);
 		}
@@ -2635,6 +2685,7 @@ void SkillUIManager::InitClear()
 {
 	ClearSkillPreviewResourceCache();
 	ClearPanelPaletteCache();
+	ResetCustomCursorsCache();
 	ClearLiveUnitIndex();
 	g_RangeCircleGeometry = {};
 	g_RangeCircleGeometryNext = 0;
@@ -2676,6 +2727,7 @@ void SkillUIManager::InitClear()
 	this->DisplayPinned = false;
 	this->Visible = false;
 	this->SelectedUnits.clear();
+	this->SelectedUnitIds.clear();
 	this->LastSelectedCount = -1;
 	this->ActiveOverrides.clear();
 }
@@ -2742,9 +2794,8 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 		this->SkillUiEvents.end());
 	const bool tracked =
 		this->Subscriptions.find(unit->UniqueID) != this->Subscriptions.end()
-		|| std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), UnitKey(unit))
-			!= this->SelectedUnits.end()
-		|| std::find(this->TargetingPool.begin(), this->TargetingPool.end(), UnitKey(unit))
+		|| this->IsUnitSelected(removalKey)
+		|| std::find(this->TargetingPool.begin(), this->TargetingPool.end(), removalKey)
 			!= this->TargetingPool.end()
 		|| this->GlobalCarrierIndex.find(removalKey) != this->GlobalCarrierIndex.end()
 		|| !this->ButtonsForUnit(unit).empty()
@@ -2760,13 +2811,9 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	}
 
 	this->RemoveLocalUnit(unit);
-	auto removeUnit = [&](std::vector<TechnoClass*>& units)
-	{
-		units.erase(std::remove(units.begin(), units.end(), unit), units.end());
-	};
 	auto removeUnitKey = [&](std::vector<UnitKey>& units)
 	{
-		units.erase(std::remove(units.begin(), units.end(), UnitKey(unit)), units.end());
+		units.erase(std::remove(units.begin(), units.end(), removalKey), units.end());
 	};
 	const std::vector<SkillButton*> buttons = this->ButtonsForUnit(unit);
 	if (!buttons.empty())
@@ -2777,10 +2824,8 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 			{
 				continue;
 			}
-			std::vector<TechnoClass*> buttonUnits = this->ButtonUnits(button);
-			removeUnit(buttonUnits);
+			button->RemoveContribution(unit);
 			this->ReindexButtonUnits(button);
-			button->RefreshAvailability(buttonUnits);
 		}
 	}
 
@@ -2788,6 +2833,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	SkillUIManager::UnregisterGlobalUnit(unit);
 	this->Invalidate(SkillInvalidateReason::LocalGroups);
 	removeUnitKey(this->SelectedUnits);
+	this->SelectedUnitIds.erase(removalKey.UniqueID);
 	const bool hadTargetState = this->Targeting || this->PlacementMode;
 	removeUnitKey(this->TargetingPool);
 	if (hadTargetState && !this->TargetingPool.empty())
@@ -3852,14 +3898,14 @@ TechnoClass* SkillUIManager::FirstSelectedGroupMember(
 	{
 		return nullptr;
 	}
-	for (TechnoClass* unit : ResolveUnitKeys(this->SelectedUnits))
+	for (const UnitKey& key : this->SelectedUnits)
 	{
-		if (!IsPanelUnit(unit))
+		if (group->second.Members.find(key) == group->second.Members.end())
 		{
 			continue;
 		}
-		const UnitKey key = MakeUnitKey(unit);
-		if (group->second.Members.find(key) != group->second.Members.end())
+		TechnoClass* unit = key.Resolve();
+		if (IsPanelUnit(unit))
 		{
 			return unit;
 		}
@@ -4010,8 +4056,7 @@ std::vector<TechnoClass*> SkillUIManager::PanelUnitsForScope(
 		{
 			continue;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(unit);
 		if (status && status->HasAnySkill())
 		{
 			units.push_back(unit);
@@ -5334,20 +5379,18 @@ void SkillUIManager::ApplyLocalSelectionDelta(
 	const std::vector<TechnoClass*>& previous,
 	const std::vector<TechnoClass*>& current)
 {
-	auto contains = [](const std::vector<TechnoClass*>& list, TechnoClass* unit)
-	{
-		return std::find(list.begin(), list.end(), unit) != list.end();
-	};
+	std::unordered_set<TechnoClass*> currentSet(current.begin(), current.end());
+	std::unordered_set<TechnoClass*> previousSet(previous.begin(), previous.end());
 	for (TechnoClass* unit : previous)
 	{
-		if (!contains(current, unit))
+		if (currentSet.find(unit) == currentSet.end())
 		{
 			this->RemoveLocalUnit(unit);
 		}
 	}
 	for (TechnoClass* unit : current)
 	{
-		if (!contains(previous, unit))
+		if (previousSet.find(unit) == previousSet.end())
 		{
 			this->AddLocalUnit(unit);
 		}
@@ -5358,8 +5401,7 @@ void SkillUIManager::ApplyLocalSelectionDelta(
 
 void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit, bool resetPinned)
 {
-	if (std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), UnitKey(unit))
-		== this->SelectedUnits.end())
+	if (!this->IsUnitSelected(unit))
 	{
 		return;
 	}
@@ -6280,8 +6322,7 @@ void SkillUIManager::NotifyUnitAvailabilityChanged(TechnoClass* unit,
 		return;
 	}
 
-	const bool isSelected = std::find(
-		mgr.SelectedUnits.begin(), mgr.SelectedUnits.end(), key) != mgr.SelectedUnits.end();
+	const bool isSelected = mgr.IsUnitSelected(key);
 	const bool isTrackedGlobal = mgr.GlobalCarrierIndex.find(key) != mgr.GlobalCarrierIndex.end();
 	if (!unit->IsOwnedByCurrentPlayer && !isSelected && !isTrackedGlobal)
 	{
@@ -6473,7 +6514,8 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 	}
 
 	const int selectedNow = static_cast<int>(currentUnits.size());
-	if (MakeUnitKeys(currentUnits) == this->SelectedUnits
+	std::vector<UnitKey> currentKeys = MakeUnitKeys(currentUnits);
+	if (currentKeys == this->SelectedUnits
 		&& selectedNow == this->LastSelectedCount)
 	{
 		return;
@@ -6481,15 +6523,21 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 
 	TechnoClass* firstNow = currentUnits.empty() ? nullptr : currentUnits.front();
 	this->LastSelectedCount = selectedNow;
-	auto contains = [](const std::vector<TechnoClass*>& list, TechnoClass* unit)
+	std::unordered_set<DWORD> nextIds{};
+	nextIds.reserve(currentKeys.size());
+	for (const UnitKey& key : currentKeys)
 	{
-		return std::find(list.begin(), list.end(), unit) != list.end();
-	};
+		if (key.UniqueID != 0)
+		{
+			nextIds.insert(key.UniqueID);
+		}
+	}
+
 	const std::vector<TechnoClass*> oldResolved = ResolveUnitKeys(this->SelectedUnits);
 	bool onlyDeadRemoved = !this->SelectedUnits.empty() && !currentUnits.empty();
 	for (TechnoClass* oldUnit : oldResolved)
 	{
-		if (!contains(currentUnits, oldUnit) && oldUnit
+		if (oldUnit && nextIds.find(oldUnit->UniqueID) == nextIds.end()
 			&& oldUnit->IsAlive && !oldUnit->InLimbo)
 		{
 			onlyDeadRemoved = false;
@@ -6500,7 +6548,7 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 	{
 		for (TechnoClass* newUnit : currentUnits)
 		{
-			if (!contains(oldResolved, newUnit))
+			if (newUnit && !this->IsUnitSelected(newUnit->UniqueID))
 			{
 				onlyDeadRemoved = false;
 				break;
@@ -6524,7 +6572,8 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 	{
 		previousSelected = oldResolved;
 	}
-	this->SelectedUnits = MakeUnitKeys(currentUnits);
+	this->SelectedUnits = std::move(currentKeys);
+	this->SelectedUnitIds = std::move(nextIds);
 	const bool pruneDeadOnly = onlyDeadRemoved && firstNow;
 	if (!pruneDeadOnly)
 	{
@@ -6559,8 +6608,7 @@ void SkillUIManager::Update()
 	if (this->PlacementMode)
 	{
 		const SkillTypeData* skill = SkillTypeRegistry::Get(this->PlacementSkill);
-		MouseCursorType cursor = ResolveCursor(
-			skill ? skill->CursorInRange : "Attack", MouseCursorType::Attack);
+		MouseCursorType cursor = SkillCursorInRange(skill);
 		bool haveCell = false;
 		CellStruct cell{};
 		if (WWMouseClass::Instance)
@@ -6577,20 +6625,18 @@ void SkillUIManager::Update()
 		SkillStatus* status = SkillStatus::From(representative);
 		if (!haveCell)
 		{
-			cursor = ResolveCursor(skill ? skill->CursorNoCast : "NoMove",
-				MouseCursorType::NoMove);
+			cursor = SkillCursorNoCast(skill);
 		}
 		else if (status && skill
 			&& !status->IsInRangeForSkill(skill, cell, skill->Range, skill->MinRange))
 		{
-			cursor = ResolveCursor(skill->CursorOutOfRange,
-				MouseCursorType::AttackOutOfRange);
+			cursor = SkillCursorOutOfRange(skill);
 		}
 
 		if (haveCell && skill && status
 			&& !status->PollDesignators(this->PlacementSkill, cell))
 		{
-			cursor = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
+			cursor = SkillCursorNoCast(skill);
 		}
 		if (MouseClass* mouse = MouseClass::Instance)
 		{
@@ -6600,7 +6646,7 @@ void SkillUIManager::Update()
 	else if (this->Targeting && MouseClass::Instance)
 	{
 		const SkillTypeData* skill = SkillTypeRegistry::Get(this->TargetingSkill);
-		MouseCursorType cursor = ResolveCursor(skill ? skill->CursorInRange : "Attack", MouseCursorType::Attack);
+		MouseCursorType cursor = SkillCursorInRange(skill);
 		const ResolvedClick& click = GetFrameResolvedClick();
 		CellStruct hoverCell = ResolveClickCellFromMouse();
 		if (skill && !skill->GlobalRange && skill->Range > 0
@@ -6657,11 +6703,11 @@ void SkillUIManager::Update()
 			if (invalidTarget
 				|| (haveCell && casterStatus && casterStatus->IsTooCloseForSkill(skill, targetCell, skill->MinRange)))
 			{
-				cursor = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
+				cursor = SkillCursorNoCast(skill);
 			}
 			else if (haveCell && casterStatus && !casterStatus->IsInRangeForSkill(skill, targetCell, skill->Range, skill->MinRange))
 			{
-				cursor = ResolveCursor(skill->CursorOutOfRange, MouseCursorType::AttackOutOfRange);
+				cursor = SkillCursorOutOfRange(skill);
 			}
 		}
 		TechnoClass* representative = !this->TargetingPool.empty()
@@ -6671,7 +6717,7 @@ void SkillUIManager::Update()
 		{
 			if (!status->PollDesignators(this->TargetingSkill, hoverCell))
 			{
-				cursor = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
+				cursor = SkillCursorNoCast(skill);
 			}
 		}
 		MouseClass::Instance->UpdateCursor(cursor, false);
@@ -8179,15 +8225,8 @@ void SkillUIManager::DrawPlacementPreview()
 		ResolveSkillPlacementBuildingType(data, placementCaster);
 	const SkillStageData* previewBuildingStage =
 		ResolveSkillPreviewBuildingStage(data);
-	std::string buildingType;
-	if (placementBuilding)
-	{
-		buildingType = placementBuilding->ID;
-	}
-	else
-	{
-		buildingType = ResolveProductionBuildingType(data);
-	}
+	TechnoTypeClass* previewType =
+		ResolveSkillPreviewTechnoType(data, placementCaster);
 	const SkillStageData* previewStage = nullptr;
 	if (!previewBuildingStage)
 	{
@@ -8205,18 +8244,19 @@ void SkillUIManager::DrawPlacementPreview()
 		}
 	}
 	const FoundationTerrainMode previewTerrainMode = ResolveSkillPreviewTerrainMode(data);
-	if (buildingType.empty() && !previewStage)
+	if (!previewType && !previewStage)
 	{
 		return;
 	}
 	if (!this->PlacementMode && data->SpawnType.empty() && !previewStage
-		&& buildingType.empty())
+		&& !previewType)
 	{
 		return;
 	}
-	TechnoTypeClass* previewType = TechnoTypeClass::Find(buildingType.c_str());
 	BuildingTypeClass* type = placementBuilding
-		? placementBuilding : BuildingTypeClass::Find(buildingType.c_str());
+		? placementBuilding
+		: (previewType && previewType->WhatAmI() == AbstractType::BuildingType
+			? static_cast<BuildingTypeClass*>(previewType) : nullptr);
 	bool customDrawn = false;
 	if (previewStage)
 	{
@@ -8422,7 +8462,7 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
-		TechnoTypeClass* spawnType = TechnoTypeClass::Find(buildingType.c_str());
+		TechnoTypeClass* spawnType = previewType;
 		if (!spawnType)
 		{
 			return;
@@ -8988,8 +9028,7 @@ void SkillUIManager::CancelPendingForUnits(const std::vector<TechnoClass*>* scop
 		{
 			return;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(unit);
 		if (status
 			&& std::find(cancelUnits.begin(), cancelUnits.end(), unit) == cancelUnits.end())
 		{

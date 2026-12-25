@@ -760,7 +760,7 @@ void SkillStatus::QueueNext(const SkillTypeData* data, uint8_t targetKind,
 		return;
 	}
 
-	const uint64_t nextId = SkillTypeRegistry::GetId(data->NextSkill);
+	const uint64_t nextId = data->GetNextSkillId();
 	SkillTypeData* next = SkillTypeRegistry::Get(nextId);
 	if (!next)
 	{
@@ -1743,23 +1743,27 @@ static int ComputeProductionTotalSteps(const SkillTypeData* data, HouseClass* ow
 	int totalSteps = data->ProductionDuration;
 	if (data->ProductionDurationGlobal)
 	{
-		BuildingTypeClass* outputType = nullptr;
-		const std::string& directType = ResolveProductionBuildingType(data);
-		if (!directType.empty())
+		if (!data->GlobalBuildTimeTypeResolved)
 		{
-			outputType = BuildingTypeClass::Find(directType.c_str());
-		}
-		if (!outputType && !data->NextSkill.empty())
-		{
-			const SkillTypeData* next = SkillTypeRegistry::Get(
-				SkillTypeRegistry::GetId(data->NextSkill));
-			const std::string& nextType = ResolveProductionBuildingType(next);
-			if (!nextType.empty())
+			data->GlobalBuildTimeTypeResolved = true;
+			BuildingTypeClass* outputType = nullptr;
+			const std::string& directType = ResolveProductionBuildingType(data);
+			if (!directType.empty())
 			{
-				outputType = BuildingTypeClass::Find(nextType.c_str());
+				outputType = BuildingTypeClass::Find(directType.c_str());
 			}
+			if (!outputType && !data->NextSkill.empty())
+			{
+				const SkillTypeData* next = SkillTypeRegistry::Get(data->GetNextSkillId());
+				const std::string& nextType = ResolveProductionBuildingType(next);
+				if (!nextType.empty())
+				{
+					outputType = BuildingTypeClass::Find(nextType.c_str());
+				}
+			}
+			data->CachedGlobalBuildTimeType = outputType;
 		}
-		totalSteps = GetGlobalBuildingBuildTime(outputType, owner);
+		totalSteps = GetGlobalBuildingBuildTime(data->CachedGlobalBuildTimeType, owner);
 	}
 	if (data->ProductionBuildTimeMultiplier > 0.0f)
 	{
@@ -2138,13 +2142,12 @@ bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 	{
 		return false;
 	}
-	const std::string& buildingType = ResolveProductionBuildingType(data);
-	if (buildingType.empty())
+	BuildingTypeClass* type = ResolveSkillPlacementBuildingType(data, this->pTechno);
+	if (!type)
 	{
-		return false;
+		const std::string& buildingType = ResolveProductionBuildingType(data);
+		type = buildingType.empty() ? nullptr : BuildingTypeClass::Find(buildingType.c_str());
 	}
-
-	BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
 	if (!type)
 	{
 		return false;
@@ -2793,7 +2796,7 @@ void SkillStatus::UpdateProductions()
 
 		if (!data->NextSkill.empty())
 		{
-			const uint64_t nextId = SkillTypeRegistry::GetId(data->NextSkill);
+			const uint64_t nextId = data->GetNextSkillId();
 			SkillTypeData* next = SkillTypeRegistry::Get(nextId);
 			if (next && data->NextMode == SkillNextMode::Ready)
 			{
@@ -3478,7 +3481,7 @@ void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
 	this->RefreshLimboTimerWatcher();
 }
 
-std::vector<std::string> SkillStatus::GetGrantedCommandSets() const
+const std::vector<std::string>& SkillStatus::GetGrantedCommandSets() const
 {
 	return this->GrantedCommandSets;
 }
@@ -3691,6 +3694,158 @@ bool SkillStatus::CheckPrerequisites(
 	}
 	return false;
 }
+
+bool SkillStatus::CheckSkillPrerequisites(const SkillTypeData* data)
+{
+	if (!data)
+	{
+		return false;
+	}
+	if (!data->HasPrerequisites)
+	{
+		return true;
+	}
+	if (!this->pTechno || !this->pTechno->Owner)
+	{
+		return false;
+	}
+	HouseClass* house = this->pTechno->Owner;
+	RulesClass* rules = RulesClass::Instance;
+	if (!rules)
+	{
+		return false;
+	}
+
+	auto ownsSpecific = [&](BuildingTypeClass* type, BuildingTypeClass* coreHint) -> bool
+	{
+		if (!type)
+		{
+			return false;
+		}
+		if (type->PowersUpBuilding[0])
+		{
+			BuildingTypeClass* core = coreHint
+				? coreHint : BuildingTypeClass::Find(type->PowersUpBuilding);
+			if (!core || house->CountOwnedNow(core) <= 0)
+			{
+				return false;
+			}
+			for (BuildingClass* building : house->Buildings)
+			{
+				if (!building || building->Type != core)
+				{
+					continue;
+				}
+				for (BuildingTypeClass* upgrade : building->Upgrades)
+				{
+					if (upgrade == type)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+		return house->CountOwnedNow(type) > 0;
+	};
+
+	auto ownsGeneric = [&](int generic) -> bool
+	{
+		const TypeList<int>* types = nullptr;
+		switch (generic)
+		{
+		case -1: types = &rules->PrerequisitePower; break;
+		case -2: types = &rules->PrerequisiteFactory; break;
+		case -3: types = &rules->PrerequisiteBarracks; break;
+		case -4: types = &rules->PrerequisiteRadar; break;
+		case -5: types = &rules->PrerequisiteTech; break;
+		case -6: types = &rules->PrerequisiteProc; break;
+		default: return false;
+		}
+		if (types)
+		{
+			for (int index : *types)
+			{
+				if (index >= 0 && index < BuildingTypeClass::Array->Count
+					&& ownsSpecific(BuildingTypeClass::Array->Items[index], nullptr))
+				{
+					return true;
+				}
+			}
+		}
+		if (generic == -6 && rules->PrerequisiteProcAlternate
+			&& house->CountOwnedNow(rules->PrerequisiteProcAlternate) > 0)
+		{
+			return true;
+		}
+		return false;
+	};
+
+	auto ownsParsed = [&](const SkillPrerequisiteItem& item) -> bool
+	{
+		if (!item.Resolved)
+		{
+			item.Resolved = true;
+			item.Type = BuildingTypeClass::Find(item.UpperName.c_str());
+			if (item.Type && item.Type->PowersUpBuilding[0])
+			{
+				item.CoreType = BuildingTypeClass::Find(item.Type->PowersUpBuilding);
+			}
+		}
+		if (item.Type)
+		{
+			return ownsSpecific(item.Type, item.CoreType);
+		}
+		return item.Generic < 0 && ownsGeneric(item.Generic);
+	};
+
+	auto ownsAny = [&](const std::vector<SkillPrerequisiteItem>& items) -> bool
+	{
+		for (const SkillPrerequisiteItem& item : items)
+		{
+			if (ownsParsed(item))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	if (ownsAny(data->ParsedPrerequisiteNegatives))
+	{
+		return false;
+	}
+	if (ownsAny(data->ParsedPrerequisiteOverrides))
+	{
+		return true;
+	}
+	if (data->ParsedPrerequisiteLists.empty())
+	{
+		return true;
+	}
+	for (const auto& list : data->ParsedPrerequisiteLists)
+	{
+		if (list.empty())
+		{
+			return true;
+		}
+		bool all = true;
+		for (const SkillPrerequisiteItem& item : list)
+		{
+			if (!ownsParsed(item))
+			{
+				all = false;
+				break;
+			}
+		}
+		if (all)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 int ResolveSkillMoneyCost(const SkillTypeData* data, HouseClass* owner)
 {
 	if (!data)
@@ -3702,22 +3857,24 @@ int ResolveSkillMoneyCost(const SkillTypeData* data, HouseClass* owner)
 		return data->CostMoney;
 	}
 
-	const SkillTypeData* output = data;
-	std::string typeName = ResolveProductionBuildingType(output);
-	if (typeName.empty() && !data->NextSkill.empty())
+	if (!data->DynamicCostTypeResolved)
 	{
-		if (const SkillTypeData* next = SkillTypeRegistry::Get(SkillTypeRegistry::GetId(data->NextSkill)))
+		data->DynamicCostTypeResolved = true;
+		const SkillTypeData* output = data;
+		std::string typeName = ResolveProductionBuildingType(output);
+		if (typeName.empty() && !data->NextSkill.empty())
 		{
-			output = next;
-			typeName = ResolveProductionBuildingType(output);
+			if (const SkillTypeData* next = SkillTypeRegistry::Get(data->GetNextSkillId()))
+			{
+				output = next;
+				typeName = ResolveProductionBuildingType(output);
+			}
 		}
-	}
-	if (typeName.empty())
-	{
-		return data->CostMoney;
+		data->CachedDynamicCostType = typeName.empty()
+			? nullptr : TechnoTypeClass::Find(typeName.c_str());
 	}
 
-	TechnoTypeClass* type = TechnoTypeClass::Find(typeName.c_str());
+	TechnoTypeClass* type = data->CachedDynamicCostType;
 	if (!type)
 	{
 		return data->CostMoney;
@@ -3798,12 +3955,7 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int avail
 		}
 	}
 
-	std::vector<std::string> counterMarks = data->CostCounterMarks;
-	if (counterMarks.empty() && !data->CostCounter.empty())
-	{
-		counterMarks.push_back(data->CostCounter);
-	}
-
+	const auto& counterMarks = data->CostCounterMarks;
 	if (!counterMarks.empty())
 	{
 		AttachEffect* ae = this->GetAE();
@@ -3943,13 +4095,8 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		SkillStatus::OnAmmoChanged(this->pTechno, oldAmmo, this->pTechno->Ammo);
 	}
 
-	std::vector<std::string> counterMarks = data->CostCounterMarks;
-	if (counterMarks.empty() && !data->CostCounter.empty())
-	{
-		counterMarks.push_back(data->CostCounter);
-	}
-
-	if (!counterMarks.empty())
+	const auto& payCounterMarks = data->CostCounterMarks;
+	if (!payCounterMarks.empty())
 	{
 		AttachEffect* ae = this->GetAE();
 		if (!ae)
@@ -3958,9 +4105,9 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		}
 
 		bool paid = false;
-		for (size_t i = 0; i < counterMarks.size(); ++i)
+		for (size_t i = 0; i < payCounterMarks.size(); ++i)
 		{
-			const std::string& mark = counterMarks[i];
+			const std::string& mark = payCounterMarks[i];
 			const int need = i < data->CostCounterAmounts.size()
 				? data->CostCounterAmounts[i]
 				: data->CostCounterAmounts.front();
@@ -4006,7 +4153,7 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 			0, runtime->Cooldown, "pay-cooldown");
 	}
 	if (data->CostHealth != 0 || data->CostAmmo > 0
-		|| this->ResolveMoneyCost(data) != 0 || !counterMarks.empty())
+		|| this->ResolveMoneyCost(data) != 0 || !payCounterMarks.empty())
 	{
 		this->ReportUiChange(data->Id, SkillUiChangeKind::CostChange,
 			0, 0, "pay-cost");
@@ -4020,9 +4167,7 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 	{
 		return data ? data->DefaultAvailability : SkillAvailability::Available;
 	}
-	if (data->HasPrerequisites
-		&& !this->CheckPrerequisites(data->PrerequisiteLists,
-			data->PrerequisiteOverrides, data->PrerequisiteNegatives))
+	if (data->HasPrerequisites && !this->CheckSkillPrerequisites(data))
 	{
 		return SkillAvailability::Hide;
 	}
@@ -4076,11 +4221,10 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 			return 0;
 		}
 	};
-	auto prereq = [&](const std::vector<std::string>& ids, bool wantPresent) -> bool
+	auto prereq = [&](const std::vector<TechnoTypeClass*>& types, bool wantPresent) -> bool
 	{
-		for (const auto& id : ids)
+		for (TechnoTypeClass* type : types)
 		{
-			TechnoTypeClass* type = TechnoTypeClass::Find(id.c_str());
 			int count = 0;
 			if (type)
 			{
@@ -4113,15 +4257,13 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 
 	auto matches = [&](const SkillAvailabilityConditions& cond) -> bool
 	{
-		const bool any = !cond.WithTechs.empty() || !cond.WithoutTechs.empty()
-			|| !cond.WithPrerequisites.empty() || !cond.WithoutPrerequisites.empty()
-			|| !cond.WithAttachEffects.empty() || !cond.WithoutAttachEffects.empty()
-			|| !cond.WithMarks.empty() || !cond.WithoutMarks.empty()
-			|| cond.BelowVeteran || cond.BelowElite
-			|| !cond.WithOwnedTypeCounts.empty() || !cond.WithoutOwnedTypeCounts.empty();
-		if (!any)
+		if (cond.Empty())
 		{
 			return false;
+		}
+		if (cond.UsesInventory())
+		{
+			cond.EnsureTypesResolved();
 		}
 		bool result = false;
 		if (!cond.WithTechs.empty())
@@ -4146,8 +4288,8 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 			}
 			result = result || none;
 		}
-		if (!cond.WithPrerequisites.empty()) result = result || prereq(cond.WithPrerequisites, true);
-		if (!cond.WithoutPrerequisites.empty()) result = result || prereq(cond.WithoutPrerequisites, false);
+		if (!cond.WithPrerequisites.empty()) result = result || prereq(cond.ResolvedWithPrerequisites, true);
+		if (!cond.WithoutPrerequisites.empty()) result = result || prereq(cond.ResolvedWithoutPrerequisites, false);
 				if (!cond.WithOwnedTypeCounts.empty())
 		{
 			bool all = true;
@@ -4219,23 +4361,29 @@ bool SkillStatus::CanCastByDesignators(uint64_t skillId, const CellStruct& cell,
 	const unsigned int inhibitorRange = needInhibitor
 		? static_cast<unsigned int>(data->InhibitorRange) : 0u;
 	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
-	if (!force && this->LastDesignatorSkill == skillId
+	if (this->LastDesignatorSkill == skillId
 		&& this->LastDesignatorCell == cell
-		&& frame - this->LastDesignatorFrame < 15)
+		&& ((!force && frame - this->LastDesignatorFrame < 15)
+			|| this->LastDesignatorFrame == frame))
 	{
 		return this->LastDesignatorAllowed;
 	}
 
 	auto matchesType = [](const std::vector<std::string>& types, TechnoClass* unit)
 	{
-		if (!unit || !unit->GetTechnoType())
+		if (!unit)
 		{
 			return false;
 		}
-		const std::string id = unit->GetTechnoType()->ID;
+		TechnoTypeClass* unitType = unit->GetTechnoType();
+		if (!unitType)
+		{
+			return false;
+		}
+		const char* id = unitType->ID;
 		for (const std::string& type : types)
 		{
-			if (id == type)
+			if (std::strcmp(id, type.c_str()) == 0)
 			{
 				return true;
 			}
@@ -4284,9 +4432,9 @@ bool SkillStatus::CanCastByDesignators(uint64_t skillId, const CellStruct& cell,
 
 	auto cellHas = [&](int range, bool inhibitor)
 	{
-		for (const CellStruct& offset : GeneralUtils::AdjacentCellsInRange(range))
+		for (CellSpreadEnumerator it(static_cast<size_t>(range)); it; ++it)
 		{
-			const CellStruct search = cell + offset;
+			const CellStruct search = cell + *it;
 			CellClass* pCell = MapClass::Instance->TryGetCellAt(search);
 			if (!pCell)
 			{
@@ -4454,6 +4602,50 @@ bool SkillStatus::CanCast(uint64_t skillId, SkillAvailability availability)
 		return false;
 	}
 	return this->CheckPreconditions(data) && this->CanPay(data);
+}
+
+void SkillStatus::EvaluateUiVisibilityAndCast(const SkillTypeData* data,
+	const SkillRuntime& runtime, bool& outVisible, bool& outCanCast)
+{
+	outVisible = false;
+	outCanCast = false;
+	if (!data || !this->pTechno || !this->pTechno->IsAlive || this->pTechno->InLimbo)
+	{
+		return;
+	}
+	const SkillAvailability availability = this->EvaluateAvailabilityRaw(data);
+	if (availability == SkillAvailability::Hide)
+	{
+		return;
+	}
+	const bool preconditionsOk = this->CheckPreconditions(data);
+	if (!preconditionsOk && data->OnFail == SkillOnFail::Hide)
+	{
+		return;
+	}
+	outVisible = true;
+	const bool isProduction = IsProductionSkill(data);
+	if (isProduction && this->GetProductionReadyCount(data->Id) > 0)
+	{
+		outCanCast = true;
+		return;
+	}
+	if (!preconditionsOk || availability != SkillAvailability::Available)
+	{
+		return;
+	}
+	if (!isProduction)
+	{
+		if (runtime.Cooldown > 0)
+		{
+			return;
+		}
+		if (data->MaxCharges > 0 && runtime.ChargeCount <= 0)
+		{
+			return;
+		}
+	}
+	outCanCast = this->CanPay(data);
 }
 
 bool SkillStatus::IsVisible(uint64_t skillId)
@@ -4835,11 +5027,20 @@ void SkillStatus::ApplyRemoveEffect(const std::string& effect)
 
 void SkillStatus::ApplyRemoveEffectsEnd(const SkillStageData& stage)
 {
+	AttachEffect* ae = nullptr;
 	for (const SkillChannelAttachData& effect : stage.RemoveEffects)
 	{
-		if (effect.Interval <= 0)
+		if (effect.Interval <= 0 && !effect.SingleEffectList.empty())
 		{
-			this->ApplyRemoveEffect(effect.Effect);
+			if (!ae)
+			{
+				ae = this->GetAE();
+				if (!ae)
+				{
+					return;
+				}
+			}
+			ae->DetachByName(effect.SingleEffectList, false);
 		}
 	}
 }
@@ -5145,7 +5346,7 @@ void SkillStatus::InitStageRuntime(const SkillTypeData* data, const SkillStageDa
 		runtime.AttachTimers[i] = stage.AttachEffects[i].Interval;
 		if (stage.AttachEffects[i].Interval <= 0)
 		{
-			this->ApplyAttachEffect(data, { stage.AttachEffects[i].Effect }, target, cell, stage.Settings);
+			this->ApplyAttachEffect(data, stage.AttachEffects[i].SingleEffectList, target, cell, stage.Settings);
 		}
 	}
 	runtime.RemoveTimers.resize(stage.RemoveEffects.size());
@@ -5181,7 +5382,7 @@ void SkillStatus::TickStageRuntime(const SkillTypeData* data, const SkillStageDa
 		}
 		if (--runtime.AttachTimers[i] <= 0)
 		{
-			this->ApplyAttachEffect(data, { stage.AttachEffects[i].Effect }, target, cell, stage.Settings);
+			this->ApplyAttachEffect(data, stage.AttachEffects[i].SingleEffectList, target, cell, stage.Settings);
 			runtime.AttachTimers[i] = interval;
 		}
 	}
@@ -5194,7 +5395,13 @@ void SkillStatus::TickStageRuntime(const SkillTypeData* data, const SkillStageDa
 		}
 		if (--runtime.RemoveTimers[i] <= 0)
 		{
-			this->ApplyRemoveEffect(stage.RemoveEffects[i].Effect);
+			if (!stage.RemoveEffects[i].SingleEffectList.empty())
+			{
+				if (AttachEffect* ae = this->GetAE())
+				{
+					ae->DetachByName(stage.RemoveEffects[i].SingleEffectList, false);
+				}
+			}
 			runtime.RemoveTimers[i] = interval;
 		}
 	}
