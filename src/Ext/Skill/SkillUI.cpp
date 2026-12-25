@@ -666,20 +666,92 @@ static void RetargetPendingCaster(SkillStatus* status, const SkillTypeData* data
 	SkillCastEvent::Raise(status->pTechno, data->Id,
 		static_cast<SkillCastEvent::TargetKind>(kind), cell, target.As_Object());
 }
+static uint64_t MakeClientReservationKey(DWORD unitId, uint64_t skillId)
+{
+	return (static_cast<uint64_t>(unitId) * 11400714819323198485ULL) ^ skillId;
+}
+
+int SkillUIManager::ClientReservedCasterCount(DWORD unitId, uint64_t skillId) const
+{
+	if (!unitId || !skillId || this->ClientReservations.empty())
+	{
+		return 0;
+	}
+	const uint64_t key = MakeClientReservationKey(unitId, skillId);
+	auto it = this->ClientReservations.find(key);
+	if (it == this->ClientReservations.end())
+	{
+		return 0;
+	}
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	if (frame < it->second.Frame || frame - it->second.Frame > 12)
+	{
+		this->ClientReservations.erase(it);
+		return 0;
+	}
+	return it->second.Count;
+}
+
+void SkillUIManager::ReserveClientCaster(const TechnoClass* unit, uint64_t skillId)
+{
+	if (!unit || !unit->UniqueID || !skillId)
+	{
+		return;
+	}
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	const uint64_t key = MakeClientReservationKey(unit->UniqueID, skillId);
+	auto& entry = this->ClientReservations[key];
+	if (frame < entry.Frame || frame - entry.Frame > 12)
+	{
+		entry.Count = 0;
+	}
+	entry.Frame = frame;
+	++entry.Count;
+}
+
+void SkillUIManager::ClearClientCasterReservation(DWORD unitId, uint64_t skillId)
+{
+	if (!unitId || this->ClientReservations.empty())
+	{
+		return;
+	}
+	if (skillId != 0)
+	{
+		this->ClientReservations.erase(MakeClientReservationKey(unitId, skillId));
+	}
+}
+
+void SkillUIManager::ClearAllClientCasterReservations()
+{
+	this->ClientReservations.clear();
+}
+
 static bool IsEligibleCaster(SkillStatus* status, uint64_t skillId, bool placement = false)
 {
-	if (!status || !status->HasSkill(skillId))
+	if (!status || !status->HasSkill(skillId) || !status->pTechno)
 	{
 		return false;
 	}
+	const int reserved = SkillUIManager::Instance.ClientReservedCasterCount(
+		status->pTechno->UniqueID, skillId);
 	if (placement)
 	{
-		return status->GetProductionReadyCount(skillId) > 0
+		const int ready = status->GetProductionReadyCount(skillId);
+		return ready > reserved
+			&& !status->IsProductionPendingPlace(skillId)
 			&& status->CanExecuteReadyNext(skillId)
 			&& !status->HasPendingCast();
 	}
+	if (reserved > 0)
+	{
+		const int readyNextCount = status->GetReadyNextCount(skillId);
+		if (readyNextCount <= 0 || reserved >= readyNextCount)
+		{
+			return false;
+		}
+	}
 	const bool canCast = status->CanCast(skillId);
-	const bool readyNext = status->GetReadyNextCount(skillId) > 0
+	const bool readyNext = status->GetReadyNextCount(skillId) > reserved
 		&& status->CanExecuteReadyNext(skillId);
 	if (!canCast && !readyNext)
 	{
@@ -792,7 +864,8 @@ static bool RetargetPendingCasters(const SkillTypeData* data,
 }
 
 static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
-	const std::vector<TechnoClass*>& pool, const CellStruct& cell, TechnoClass* exclude)
+	const std::vector<TechnoClass*>& pool, const CellStruct& cell, TechnoClass* exclude,
+	bool placement = false)
 {
 	std::vector<TechnoClass*> candidates{};
 	for (TechnoClass* unit : pool)
@@ -802,11 +875,11 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 			continue;
 		}
 		SkillStatus* status = SkillStatus::From(unit);
-		if (!status || (!status->Pending.Active && status->CastQueue.empty()))
+		if (!status)
 		{
 			continue;
 		}
-		if (IsEligibleCaster(status, skill->Id))
+		if (IsEligibleCaster(status, skill->Id, placement))
 		{
 			candidates.push_back(unit);
 		}
@@ -834,9 +907,10 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 }
 
 static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
-	const std::vector<UnitKey>& pool, const CellStruct& cell, TechnoClass* exclude)
+	const std::vector<UnitKey>& pool, const CellStruct& cell, TechnoClass* exclude,
+	bool placement = false)
 {
-	return ChooseCasterFromPool(skill, ResolveUnitKeys(pool), cell, exclude);
+	return ChooseCasterFromPool(skill, ResolveUnitKeys(pool), cell, exclude, placement);
 }
 
 static TechnoClass* ChooseQueuedCaster(const SkillTypeData* skill,
@@ -878,18 +952,27 @@ static void FilterCasterUnits(const SkillTypeData* skill,
 	{
 		return;
 	}
+	const bool placementSkill = IsProductionSkill(skill)
+		&& skill->ProductionMode == SkillProductionMode::Building;
 	units.erase(std::remove_if(units.begin(), units.end(),
 		[&](TechnoClass* unit)
 		{
-			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			return !status || !status->IsCellAllowed(skill->Id, cell);
+			SkillStatus* status = SkillStatus::From(unit);
+			if (!status)
+			{
+				return true;
+			}
+			if (placementSkill)
+			{
+				return !IsEligibleCaster(status, skill->Id, true);
+			}
+			return !status->IsCellAllowed(skill->Id, cell);
 		}), units.end());
 	if (skill->SelectCaster != SkillSelectCaster::Nearest || units.size() < 2)
 	{
 		return;
 	}
-	TechnoClass* chosen = ChooseCasterFromPool(skill, units, cell, nullptr);
+	TechnoClass* chosen = ChooseCasterFromPool(skill, units, cell, nullptr, placementSkill);
 	units.clear();
 	if (chosen)
 	{
@@ -1378,6 +1461,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId,
 	{
 		return;
 	}
+	SkillUIManager::Instance.ClearClientCasterReservation(unit->UniqueID, skillId);
 	if (!skillId)
 	{
 		if (structural)
@@ -2690,6 +2774,7 @@ void SkillUIManager::InitClear()
 	g_RangeCircleGeometry = {};
 	g_RangeCircleGeometryNext = 0;
 	this->RetiredUnits.clear();
+	this->ClearAllClientCasterReservations();
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
 	this->ClearCurrentButton();
@@ -5472,7 +5557,7 @@ bool SkillUIManager::CollectGroupsForUnits(
 			}
 		}
 		SkillStatus* status = SkillStatus::From(unit);
-		if (!status || (!status->Pending.Active && status->CastQueue.empty()))
+		if (!status)
 		{
 			continue;
 		}
@@ -6878,10 +6963,10 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				continue;
 			}
 			const uint64_t nextSkill = status->TakeReadyNextSkill(button->Button->SkillId);
-			SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
-				SkillCommandEvent::Command::ProductionReadySelect);
 			if (skill->ProductionMode == SkillProductionMode::Building)
 			{
+				SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
+					SkillCommandEvent::Command::ProductionReadySelect);
 				const std::vector<TechnoClass*> scope = this->ButtonScope(button);
 				this->BeginPlacement(button->Button->SkillId, nullptr, &scope);
 				return;
@@ -6891,11 +6976,18 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
 				if (next)
 				{
+					if (prodUnits.size() == 1)
+					{
+						SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
+							SkillCommandEvent::Command::ProductionReadySelect);
+					}
 					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2, true,
 						&prodUnits);
 					return;
 				}
 			}
+			SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
+				SkillCommandEvent::Command::ProductionReadySelect);
 			this->BeginPlacement(button->Button->SkillId);
 			return;
 		}
@@ -7028,8 +7120,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			{
 				return;
 			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillStatus* status = SkillStatus::From(unit);
 			if (status && status->HasSkill(button->Button->SkillId))
 			{
 				statuses.push_back(status);
@@ -7362,7 +7453,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude,
 				anchor = cell->MapCoords;
 			}
 		}
-		TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, anchor, exclude);
+		TechnoClass* chosen = ChooseCasterFromPool(data, this->TargetingPool, anchor, exclude, true);
 		if (!chosen)
 		{
 			return;
@@ -7585,9 +7676,28 @@ void SkillUIManager::ProcessTargetingInput()
 				}
 				SkillCommandEvent::EnqueueBatch(casters,
 					this->PlacementSkill, SkillCommandEvent::Command::PlaceProduction, cell);
+				for (TechnoClass* placedCaster : casters)
+				{
+					this->ReserveClientCaster(placedCaster, this->PlacementSkill);
+				}
 				const bool shiftHeld =
 					(GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-				if (!shiftHeld && !placementSkill->Repeat)
+				bool anyRemainingReady = false;
+				if (shiftHeld || placementSkill->Repeat)
+				{
+					for (const UnitKey& poolKey : this->TargetingPool)
+					{
+						if (SkillStatus* poolStatus = SkillStatus::From(poolKey.Resolve()))
+						{
+							if (IsEligibleCaster(poolStatus, this->PlacementSkill, true))
+							{
+								anyRemainingReady = true;
+								break;
+							}
+						}
+					}
+				}
+				if ((!shiftHeld && !placementSkill->Repeat) || !anyRemainingReady)
 				{
 					this->EndPlacement();
 				}
@@ -7725,8 +7835,7 @@ void SkillUIManager::ProcessTargetingInput()
 				{
 					TechnoClass* caster = !this->TargetingPool.empty()
 						? this->TargetingPool.front().Resolve() : this->ActivePanelFocus();
-					TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
-					SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
+					SkillStatus* casterStatus = SkillStatus::From(caster);
 					if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
 					{
 						return;
@@ -7812,8 +7921,7 @@ void SkillUIManager::ProcessTargetingInput()
 		bool anyUsableCaster = false;
 		for (TechnoClass* unit : casters)
 		{
-			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillStatus* status = SkillStatus::From(unit);
 			if (!status)
 			{
 				continue;
@@ -7894,6 +8002,17 @@ void SkillUIManager::ProcessTargetingInput()
 			this->TargetingWaitRelease = true;
 			this->SuppressNextClick = true;
 			return;
+		}
+		if (!queueable)
+		{
+			if (selfCaster)
+			{
+				this->ReserveClientCaster(selfCaster, this->TargetingSkill);
+			}
+			for (TechnoClass* reservedCaster : commonCasters)
+			{
+				this->ReserveClientCaster(reservedCaster, this->TargetingSkill);
+			}
 		}
 		const bool shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 		const bool fireOnce = data && data->FireOnce;
@@ -9089,6 +9208,28 @@ void SkillUIManager::OnLoadGame(EventSystem* sender, Event e, void* args)
 	}
 	else if (load->IsEnd())
 	{
+		if (TechnoClass::Array)
+		{
+			for (int i = 0; i < TechnoClass::Array->Count; ++i)
+			{
+				TechnoClass* unit = TechnoClass::Array->Items[i];
+				if (!unit)
+				{
+					continue;
+				}
+				SkillUIManager::IndexLiveUnit(unit);
+				if (SkillStatus* status = SkillStatus::From(unit))
+				{
+					if (status->IsUiRelevantUnit())
+					{
+						SkillUIManager::RegisterGlobalUnit(unit);
+					}
+				}
+			}
+		}
+		SkillUIManager::Instance.DirtyGlobalGroups.insert(
+			SkillUIManager::GlobalAllGroupsKey);
+		SkillUIManager::Instance.Invalidate(SkillInvalidateReason::All);
 		SkillUIManager::NotifySelectionChanged();
 	}
 }

@@ -269,7 +269,7 @@ public:
 	bool ForceCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target);
 	bool ForceCastAttackTarget(uint64_t sourceSkillId);
 	void SetAutoCastEnabled(uint64_t skillId, bool enabled);
-	void CancelPendingCast(bool report = true);
+	void CancelPendingCast(bool report = true, bool keepReadyContext = false);
 	void ClearEngineTarget(bool guard);
 	void ApplyStageTarget(const SkillTypeData* data, const SkillStageData& stage,
 		uint8_t targetKind, TargetClass target, CellStruct cell);
@@ -313,6 +313,7 @@ public:
 	bool IsProductionActive(uint64_t skillId) const;
 	bool IsProductionHeld(uint64_t skillId) const;
 	bool IsProductionNoFunds(uint64_t skillId) const;
+	bool IsProductionPendingPlace(uint64_t skillId) const;
 	bool HasProductionOrder(uint64_t skillId) const;
 	bool IsProductionQueueBusy(const std::string& queueName) const;
 	bool IsProductionQueueHeld(const std::string& queueName) const;
@@ -539,6 +540,7 @@ public:
 		bool Retreating = false;
 		bool EngineApproach = false;
 		bool RangeApproach = false;
+		bool ReadyConsumed = false;
 		SkillStageRuntime Windup{};
 		SkillStageRuntime Cast{};
 		SkillStageRuntime Channel{};
@@ -559,6 +561,7 @@ public:
 				.Process(this->Retreating)
 				.Process(this->EngineApproach)
 				.Process(this->RangeApproach)
+				.Process(this->ReadyConsumed)
 				.Process(this->Windup)
 				.Process(this->Cast)
 				.Process(this->Channel)
@@ -642,12 +645,36 @@ public:
 			.Process(this->CastQueueCursors)
 			.Process(this->FactoryPendingSpawns)
 			.Process(this->FactoryRuntimes)
+			.Process(this->ActionElapsed)
+			.Process(this->ActionStartFrame)
+			.Process(this->ActionFramesPerFacing)
+			.Process(this->ActionFacings)
+			.Process(this->ActionCountFrames)
+			.Process(this->ActionFacingMultiplier)
+			.Process(this->ActionFrameRate)
+			.Process(this->ActionActive)
+			.Process(this->ActionSHP)
+			.Process(this->ActionLoop)
+			.Process(this->ActionOneShot)
+			.Process(this->ActionOneShotTimer)
+			.Process(this->ActionLoopTimer)
+			.Process(this->ActionLoopInterval)
+			.Process(this->LastLimbo)
 			.Success();
 	}
+
+	void CollectSavedSkillSections(std::vector<std::string>& outSections) const;
+	void RegisterSavedDefinitions(const std::vector<std::string>& skillSections);
 
 	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
 	{
 		Component::Load(stream, registerForChange);
+		std::vector<std::string> skillSections{};
+		if (!stream.Process(skillSections).Success())
+		{
+			return false;
+		}
+		this->RegisterSavedDefinitions(skillSections);
 		const bool ok = this->Serialize(stream);
 		this->RebindAfterLoad();
 		return ok;
@@ -656,6 +683,12 @@ public:
 	virtual bool Save(ExStreamWriter& stream) const override
 	{
 		Component::Save(stream);
+		std::vector<std::string> skillSections{};
+		this->CollectSavedSkillSections(skillSections);
+		if (!stream.Process(skillSections).Success())
+		{
+			return false;
+		}
 		return const_cast<SkillStatus*>(this)->Serialize(stream);
 	}
 #pragma endregion
@@ -689,7 +722,8 @@ private:
 	bool CheckPreconditions(const SkillTypeData* data);
 	int ResolveMoneyCost(const SkillTypeData* data);
 	bool CanPay(const SkillTypeData* data, bool includeMoney = true, int availableMoney = -1);
-	bool Pay(const SkillTypeData* data, bool includeMoney = true);
+	bool Pay(const SkillTypeData* data, bool includeMoney = true, bool allowNegativeGrants = true);
+	void ApplyDeferredProductionGrants(const SkillTypeData* data);
 	bool ConsumeCharge(const SkillTypeData* data, const char* source);
 	void EnsureAmmoInitialized();
 	void RefreshCostAffordability(bool checkMoney, bool checkCounter,
@@ -768,5 +802,6 @@ private:
 	void StopActionAnim();
 	bool IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
 	void UpdateAim(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target);
+	void MarkReadyOwnerConsumed(uint64_t ownerProductionId, uint64_t nextSkillId);
 	AttachEffect* GetAE();
 };

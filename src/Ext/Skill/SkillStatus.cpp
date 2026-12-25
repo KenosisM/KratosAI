@@ -936,7 +936,14 @@ void SkillStatus::ProcessAutoCast()
 			if (runtime.AutoCastTimer <= 0)
 			{
 				runtime.AutoCastTimer = std::max(1, data->AutoCastInterval);
-				this->AddProductionOrder(skillId, false);
+				if (!this->HasProductionOrder(skillId)
+					&& this->GetProductionOrderCount(skillId) == 0
+					&& this->GetProductionReadyCount(skillId) == 0
+					&& !this->IsProductionQueueBusy(data->QueueName)
+					&& !this->IsProductionQueueHeld(data->QueueName))
+				{
+					this->AddProductionOrder(skillId, false);
+				}
 			}
 			continue;
 		}
@@ -1409,6 +1416,88 @@ void SkillStatus::RebuildRuntimes()
 	this->RefreshComponentActivity();
 }
 
+void SkillStatus::CollectSavedSkillSections(std::vector<std::string>& outSections) const
+{
+	outSections.clear();
+	auto addId = [&](uint64_t id)
+	{
+		if (!id)
+		{
+			return;
+		}
+		if (const SkillTypeData* data = SkillTypeRegistry::Get(id))
+		{
+			if (!data->ID.empty()
+				&& std::find(outSections.begin(), outSections.end(), data->ID) == outSections.end())
+			{
+				outSections.push_back(data->ID);
+			}
+			if (!data->NextSkill.empty()
+				&& std::find(outSections.begin(), outSections.end(), data->NextSkill) == outSections.end())
+			{
+				outSections.push_back(data->NextSkill);
+			}
+		}
+	};
+
+	if (TechnoClass* techno = const_cast<SkillStatus*>(this)->pTechno)
+	{
+		if (TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(techno->GetTechnoType()))
+		{
+			for (const std::string& sec : typeData->Skills)
+			{
+				if (!sec.empty()
+					&& std::find(outSections.begin(), outSections.end(), sec) == outSections.end())
+				{
+					outSections.push_back(sec);
+				}
+			}
+		}
+	}
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		(void)runtime;
+		addId(skillId);
+	}
+	for (const auto& [skillId, prod] : this->Productions)
+	{
+		addId(skillId);
+		addId(prod.ReadyNextSkill);
+	}
+	for (const auto& [skillId, stack] : this->SkillEffectStacks)
+	{
+		(void)stack;
+		addId(skillId);
+	}
+	addId(this->Pending.SkillId);
+	addId(this->PendingReadyProduction);
+	for (const QueuedCast& queued : this->CastQueue)
+	{
+		addId(queued.SkillId);
+	}
+	for (const FactoryPendingSpawn& spawn : this->FactoryPendingSpawns)
+	{
+		addId(spawn.SkillId);
+	}
+	for (const auto& [unitId, factoryRuntime] : this->FactoryRuntimes)
+	{
+		(void)unitId;
+		addId(factoryRuntime.SkillId);
+	}
+}
+
+void SkillStatus::RegisterSavedDefinitions(const std::vector<std::string>& skillSections)
+{
+	for (const std::string& section : skillSections)
+	{
+		if (!section.empty())
+		{
+			SkillTypeRegistry::GetOrRegister(section);
+		}
+	}
+}
+
 void SkillStatus::RebindAfterLoad()
 {
 	this->InvalidateWorkCache();
@@ -1419,12 +1508,42 @@ void SkillStatus::RebindAfterLoad()
 		{
 			g_ActiveActionStatus[this->pTechno] = this;
 		}
+		else
+		{
+			g_ActiveActionStatus.erase(this->pTechno);
+		}
+		SkillUIManager::IndexLiveUnit(this->pTechno);
+		if (TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(this->pTechno->GetTechnoType()))
+		{
+			for (const std::string& skillName : typeData->Skills)
+			{
+				SkillTypeRegistry::GetOrRegister(skillName);
+			}
+			for (const std::string& setName : typeData->CommandSets)
+			{
+				CommandSetRegistry::GetOrRegister(setName);
+			}
+		}
+	}
+	for (const std::string& setName : this->GrantedCommandSets)
+	{
+		CommandSetRegistry::GetOrRegister(setName);
+	}
+	for (const auto& [setName, stack] : this->CommandSetEffectStacks)
+	{
+		(void)stack;
+		CommandSetRegistry::GetOrRegister(setName);
 	}
 	this->RuntimesInitialized = !this->Runtimes.empty();
 	this->AutoCastEnabledCount = 0;
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
 		runtime.Data = SkillTypeRegistry::Get(skillId);
+		if (runtime.Data && !runtime.Data->NextSkill.empty())
+		{
+			SkillTypeRegistry::GetOrRegister(runtime.Data->NextSkill);
+		}
 		if (runtime.AutoCastEnabled)
 		{
 			++this->AutoCastEnabledCount;
@@ -1525,6 +1644,12 @@ bool SkillStatus::IsProductionNoFunds(uint64_t skillId) const
 		&& it->second.State == SkillProductionState::OnHoldNoFunds;
 }
 
+bool SkillStatus::IsProductionPendingPlace(uint64_t skillId) const
+{
+	auto it = this->Productions.find(skillId);
+	return it != this->Productions.end() && it->second.PendingPlace;
+}
+
 bool SkillStatus::HasProductionOrder(uint64_t skillId) const
 {
 	auto it = this->Productions.find(skillId);
@@ -1579,20 +1704,35 @@ bool SkillStatus::IsProductionQueueHeld(const std::string& queueName) const
 }
 void SkillStatus::StartNextInQueue(const std::string& queueName)
 {
-	if (this->IsProductionQueueHeld(queueName))
+	if (this->IsProductionQueueBusy(queueName) || this->IsProductionQueueHeld(queueName))
 	{
 		return;
 	}
 
 	auto it = this->ProductionQueues.find(queueName);
-	if (it == this->ProductionQueues.end() || it->second.empty())
+	if (it == this->ProductionQueues.end())
 	{
 		return;
 	}
-	const uint64_t nextProduction = it->second.front();
-	it->second.pop_front();
-
-	this->StartProduction(nextProduction);
+	while (!it->second.empty())
+	{
+		const uint64_t nextProduction = it->second.front();
+		it->second.pop_front();
+		SkillTypeData* nextData = SkillTypeRegistry::Get(nextProduction);
+		if (!nextData
+			|| this->EvaluateAvailability(nextData) != SkillAvailability::Available
+			|| !this->CheckPreconditions(nextData))
+		{
+			this->ReportUiChange(nextProduction, SkillUiChangeKind::QueueChange,
+				1, 0, "queue-skip");
+			continue;
+		}
+		this->StartProduction(nextProduction);
+		if (this->HasProductionOrder(nextProduction))
+		{
+			break;
+		}
+	}
 }
 int SkillStatus::GetProductionOrderCount(uint64_t skillId) const
 {
@@ -1779,6 +1919,40 @@ static int ComputeProductionTotalSteps(const SkillTypeData* data, HouseClass* ow
 	return std::max(1, totalSteps);
 }
 
+void SkillStatus::ApplyDeferredProductionGrants(const SkillTypeData* data)
+{
+	if (!data || !this->pTechno)
+	{
+		return;
+	}
+	const int moneyCost = this->ResolveMoneyCost(data);
+	if (moneyCost < 0 && this->pTechno->Owner)
+	{
+		this->pTechno->Owner->TransactMoney(-moneyCost);
+		this->ReportUiChange(data->Id, SkillUiChangeKind::CostGrant,
+			0, -moneyCost, "prod-grant-money");
+	}
+	if (data->CostHealth < 0)
+	{
+		const int oldHealth = this->pTechno->Health;
+		int newHealth = oldHealth - data->CostHealth;
+		if (TechnoTypeClass* type = this->pTechno->GetTechnoType())
+		{
+			if (newHealth > type->Strength)
+			{
+				newHealth = type->Strength;
+			}
+		}
+		this->pTechno->Health = newHealth;
+		if (oldHealth != newHealth)
+		{
+			SkillStatus::OnHealthChanged(this->pTechno, oldHealth, newHealth);
+		}
+		this->ReportUiChange(data->Id, SkillUiChangeKind::CostGrant,
+			0, -data->CostHealth, "prod-grant-health");
+	}
+}
+
 void SkillStatus::StartProduction(uint64_t skillId)
 {
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
@@ -1799,10 +1973,16 @@ void SkillStatus::StartProduction(uint64_t skillId)
 		return;
 	}
 
+	if (!this->CanPay(data, false))
+	{
+		return;
+	}
+
+	const int resolvedCost = this->ResolveMoneyCost(data);
 	prod.Mode = data->ProductionMode;
 	prod.Payment = data->ProductionPayment;
 	prod.TotalSteps = ComputeProductionTotalSteps(data, this->pTechno->Owner);
-	prod.TotalCost = std::max(0, data->CostMoney);
+	prod.TotalCost = std::max(0, resolvedCost);
 	prod.Progress = 0;
 	prod.Paid = 0;
 	prod.Balance = prod.TotalCost;
@@ -1810,8 +1990,16 @@ void SkillStatus::StartProduction(uint64_t skillId)
 
 	if (prod.Payment == SkillProductionPayment::Upfront)
 	{
-		if (!this->CanPay(data, true) || !this->Pay(data, true))
+		if (!this->CanPay(data, true) || !this->Pay(data, true, false))
 		{
+			if (prod.TotalCost > 0 && this->Pay(data, false, false))
+			{
+				prod.NonMoneyPaid = true;
+				prod.State = SkillProductionState::OnHoldNoFunds;
+				prod.ProducingActive = false;
+				this->ReportUiChange(skillId, SkillUiChangeKind::ProductionSuspend,
+					1, 0, "upfront-no-funds", false);
+			}
 			return;
 		}
 		prod.Paid = prod.TotalCost;
@@ -1820,7 +2008,7 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	}
 	else
 	{
-		if (!this->CanPay(data, false) || !this->Pay(data, false))
+		if (!this->Pay(data, false, false))
 		{
 			return;
 		}
@@ -1831,7 +2019,6 @@ void SkillStatus::StartProduction(uint64_t skillId)
 	prod.ProducingActive = true;
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionStart,
 		0, 1, "start-production", false);
-
 }
 
 void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
@@ -2079,11 +2266,9 @@ void SkillStatus::SetPendingReadyProduction(uint64_t productionSkillId)
 	this->PendingReadyProduction = productionSkillId;
 }
 
-void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
+void SkillStatus::MarkReadyOwnerConsumed(uint64_t ownerProductionId, uint64_t nextSkillId)
 {
-	const uint64_t owner = this->PendingReadyProduction;
-	this->PendingReadyProduction = 0;
-	if (nextSkillId == 0)
+	if (nextSkillId == 0 && ownerProductionId == 0)
 	{
 		return;
 	}
@@ -2103,19 +2288,15 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 		}
 	};
 
-	if (owner != 0)
+	if (ownerProductionId != 0)
 	{
-		auto it = this->Productions.find(owner);
-		if (it == this->Productions.end() || it->second.ReadyCount <= 0
-			|| it->second.ReadyNextSkill != nextSkillId)
+		auto it = this->Productions.find(ownerProductionId);
+		if (it != this->Productions.end() && it->second.ReadyCount > 0
+			&& (nextSkillId == 0 || it->second.ReadyNextSkill == nextSkillId))
 		{
-			Debug::Log("[Skill] ReadyNext mismatch owner=%llu next=%llu\n",
-				static_cast<unsigned long long>(owner),
-				static_cast<unsigned long long>(nextSkillId));
+			consume(ownerProductionId, it->second);
 			return;
 		}
-		consume(owner, it->second);
-		return;
 	}
 
 	for (auto& [productionId, prod] : this->Productions)
@@ -2126,6 +2307,13 @@ void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 			return;
 		}
 	}
+}
+
+void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
+{
+	const uint64_t owner = this->PendingReadyProduction;
+	this->PendingReadyProduction = 0;
+	this->MarkReadyOwnerConsumed(owner, nextSkillId);
 }
 bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)
 {
@@ -2733,19 +2921,38 @@ void SkillStatus::UpdateProductions()
 		}
 
 
-		if (prod.State == SkillProductionState::OnHoldNoFunds
-			&& prod.Payment == SkillProductionPayment::PerStep
-			&& prod.TotalSteps > 0)
+		if (prod.State == SkillProductionState::OnHoldNoFunds)
 		{
-			const int base = prod.TotalCost / prod.TotalSteps;
-			const int rem = prod.TotalCost % prod.TotalSteps;
-			const int step = base + (prod.Progress < rem ? 1 : 0);
-			if (step <= 0 || (this->pTechno->Owner && this->pTechno->Owner->CanTransactMoney(-step)))
+			if (prod.Payment == SkillProductionPayment::Upfront)
 			{
-				prod.State = SkillProductionState::Producing;
-				prod.ProducingActive = true;
-				this->ReportUiChange(skillId, SkillUiChangeKind::ProductionResume,
-					0, 1, "auto-resume");
+				const int need = std::max(0, prod.TotalCost - prod.Paid);
+				if (need <= 0
+					|| (this->pTechno->Owner && this->pTechno->Owner->CanTransactMoney(-need)))
+				{
+					if (need > 0 && this->pTechno->Owner)
+					{
+						this->pTechno->Owner->TransactMoney(-need);
+					}
+					prod.Paid += need;
+					prod.Balance = 0;
+					prod.State = SkillProductionState::Producing;
+					prod.ProducingActive = true;
+					this->ReportUiChange(skillId, SkillUiChangeKind::ProductionResume,
+						0, 1, "auto-resume");
+				}
+			}
+			else if (prod.Payment == SkillProductionPayment::PerStep && prod.TotalSteps > 0)
+			{
+				const int base = prod.TotalCost / prod.TotalSteps;
+				const int rem = prod.TotalCost % prod.TotalSteps;
+				const int step = base + (prod.Progress < rem ? 1 : 0);
+				if (step <= 0 || (this->pTechno->Owner && this->pTechno->Owner->CanTransactMoney(-step)))
+				{
+					prod.State = SkillProductionState::Producing;
+					prod.ProducingActive = true;
+					this->ReportUiChange(skillId, SkillUiChangeKind::ProductionResume,
+						0, 1, "auto-resume");
+				}
 			}
 			continue;
 		}
@@ -2782,6 +2989,8 @@ void SkillStatus::UpdateProductions()
 		{
 			continue;
 		}
+
+		this->ApplyDeferredProductionGrants(data);
 
 		if (data->Type == SkillType::Factory)
 		{
@@ -2845,7 +3054,8 @@ void SkillStatus::UpdateProductions()
 			this->ReportUiChange(skillId, SkillUiChangeKind::QueueChange,
 				1, 0, "effect-complete");
 			this->PlayEVA("EVA_ConstructionComplete");
-			this->StartCast(data, 0, this->Pending.Cell,
+			this->StartCast(data, 0,
+				CellClass::Coord2Cell(this->pTechno->GetCoords()),
 				TargetClass(this->pTechno), false);
 
 			this->StartNextInQueue(data->QueueName);
@@ -4016,7 +4226,7 @@ bool SkillStatus::ConsumeCharge(const SkillTypeData* data, const char* source)
 	return true;
 }
 
-bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
+bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney, bool allowNegativeGrants)
 {
 	if (!data || !this->pTechno)
 	{
@@ -4040,7 +4250,7 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 	}
 
 	const int moneyCost = this->ResolveMoneyCost(data);
-	if (includeMoney && moneyCost != 0)
+	if (includeMoney && (moneyCost > 0 || (allowNegativeGrants && moneyCost < 0)))
 	{
 		HouseClass* owner = this->pTechno->Owner;
 		if (!owner)
@@ -4059,7 +4269,7 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney)
 		}
 	}
 
-	if (data->CostHealth != 0)
+	if (data->CostHealth > 0 || (allowNegativeGrants && data->CostHealth < 0))
 	{
 		const int oldHealth = this->pTechno->Health;
 		int newHealth = oldHealth - data->CostHealth;
@@ -4952,14 +5162,17 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 	{
 		// Building delivery is queued; Ready ownership transfers only after
 		// PlacementManager confirms the building was actually placed.
-		if (consumeReady)
+		if (consumeReady && !this->Pending.ReadyConsumed)
 		{
+			this->Pending.ReadyConsumed = true;
 			const uint64_t nextSkillId = data->Id;
+			const uint64_t readyOwner = this->PendingReadyProduction;
+			this->PendingReadyProduction = 0;
 			if (!PlacementManager::SetCallbacks(
 				static_cast<BuildingClass*>(spawned),
-				[this, nextSkillId](BuildingClass*)
+				[this, readyOwner, nextSkillId](BuildingClass*)
 				{
-					this->MarkReadyNextConsumed(nextSkillId);
+					this->MarkReadyOwnerConsumed(readyOwner, nextSkillId);
 				},
 				[](BuildingClass* failed)
 				{
@@ -4975,8 +5188,9 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 		return;
 	}
 
-	if (consumeReady)
+	if (consumeReady && !this->Pending.ReadyConsumed)
 	{
+		this->Pending.ReadyConsumed = true;
 		this->MarkReadyNextConsumed(data->Id);
 	}
 
@@ -5632,8 +5846,9 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		{
 			if (this->Pending.Active)
 			{
-				this->CancelPendingCast();
+				this->CancelPendingCast(true, this->Pending.SkillId == skillId);
 			}
+			const bool preserveConsumed = this->Pending.ReadyConsumed;
 			this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
 				0, 1, "execute-aim");
 			this->Pending = {};
@@ -5644,6 +5859,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			this->Pending.Cell = cell;
 			this->Pending.Target = target;
 			this->Pending.AutoCast = autoCast;
+			this->Pending.ReadyConsumed = preserveConsumed;
 			if (!autoCast)
 			{
 				this->pTechno->Guard();
@@ -5694,10 +5910,9 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
-	if (data->Type == SkillType::Target && !data->SpawnType.empty()
-		&& this->IsReadyNextBlocked(data->Id))
+	if (this->IsReadyNextBlocked(data->Id))
 	{
-		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
+		SkillStatus::PlayFailFeedback(data);
 		return;
 	}
 
@@ -5729,6 +5944,11 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	}
 	if (!data || !this->pTechno || !canCast)
 	{
+		return;
+	}
+	if (this->IsReadyNextBlocked(data->Id))
+	{
+		SkillStatus::PlayFailFeedback(data);
 		return;
 	}
 	if (!this->CanCastByDesignators(skillId, cell, true))
@@ -6157,9 +6377,9 @@ bool SkillStatus::ForceCast(uint64_t skillId, uint8_t targetKind,
 	}
 	for (const SkillChannelAttachData& effect : data->Cast.AttachEffects)
 	{
-		this->ApplyAttachEffect(data, { effect.Effect }, target, cell, data->Cast.Settings);
+		this->ApplyAttachEffect(data, effect.SingleEffectList, target, cell, data->Cast.Settings);
 	}
-	this->FinishStage(data, data->Cast, cell, target, true, true);
+	this->FinishStage(data, data->Cast, cell, target, false, true);
 	return true;
 }
 
@@ -6205,6 +6425,10 @@ bool SkillStatus::ForceCastAttackTarget(uint64_t sourceSkillId)
 	this->Pending.Target = target;
 	this->Pending.AutoCast = true;
 	this->StartCast(data, 2, cell, target, true);
+	if (this->Pending.Cast.Timer <= 0)
+	{
+		this->Pending = {};
+	}
 	return true;
 }
 bool SkillStatus::IsAutoCastEnabled(uint64_t skillId)
@@ -6218,23 +6442,24 @@ bool SkillStatus::HasPendingCast() const
 	return this->Pending.Active;
 }
 
-void SkillStatus::CancelPendingCast(bool report)
+void SkillStatus::CancelPendingCast(bool report, bool keepReadyContext)
 {
-	if (this->Pending.Active)
-	{
-
-	}
 	this->StopActionAnim();
 	const uint64_t pendingSkill = this->Pending.SkillId;
 	const bool pendingActive = this->Pending.Active;
+	const bool keepConsumed = keepReadyContext && this->Pending.ReadyConsumed;
 	this->Pending = {};
-	this->PendingReadyProduction = 0;
-	this->ClearInfantryFacingLock();
-	for (auto& [skillId, prod] : this->Productions)
+	this->Pending.ReadyConsumed = keepConsumed;
+	if (!keepReadyContext)
 	{
-		prod.PendingPlace = false;
-		prod.PendingPlaceCell = {};
+		this->PendingReadyProduction = 0;
+		for (auto& [skillId, prod] : this->Productions)
+		{
+			prod.PendingPlace = false;
+			prod.PendingPlaceCell = {};
+		}
 	}
+	this->ClearInfantryFacingLock();
 	if (report && pendingActive && pendingSkill != 0)
 	{
 		this->ReportUiChange(pendingSkill, SkillUiChangeKind::PendingEnd,
@@ -6861,6 +7086,8 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 	this->LockInfantryFacing(targetKind, target, cell);
 	this->ApplyStageTarget(data, stage, targetKind, target, cell);
 	this->ApplyCommandLink(data, stage, targetKind, cell, target);
+	const bool preserveReadyConsumed = this->Pending.ReadyConsumed
+		&& this->Pending.SkillId == data->Id;
 	if (hooksBeforePending)
 	{
 		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
@@ -6872,6 +7099,7 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 	this->Pending.Cell = cell;
 	this->Pending.Target = target;
 	this->Pending.AutoCast = autoCast;
+	this->Pending.ReadyConsumed = preserveReadyConsumed;
 	if (!hooksBeforePending)
 	{
 		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
@@ -6905,6 +7133,12 @@ void SkillStatus::FinishStage(const SkillTypeData* data, const SkillStageData& s
 	}
 	this->ApplySpawnEnd(data, stage.Spawns, cell, spawnConsume,
 		stage.KillOccupying, stage.SpawnOnTerrains);
+	if (spawnConsume && !this->Pending.ReadyConsumed
+		&& (this->PendingReadyProduction != 0 || this->HasReadyNext(data->Id)))
+	{
+		this->Pending.ReadyConsumed = true;
+		this->MarkReadyNextConsumed(data->Id);
+	}
 	this->ApplyRemoveEffectsEnd(stage);
 	this->ApplyGrantTechs(stage);
 	this->ApplyBuildingEffect(data, stage, target, cell);
@@ -7076,7 +7310,7 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 		}
 		for (const SkillChannelAttachData& effect : data->Cast.AttachEffects)
 		{
-			this->ApplyAttachEffect(data, { effect.Effect }, target, cell, data->Cast.Settings);
+			this->ApplyAttachEffect(data, effect.SingleEffectList, target, cell, data->Cast.Settings);
 		}
 		this->FinishStage(data, data->Cast, cell, target, true, true);
 		this->QueueNext(data, targetKind, cell, target);
@@ -7353,8 +7587,13 @@ void SkillStatus::ProcessPendingCast()
 			const PendingCastData pending = this->Pending;
 			this->FinishStage(data, data->Channel, pending.Cell,
 				pending.Target, false, false);
-			this->CancelPendingCast();
+			this->CancelPendingCast(true, true);
 			this->StartCast(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+			if (this->Pending.Cast.Timer <= 0)
+			{
+				this->PendingReadyProduction = 0;
+				this->Pending.ReadyConsumed = false;
+			}
 		}
 		return;
 	}
@@ -7370,9 +7609,11 @@ void SkillStatus::ProcessPendingCast()
 		const PendingCastData pending = this->Pending;
 		this->FinishStage(data, data->Windup, pending.Cell,
 			pending.Target, false, true);
-		this->CancelPendingCast();
+		this->CancelPendingCast(true, true);
 		if (!this->CanCast(pending.SkillId) || !this->Pay(data))
 		{
+			this->PendingReadyProduction = 0;
+			this->Pending.ReadyConsumed = false;
 			return;
 		}
 		this->StartChannel(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
@@ -7401,7 +7642,7 @@ void SkillStatus::ProcessPendingCast()
 		}
 
 		const PendingCastData pending = this->Pending;
-		this->CancelPendingCast();
+		this->CancelPendingCast(true, true);
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
 		return;
 	}
@@ -7429,7 +7670,7 @@ void SkillStatus::ProcessPendingCast()
 		{
 			// Battle-Fortress style: fire while still approaching.
 			const PendingCastData pending = this->Pending;
-			this->CancelPendingCast();
+			this->CancelPendingCast(true, true);
 			this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
 			return;
 		}
@@ -7445,7 +7686,7 @@ void SkillStatus::ProcessPendingCast()
 		}
 
 		const PendingCastData pending = this->Pending;
-		this->CancelPendingCast();
+		this->CancelPendingCast(true, true);
 		if (!pending.AutoCast)
 		{
 			this->pTechno->Guard();
@@ -7491,7 +7732,7 @@ void SkillStatus::ProcessPendingCast()
 		}
 
 		const PendingCastData pending = this->Pending;
-		this->CancelPendingCast();
+		this->CancelPendingCast(true, true);
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
 		return;
 	}
@@ -7513,7 +7754,7 @@ void SkillStatus::ProcessPendingCast()
 		{
 			this->pTechno->Guard();
 		}
-		this->CancelPendingCast();
+		this->CancelPendingCast(true, true);
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
 		return;
 	}

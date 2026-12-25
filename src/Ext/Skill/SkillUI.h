@@ -663,6 +663,11 @@ public:
 	int Spacing = 4;
 	int MaxSlots = 32;
 
+	int ClientReservedCasterCount(DWORD unitId, uint64_t skillId) const;
+	void ReserveClientCaster(const TechnoClass* unit, uint64_t skillId);
+	void ClearClientCasterReservation(DWORD unitId, uint64_t skillId);
+	void ClearAllClientCasterReservations();
+
 
 private:
 	friend class SkillButton;
@@ -691,6 +696,12 @@ private:
 	std::unordered_map<uint64_t, SkillButton*> ButtonsById{};
 	std::unordered_map<DWORD,
 		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
+	struct ClientCasterReservation
+	{
+		int Frame = -100000;
+		int Count = 0;
+	};
+	mutable std::unordered_map<uint64_t, ClientCasterReservation> ClientReservations{};
 	std::vector<SkillButton*> ButtonsForSkill(uint64_t skillId) const;
 	std::vector<SkillButton*> ButtonsForUnit(TechnoClass* unit) const;
 	std::vector<TechnoClass*> ButtonUnits(SkillButton* button) const;
