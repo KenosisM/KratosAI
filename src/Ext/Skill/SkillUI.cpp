@@ -2401,21 +2401,6 @@ bool SkillBar::Draw(bool forced)
 
 bool SkillBar::DrawBackground()
 {
-	if (this->SidebarSurface)
-	{
-		static bool loggedDraw = false;
-		if (!loggedDraw)
-		{
-			loggedDraw = true;
-			Debug::Log("[OriginalSidebar] bar draw x=%d y=%d offX=%d offY=%d drawX=%d drawY=%d "
-				"sidebar=%dx%d disabled=%d gscreen=%d visible=%d\n",
-				this->X, this->Y, this->SurfaceOffsetX, this->SurfaceOffsetY,
-				this->X - this->SurfaceOffsetX, this->Y - this->SurfaceOffsetY,
-				DSurface::Sidebar ? DSurface::Sidebar->Width : -1,
-				DSurface::Sidebar ? DSurface::Sidebar->Height : -1,
-				this->UiHidden, this->InGScreen, SkillUIManager::Instance.Visible);
-		}
-	}
 	const int drawX = this->SidebarSurface
 		? this->X - DSurface::SidebarBounds().X
 		: this->X - this->SurfaceOffsetX;
@@ -3307,35 +3292,10 @@ static bool SetHasVisibleContribution(TechnoClass* unit, CommandSetData* set)
 	}
 	if (set->Collector)
 	{
-		auto tagMatches = [&](const CommandButtonData* button)
+		for (CommandButtonData* button : CommandSetRegistry::GetCollectorButtons(*set))
 		{
-			if (set->CollectTags.empty())
-			{
-				return true;
-			}
-			for (const std::string& tag : button->Tags)
-			{
-				const std::string normalized = uppercase(tag);
-				for (const std::string& wanted : set->CollectTags)
-				{
-					if (normalized == uppercase(wanted))
-					{
-						return true;
-					}
-				}
-			}
-			return false;
-		};
-		CommandSetRegistry::EnsureAllButtonsRegistered();
-		for (const auto& [id, registered] : CommandSetRegistry::GetAllButtons())
-		{
-			CommandButtonData* button = const_cast<CommandButtonData*>(&registered);
-			if (!button || button->Action != CommandAction::CastSkill
-				|| button->SkillId == 0 || !tagMatches(button))
-			{
-				continue;
-			}
-			if (IsCommandButtonVisible(button, status, true))
+			if (status->HasSkill(button->SkillId)
+				&& IsCommandButtonVisible(button, status, true))
 			{
 				return true;
 			}
@@ -3966,37 +3926,9 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 	}
 	if (collector)
 	{
-		CommandSetRegistry::EnsureAllButtonsRegistered();
 		std::vector<PanelSlotEntry> collected{};
-		std::set<CommandButtonData*> seen{};
-		auto tagMatches = [&](const CommandButtonData* button)
+		for (CommandButtonData* button : CommandSetRegistry::GetCollectorButtons(*collector))
 		{
-			if (collector->CollectTags.empty())
-			{
-				return true;
-			}
-			for (const std::string& tag : button->Tags)
-			{
-				const std::string normalized = uppercase(tag);
-				for (const std::string& wanted : collector->CollectTags)
-				{
-					if (normalized == uppercase(wanted))
-					{
-						return true;
-					}
-				}
-			}
-			return false;
-		};
-		for (const auto& [id, registered] : CommandSetRegistry::GetAllButtons())
-		{
-			CommandButtonData* button = const_cast<CommandButtonData*>(&registered);
-			if (!button || button->Action != CommandAction::CastSkill
-				|| button->SkillId == 0 || !tagMatches(button)
-				|| !seen.insert(button).second)
-			{
-				continue;
-			}
 			for (SkillStatus* ownerStatus : ownerStatuses)
 			{
 				if (ownerStatus && ownerStatus->pTechno
@@ -4010,11 +3942,6 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 				}
 			}
 		}
-		std::stable_sort(collected.begin(), collected.end(),
-			[](const PanelSlotEntry& a, const PanelSlotEntry& b)
-			{
-				return a.Data->CollectPriority > b.Data->CollectPriority;
-			});
 		if (collected.empty())
 		{
 			ClearPanel(panel);
@@ -4328,9 +4255,11 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		GameDelete(button);
 	};
 
+	const bool limitSlots = !baseSet->Collector;
 	for (const PanelSlotEntry& entry : effectiveEntries)
 	{
-		if (!entry.Data || static_cast<int>(panel.Buttons.size()) >= this->MaxSlots)
+		if (!entry.Data
+			|| (limitSlots && static_cast<int>(panel.Buttons.size()) >= this->MaxSlots))
 		{
 			continue;
 		}
@@ -7414,9 +7343,6 @@ void SkillUIManager::ProcessTargetingInput()
 		std::vector<TechnoClass*> casters{};
 
 		const bool queueable = data && data->Queueable;
-		Debug::Log("[QueueProbe] target skill=%s queueable=%d pool=%zu pending=%d\n",
-			data ? data->ID.c_str() : "-", queueable ? 1 : 0,
-			this->TargetingPool.size(), this->TargetingSkill ? 1 : 0);
 		if (this->TargetingSingle)
 		{
 			TechnoClass* chosen = queueable

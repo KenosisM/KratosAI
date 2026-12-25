@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <GeneralStructures.h>
@@ -58,6 +59,7 @@ struct CommandButtonData
 	std::string CommandSet{};
 	std::vector<std::string> Tags{};
 	int CollectPriority = 0;
+	uint64_t RegistrationOrder = 0;
 
 	std::string Icon{};
 	int IconFrame = 0;
@@ -137,6 +139,8 @@ struct CommandSetData
 
 	std::vector<std::string> Buttons{};
 	std::map<int, std::vector<std::string>> SlotButtons{};
+	mutable uint64_t CachedCollectorEpoch = 0;
+	mutable std::vector<CommandButtonData*> CachedCollectedButtons{};
 };
 
 /// <summary>
@@ -173,6 +177,7 @@ public:
 	static CommandSetData* GetOrRegister(const std::string& id);
 	static CommandButtonData* GetButton(const std::string& id);
 	static void EnsureAllButtonsRegistered();
+	static const std::vector<CommandButtonData*>& GetCollectorButtons(const CommandSetData& collector);
 	static const std::map<std::string, CommandSetData>& GetAllSets();
 	static const std::map<std::string, CommandButtonData>& GetAllButtons();
 	static void Clear();
@@ -182,4 +187,9 @@ private:
 	inline static std::map<std::string, CommandButtonData> _buttons{};
 	inline static std::set<std::string> _invalidSets{};
 	inline static std::set<std::string> _invalidButtons{};
+	inline static std::unordered_map<std::string, std::vector<CommandButtonData*>> _buttonsByTag{};
+	inline static std::vector<CommandButtonData*> _allCastButtons{};
+	inline static uint64_t _nextButtonRegistrationOrder = 0;
+	inline static uint64_t _buttonRegistryEpoch = 1;
+	inline static bool _allButtonsRegistered = false;
 };

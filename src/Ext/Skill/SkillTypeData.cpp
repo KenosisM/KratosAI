@@ -590,12 +590,6 @@ namespace
 
 		data.Queueable = reader->Get("Skill.Queueable", data.Queueable);
 		data.DrawIndicatorLine = reader->Get("Skill.DrawIndicatorLine", data.DrawIndicatorLine);
-		if (data.ID == "PL_HTNK_QUEUE")
-		{
-			Debug::Log("[QueueProbe] load %s queueable=%d charges=%d/%d\n",
-				data.ID.c_str(), data.Queueable ? 1 : 0,
-				data.InitialCharges, data.MaxCharges);
-		}
 		const std::string costMoneyText = ReadString(reader, "Cost.Money", "0");
 		const std::string costRootText = ReadString(reader, "Cost", "");
 		data.CostDynamic = uppercase(costMoneyText) == "DYNAMIC"
@@ -879,6 +873,7 @@ SkillTypeData* SkillTypeRegistry::GetOrRegister(const std::string& id)
 	SkillTypeData data{};
 	if (!ReadSkill(id, skillId, data))
 	{
+		_invalidIds.insert(canonical);
 		return nullptr;
 	}
 

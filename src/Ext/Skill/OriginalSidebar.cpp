@@ -424,7 +424,6 @@ namespace OriginalSidebar
 		Reset();
 		ClearPanelSidebarFlags();
 		HasPendingClick = false;
-		bool any = false;
 		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
 		{
 			if (panel.Presentation != SkillPanelPresentation::Sidebar)
@@ -434,11 +433,8 @@ namespace OriginalSidebar
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
 			if (group && group->HasNonGlobalMember)
 			{
-				Debug::Log("[OriginalSidebar] group [%s] has non-global member; skipped\n",
-					panel.Group.c_str());
 				continue;
 			}
-			any = true;
 			for (SkillButton* button : panel.Buttons)
 			{
 				if (!button || !button->Button || button->Button->Action != CommandAction::CastSkill)
@@ -450,27 +446,7 @@ namespace OriginalSidebar
 				Tabs[tabIndex].Slots.push_back(Slot{
 					button->Button->SkillId, button->Button, button, tabIndex,
 					ToAnsi(button->GetTooltipText()) });
-				static bool loggedSlotState = false;
-				if (!loggedSlotState)
-				{
-					loggedSlotState = true;
-					ButtonRuntime* runtime = button->Runtime();
-					Debug::Log("[OriginalSidebar] state tab=%d btn=%s layout=%d disabled=%d "
-						"bar=%p barDisabled=%d contrib=%zu aggVisible=%d aggCanCast=%d\n",
-						tabIndex, button->Button->ID.c_str(), button->LayoutVisible,
-						button->UiHidden, panel.Bar,
-						panel.Bar ? panel.Bar->UiHidden : -1,
-						runtime ? runtime->Contributions.size() : 0,
-						runtime ? runtime->Aggregate.Visible : -1,
-						runtime ? runtime->Aggregate.CanCast : -1);
-				}
 			}
-		}
-		if (any)
-		{
-			Debug::Log("[OriginalSidebar] slots t0=%zu t1=%zu t2=%zu t3=%zu\n",
-				Tabs[0].Slots.size(), Tabs[1].Slots.size(),
-				Tabs[2].Slots.size(), Tabs[3].Slots.size());
 		}
 		LayoutPanels();
 	}

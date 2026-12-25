@@ -64,10 +64,8 @@ void HouseTech::Grant(const std::string& tech, int amount)
 	const std::string key = CanonicalTechName(tech);
 	if (!key.empty() && amount > 0)
 	{
-		const int stack = (this->TechStacks[key] += amount);
+		this->TechStacks[key] += amount;
 		SkillUIManager::NotifyHouseTechChanged(this->Owner);
-		Debug::Log("[HouseTech] grant [%s] amount=%d stack=%d house=%p\n",
-			key.c_str(), amount, stack, this->Owner);
 	}
 }
 
@@ -92,8 +90,6 @@ void HouseTech::Revoke(const std::string& tech, int amount)
 			this->TechStacks.erase(it);
 		}
 		SkillUIManager::NotifyHouseTechChanged(this->Owner);
-		Debug::Log("[HouseTech] revoke [%s] amount=%d stack=%d house=%p\n",
-			key.c_str(), amount, stack, this->Owner);
 	}
 }
 

@@ -1,5 +1,7 @@
 #include "CommandUI.h"
 
+#include <algorithm>
+#include <unordered_set>
 #include <utility>
 
 #include <Common/INI/INI.h>
@@ -14,6 +16,31 @@ namespace
 		std::string value = id;
 		trim(value);
 		return uppercase(value);
+	}
+
+	std::vector<std::string> CanonicalizeTags(std::vector<std::string> rawTags)
+	{
+		std::vector<std::string> result{};
+		result.reserve(rawTags.size());
+		for (std::string& tag : rawTags)
+		{
+			std::string normalized = Canonical(tag);
+			if (!normalized.empty()
+				&& std::find(result.begin(), result.end(), normalized) == result.end())
+			{
+				result.push_back(std::move(normalized));
+			}
+		}
+		return result;
+	}
+
+	bool CollectorOrderBefore(const CommandButtonData* a, const CommandButtonData* b)
+	{
+		if (a->CollectPriority != b->CollectPriority)
+		{
+			return a->CollectPriority > b->CollectPriority;
+		}
+		return a->RegistrationOrder < b->RegistrationOrder;
 	}
 
 	std::string ReadString(INIBufferReader* reader, const char* key, const char* def = "")
@@ -153,6 +180,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
 	if (!reader)
 	{
+		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
@@ -167,6 +195,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 			&& !linked->GetUnparsed("UI.OverrideOriginal", probe)
 			&& !linked->GetUnparsed("UI.RevealToAll", probe)))
 	{
+		_invalidSets.insert(canonical);
 		return nullptr;
 	}
 
@@ -175,7 +204,7 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.IsGlobal = reader->Get("UI.IsGlobal", false);
 	data.RevealToAll = reader->Get("UI.RevealToAll", false);
 	data.Collector = reader->Get("UI.Collect", false);
-	data.CollectTags = reader->GetList<std::string>("UI.CollectTags", {});
+	data.CollectTags = CanonicalizeTags(reader->GetList<std::string>("UI.CollectTags", {}));
 	data.OverrideOriginal = reader->Get("UI.OverrideOriginal", false);
 	data.OriginalTab = ParseTabIndex(ReadString(reader, "OriginalTab", ""));
 	data.MaxRows = std::max(0, ReadInt(reader, "MaxRows", 0));
@@ -339,6 +368,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	INIBufferReader* reader = INI::GetSection(INI::Rules, section.c_str());
 	if (!reader)
 	{
+		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
@@ -355,6 +385,7 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 		&& !reader->TryGet<std::string>("UI.Info.Duration.Watch", probe)
 		&& !reader->TryGet<std::string>("UI.Info.InitDelay.Watch", probe))
 	{
+		_invalidButtons.insert(canonical);
 		return nullptr;
 	}
 
@@ -363,8 +394,9 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.Action = ParseAction(ReadString(reader, "Action", "CastSkill"));
 	data.Skill = ReadString(reader, "Skill", "");
 	data.CommandSet = ReadString(reader, "CommandSet", "");
-	data.Tags = reader->GetList<std::string>("UI.Tags", {});
+	data.Tags = CanonicalizeTags(reader->GetList<std::string>("UI.Tags", {}));
 	data.CollectPriority = ReadInt(reader, "CollectPriority", 0);
+	data.RegistrationOrder = ++_nextButtonRegistrationOrder;
 	data.Icon = GeneralUtils::EnsureExtension(ReadString(reader, "Icon", ""), ".shp");
 	data.IconFrame = ReadInt(reader, "IconFrame", 0);
 	data.IconPCX = GeneralUtils::EnsureExtension(ReadString(reader, "IconPCX", ""), ".pcx");
@@ -402,11 +434,27 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	}
 
 	_invalidButtons.erase(canonical);
-	return &inserted->second;
+	CommandButtonData* registered = &inserted->second;
+	if (registered->Action == CommandAction::CastSkill && registered->SkillId != 0)
+	{
+		_allCastButtons.push_back(registered);
+		for (const std::string& tag : registered->Tags)
+		{
+			_buttonsByTag[tag].push_back(registered);
+		}
+		++_buttonRegistryEpoch;
+	}
+	return registered;
 }
 
 void CommandSetRegistry::EnsureAllButtonsRegistered()
 {
+	if (_allButtonsRegistered)
+	{
+		return;
+	}
+	_allButtonsRegistered = true;
+
 	for (const auto& [id, set] : _sets)
 	{
 		(void)id;
@@ -450,6 +498,54 @@ void CommandSetRegistry::EnsureAllButtonsRegistered()
 	}
 }
 
+const std::vector<CommandButtonData*>& CommandSetRegistry::GetCollectorButtons(
+	const CommandSetData& collector)
+{
+	EnsureAllButtonsRegistered();
+	if (collector.CachedCollectorEpoch == _buttonRegistryEpoch)
+	{
+		return collector.CachedCollectedButtons;
+	}
+
+	std::vector<CommandButtonData*> collected{};
+	if (collector.CollectTags.empty())
+	{
+		collected = _allCastButtons;
+	}
+	else if (collector.CollectTags.size() == 1)
+	{
+		auto it = _buttonsByTag.find(collector.CollectTags.front());
+		if (it != _buttonsByTag.end())
+		{
+			collected = it->second;
+		}
+	}
+	else
+	{
+		std::unordered_set<CommandButtonData*> seen{};
+		for (const std::string& tag : collector.CollectTags)
+		{
+			auto it = _buttonsByTag.find(tag);
+			if (it == _buttonsByTag.end())
+			{
+				continue;
+			}
+			for (CommandButtonData* button : it->second)
+			{
+				if (seen.insert(button).second)
+				{
+					collected.push_back(button);
+				}
+			}
+		}
+	}
+
+	std::sort(collected.begin(), collected.end(), CollectorOrderBefore);
+	collector.CachedCollectedButtons = std::move(collected);
+	collector.CachedCollectorEpoch = _buttonRegistryEpoch;
+	return collector.CachedCollectedButtons;
+}
+
 const std::map<std::string, CommandSetData>& CommandSetRegistry::GetAllSets()
 {
 	return _sets;
@@ -467,4 +563,9 @@ void CommandSetRegistry::Clear()
 	_buttons.clear();
 	_invalidSets.clear();
 	_invalidButtons.clear();
+	_buttonsByTag.clear();
+	_allCastButtons.clear();
+	_nextButtonRegistrationOrder = 0;
+	_buttonRegistryEpoch = 1;
+	_allButtonsRegistered = false;
 }
