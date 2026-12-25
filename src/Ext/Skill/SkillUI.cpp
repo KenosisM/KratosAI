@@ -2843,10 +2843,46 @@ void SkillUIManager::Hide()
 	OriginalSidebar::Invalidate();
 }
 
+namespace
+{
+	bool IsGameWindowForeground()
+	{
+		HWND mainWnd = Game::hWnd;
+		if (!mainWnd)
+		{
+			return Game::IsFocused;
+		}
+		HWND fg = GetForegroundWindow();
+		return fg != nullptr && (fg == mainWnd || IsChild(mainWnd, fg) != FALSE);
+	}
+
+	int ResolveExplicitOrOverrideTab(const SkillPanel& panel, const CommandButtonData* button)
+	{
+		if (button && button->OverrideGoTo >= 0 && button->OverrideGoTo < 4)
+		{
+			return button->OverrideGoTo;
+		}
+		if (panel.Set && panel.Set->OriginalTab >= 0 && panel.Set->OriginalTab < 4)
+		{
+			return panel.Set->OriginalTab;
+		}
+		const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
+		if (group && group->OriginalTab >= 0 && group->OriginalTab < 4)
+		{
+			return group->OriginalTab;
+		}
+		if (SkillUIManager::PanelOverrideActive(panel))
+		{
+			return 0;
+		}
+		return -1;
+	}
+}
+
 bool SkillUIManager::IsGameplayMouseAllowed()
 {
 	return Game::IsActive
-		&& Game::IsFocused
+		&& IsGameWindowForeground()
 		&& Make_Global<int>(0xA8ED8C) == 0
 		&& !Make_Global<bool>(0xA8ED9C);
 }
@@ -2854,8 +2890,7 @@ bool SkillUIManager::IsGameplayMouseAllowed()
 bool SkillUIManager::IsGameplayKeyboardAllowed()
 {
 	return IsGameplayMouseAllowed()
-		&& !MessageListClass::Instance->IsEdit
-		&& !Unsorted::TypeSelecting;
+		&& !MessageListClass::Instance->IsEdit;
 }
 
 void SkillUIManager::ProcessHotkeys()
@@ -2878,9 +2913,9 @@ void SkillUIManager::ProcessHotkeys()
 		return;
 	}
 
-	if (SidebarClass::Instance)
+	if (SidebarClass* sidebar = SidebarClass::Instance)
 	{
-		const int activeTab = SidebarClass::Instance->ActiveTabIndex;
+		int activeTab = sidebar->ActiveTabIndex;
 		for (int tab = 0; tab < 4; ++tab)
 		{
 			const bool down = (GetAsyncKeyState(tabKeys[tab]) & 0x8000) != 0;
@@ -2890,20 +2925,90 @@ void SkillUIManager::ProcessHotkeys()
 			{
 				continue;
 			}
-			if (activeTab == tab && lastActiveTab == tab
-				&& !this->Targeting && !this->PlacementMode)
+
+			if (OriginalSidebar::TabOverrideActive(tab) && sidebar->ActiveTabIndex != tab)
+			{
+				reinterpret_cast<void(__thiscall*)(SidebarClass*, int)>(0x6A7590)(sidebar, tab);
+				OriginalSidebar::RefreshLayout();
+				activeTab = sidebar->ActiveTabIndex;
+			}
+
+			if (this->Targeting || this->PlacementMode)
+			{
+				continue;
+			}
+
+			// 1. Check buttons overriding this original Sidebar tab directly.
+			if (OriginalSidebar::TabOverrideActive(tab))
+			{
+				for (const OriginalSidebar::Slot& slot : OriginalSidebar::GetTabs()[tab].Slots)
+				{
+					SkillButton* button = slot.Button;
+					if (!button || !button->Button || button->UiHidden)
+					{
+						continue;
+					}
+					SkillPanel* panel = this->FindPanelById(slot.PanelId);
+					if (!panel)
+					{
+						continue;
+					}
+					const ButtonRuntime* runtime = this->FindButtonRuntime(
+						panel->Group, button->Button);
+					if (runtime && runtime->Aggregate.TotalReady > 0)
+					{
+						lastActiveTab = activeTab;
+						this->OnButtonClick(button);
+						return;
+					}
+				}
+			}
+
+			// 2. Check on-screen panels explicitly mapped to this original tab.
+			for (uint64_t panelId : this->ActivePanels)
+			{
+				SkillPanel* panel = this->FindPanelById(panelId);
+				if (!panel || panel->Presentation == SkillPanelPresentation::Sidebar)
+				{
+					continue;
+				}
+				for (SkillButton* button : panel->Buttons)
+				{
+					if (!button || !button->Button || button->UiHidden)
+					{
+						continue;
+					}
+					if (ResolveExplicitOrOverrideTab(*panel, button->Button) != tab)
+					{
+						continue;
+					}
+					const ButtonRuntime* runtime = this->FindButtonRuntime(
+						panel->Group, button->Button);
+					if (runtime && runtime->Aggregate.TotalReady > 0)
+					{
+						lastActiveTab = activeTab;
+						this->OnButtonClick(button);
+						return;
+					}
+				}
+			}
+
+			// 3. Fallback for unmapped global on-screen panels when pressing the active tab key again.
+			if (activeTab == tab && lastActiveTab == tab)
 			{
 				for (uint64_t panelId : this->ActivePanels)
 				{
 					SkillPanel* panel = this->FindPanelById(panelId);
-					if (!panel || !panel->Global || !panel->Bar)
+					if (!panel || !panel->Global || !panel->Bar
+						|| panel->Presentation == SkillPanelPresentation::Sidebar)
 					{
 						continue;
 					}
 					for (SkillButton* button : panel->Buttons)
 					{
 						if (!button || !button->Button || !button->LayoutVisible
-							|| button->UiHidden)
+							|| button->UiHidden
+							|| ResolveExplicitOrOverrideTab(*panel, button->Button) >= 0)
 						{
 							continue;
 						}
@@ -2911,6 +3016,7 @@ void SkillUIManager::ProcessHotkeys()
 							panel->Group, button->Button);
 						if (runtime && runtime->Aggregate.TotalReady > 0)
 						{
+							lastActiveTab = activeTab;
 							this->OnButtonClick(button);
 							return;
 						}
