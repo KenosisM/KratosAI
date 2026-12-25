@@ -220,6 +220,8 @@ void TechnoStatus::VectorCancel()
 	_vectorFallingDestroyHeight = 2 * Unsorted::LevelHeight;
 	_vectorHasDesiredFacing = false;
 	_vectorDesiredFacing.SetValue(0);
+	_sync3DActive = false;
+	_sync3DBasisValid = false;
 	_vectorDesiredPos = CoordStruct::Empty;
 	_vectorLastRevealCell = CellStruct::Empty;
 	_vectorResult = {};
@@ -386,23 +388,37 @@ void TechnoStatus::OnUpdate_Vector()
 			abstract_cast<InfantryClass*, true>(pTechno)->PlayAnim(Sequence::Crawl);
 		}
 
-		// 单位 SyncFacing 朝向同步（同时覆盖原生 Jumpjet、Vector 挂载 Jumpjet、飞机与子机导弹）
+		// 单位 SyncFacing / SyncFacing3D 朝向同步（同时覆盖原生 Jumpjet、Vector 挂载 Jumpjet、飞机与子机导弹）
 		_vectorHasDesiredFacing = false;
-		if (_vectorResult.AllowRotateUnit)
+		if (_vectorResult.SyncFacing3D && IsBodyVoxel())
 		{
-			if (appliedPos.X != location.X || appliedPos.Y != location.Y)
+			_sync3DActive = true;
+			StepSyncFacing3D(appliedPos - location);
+		}
+		else
+		{
+			if (_sync3DActive || _sync3DHasOffset)
 			{
-				const DirStruct facingDir = Point2Dir(location, appliedPos);
-				_vectorHasDesiredFacing = true;
-				_vectorDesiredFacing = facingDir;
-				pTechno->PrimaryFacing.SetDesired(facingDir);
-				if (JumpjetLocomotionClass* jjLoco = dynamic_cast<JumpjetLocomotionClass*>(pFoot->Locomotor.get()))
+				_sync3DActive = false;
+				_sync3DBasisValid = false;
+				DecaySyncFacing3D();
+			}
+			if (_vectorResult.AllowRotateUnit)
+			{
+				if (appliedPos.X != location.X || appliedPos.Y != location.Y)
 				{
-					jjLoco->LocomotionFacing.SetDesired(facingDir);
-				}
-				else if (IsAircraft())
-				{
-					pTechno->SecondaryFacing.SetDesired(facingDir);
+					const DirStruct facingDir = Point2Dir(location, appliedPos);
+					_vectorHasDesiredFacing = true;
+					_vectorDesiredFacing = facingDir;
+					pTechno->PrimaryFacing.SetDesired(facingDir);
+					if (JumpjetLocomotionClass* jjLoco = dynamic_cast<JumpjetLocomotionClass*>(pFoot->Locomotor.get()))
+					{
+						jjLoco->LocomotionFacing.SetDesired(facingDir);
+					}
+					else if (IsAircraft())
+					{
+						pTechno->SecondaryFacing.SetDesired(facingDir);
+					}
 				}
 			}
 		}
@@ -414,11 +430,21 @@ void TechnoStatus::OnUpdate_Vector()
 		VectorActive = false;
 		VectorForced = false;
 		_vectorHasDesiredFacing = false;
+		_sync3DActive = false;
+		_sync3DBasisValid = false;
+		if (_sync3DHasOffset)
+			DecaySyncFacing3D();
 	}
 	else if (VectorPendingFall)
 	{
 		VectorCancel();
 		VectorPendingFall = false;
+		if (_sync3DHasOffset)
+			DecaySyncFacing3D();
+	}
+	else if (_sync3DHasOffset)
+	{
+		DecaySyncFacing3D();
 	}
 }
 
@@ -435,18 +461,26 @@ void TechnoStatus::OnUpdateEnd_Vector()
 		}
 	}
 
-	// 帧尾补写期望朝向：防止 RocketLocomotion / AircraftClass 在帧中把 SyncFacing=yes 的朝向改回原目的地
-	if (VectorActive && _vectorHasDesiredFacing)
+	// 帧尾补写期望朝向：防止 RocketLocomotion / AircraftClass 在帧中把 SyncFacing / SyncFacing3D 的朝向改回原目的地
+	if (VectorActive && _vectorHasDesiredFacing && !_bodySpinFrozen)
 	{
+		if (_sync3DActive)
+		{
+			pTechno->PrimaryFacing.SetCurrent(_vectorDesiredFacing);
+		}
 		pTechno->PrimaryFacing.SetDesired(_vectorDesiredFacing);
 		if (FootClass* pFoot = abstract_cast<FootClass*>(pTechno))
 		{
 			if (JumpjetLocomotionClass* jjLoco = dynamic_cast<JumpjetLocomotionClass*>(pFoot->Locomotor.get()))
 			{
+				if (_sync3DActive)
+					jjLoco->LocomotionFacing.SetCurrent(_vectorDesiredFacing);
 				jjLoco->LocomotionFacing.SetDesired(_vectorDesiredFacing);
 			}
 			else if (IsAircraft())
 			{
+				if (_sync3DActive)
+					pTechno->SecondaryFacing.SetCurrent(_vectorDesiredFacing);
 				pTechno->SecondaryFacing.SetDesired(_vectorDesiredFacing);
 			}
 		}

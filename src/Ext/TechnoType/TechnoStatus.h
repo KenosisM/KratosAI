@@ -243,6 +243,27 @@ public:
 		_registeredObjectUnInit = false;
 		_aeManager = nullptr;
 
+		_turretSpinFrozen = false;
+		_turretSpinFrozenDir.SetValue(0);
+		_bodySpinActive = false;
+		_sync3DActive = false;
+		_sync3DBasisValid = false;
+		_sync3DF = { 1.0f, 0.0f, 0.0f };
+		_sync3DL = { 0.0f, 1.0f, 0.0f };
+		_sync3DH = { 0.0f, 0.0f, 1.0f };
+		_sync3DRelQuat = {};
+		_sync3DHasOffset = false;
+		_bodySpinRelQuat = {};
+		_bodySpinHasOffset = false;
+		_bodySpinFrozenQuat = {};
+		_body3DQuat = {};
+		_body3DHasOffset = false;
+		_turret3DQuat = {};
+		_turret3DHasOffset = false;
+		_turretSpinFrozenQuat = {};
+		_bodySpin3D = {};
+		_turretSpin3D = {};
+
 		// Vector 状态与目标缓存
 		VectorActive = false;
 		VectorForced = false;
@@ -567,13 +588,77 @@ public:
 	double _turretRad = 0;
 	int _turretTime = 0;
 	bool _turretFlip = true;
-	// TurretSpin AE 激活中：Rotation_AI 每帧读到该标志即跳过引擎对炮塔朝向的自动覆写，
-	// 使炮塔朝向完全由 OnUpdate_TurretSpin 每帧写入（运行期瞬时标志，不参与序列化）
+	// TurretSpin / BodySpin AE 激活中（运行期标志）
 	bool _turretSpinActive = false;
+	bool _bodySpinActive = false;
 	bool _bodySpinFrozen = false;
 	DirStruct _bodySpinFrozenDir{};
 	bool _turretSpinFrozen = false;
 	DirStruct _turretSpinFrozenDir{};
+
+	struct VxlAttitudeQuat
+	{
+		float w = 1.0f;
+		float x = 0.0f;
+		float y = 0.0f;
+		float z = 0.0f;
+	};
+
+	struct VxlSpin3DState
+	{
+		double accumF = 0.0;
+		double accumL = 0.0;
+		double accumH = 0.0;
+		double subBamH = 0.0;
+		int timeF = 0;
+		int timeL = 0;
+		int timeH = 0;
+		bool flipF = true;
+		bool flipL = true;
+		bool flipH = true;
+	};
+
+	// Vector.SyncFacing3D 连续平行输运标架 (Render Space: +X=F, +Y=L=-WorldY, +Z=H) 与相对姿态四元数
+	bool _sync3DActive = false;
+	bool _sync3DBasisValid = false;
+	Vector3D<float> _sync3DF{ 1.0f, 0.0f, 0.0f };
+	Vector3D<float> _sync3DL{ 0.0f, 1.0f, 0.0f };
+	Vector3D<float> _sync3DH{ 0.0f, 0.0f, 1.0f };
+	VxlAttitudeQuat _sync3DRelQuat{};
+	bool _sync3DHasOffset = false;
+
+	// BodySpin / TurretSpin 三轴局部旋转四元数与平滑衰减合成结果
+	VxlAttitudeQuat _bodySpinRelQuat{};
+	bool _bodySpinHasOffset = false;
+	VxlAttitudeQuat _bodySpinFrozenQuat{};
+	VxlAttitudeQuat _body3DQuat{};
+	bool _body3DHasOffset = false;
+
+	VxlAttitudeQuat _turret3DQuat{};
+	bool _turret3DHasOffset = false;
+	VxlAttitudeQuat _turretSpinFrozenQuat{};
+
+	VxlSpin3DState _bodySpin3D{};
+	VxlSpin3DState _turretSpin3D{};
+
+	// VXL 3D 姿态唯一消费接口（DrawExHook / AircraftExtHook / UnitExtHook / FLH 共用）
+	bool IsBodyVoxel();
+	bool IsTurretVoxel();
+	bool HasBody3DAttitude() { return (_body3DHasOffset || _bodySpinActive || _sync3DActive) && IsBodyVoxel(); }
+	bool HasTurret3DAttitude() { return (_turret3DHasOffset || _turretSpinActive) && IsTurretVoxel(); }
+	void ApplyBody3DToDrawMatrix(Matrix3D& mtx);
+	void ApplyTurret3DToDrawMatrix(Matrix3D& mtx, bool rebuildBuildingPivot = false);
+	void ApplyTurretLocalQuatOnly(Matrix3D& mtx);
+	void GetBody3DShadowAngles(float& outRoll, float& outPitch) const;
+	void StepSyncFacing3D(const CoordStruct& deltaWorld);
+	void DecaySyncFacing3D();
+	void RefreshCompositeBody3DQuat();
+	void OnLateLogicUpdate_Attitude();
+
+	static VxlAttitudeQuat QuatFromFLHDegrees(double degF, double degL, double degH);
+	static bool IsNonTrivialAttitudeQuat(const VxlAttitudeQuat& q);
+	static void DecayAttitudeQuat(VxlAttitudeQuat& q, bool& hasOffset);
+	static double StepSpinAxisDeg(double& accumDeg, int& sweepTime, bool& sweepFlip, double speedDeg, int axisPeriod, int globalPeriod);
 	bool Jumping = false;
 
 	// 冻结
@@ -674,6 +759,27 @@ public:
 			.Process(this->_turretRad)
 			.Process(this->_turretTime)
 			.Process(this->_turretFlip)
+			.Process(this->_bodySpinFrozen)
+			.Process(this->_bodySpinFrozenDir)
+			.Process(this->_turretSpinFrozen)
+			.Process(this->_turretSpinFrozenDir)
+			.Process(this->_sync3DActive)
+			.Process(this->_sync3DBasisValid)
+			.Process(this->_sync3DF)
+			.Process(this->_sync3DL)
+			.Process(this->_sync3DH)
+			.Process(this->_sync3DRelQuat)
+			.Process(this->_sync3DHasOffset)
+			.Process(this->_bodySpinRelQuat)
+			.Process(this->_bodySpinHasOffset)
+			.Process(this->_bodySpinFrozenQuat)
+			.Process(this->_body3DQuat)
+			.Process(this->_body3DHasOffset)
+			.Process(this->_turret3DQuat)
+			.Process(this->_turret3DHasOffset)
+			.Process(this->_turretSpinFrozenQuat)
+			.Process(this->_bodySpin3D)
+			.Process(this->_turretSpin3D)
 			.Process(this->_vectorResult)
 			.Process(this->_savedVectorTarget)
 			.Process(this->_vectorCachedTarget)
@@ -763,6 +869,8 @@ private:
 	void SyncVectorAirTracker(FootClass* pFoot, bool forceRemove = false);
 	void OnUpdate_TurretSpin();
 	void OnUpdate_BodySpin();
+	void OnUpdateEnd_BodySpin();
+	void OnUpdateEnd_TurretSpin();
 
 	void OnWarpUpdate_DestroySelf_Stand();
 

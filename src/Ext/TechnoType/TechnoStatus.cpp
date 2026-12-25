@@ -219,6 +219,8 @@ void TechnoStatus::OnUpdateEnd()
 	{
 		this->_lastMission = pTechno->CurrentMission;
 		OnUpdateEnd_Vector();
+		OnUpdateEnd_BodySpin();
+		OnUpdateEnd_TurretSpin();
 	}
 }
 

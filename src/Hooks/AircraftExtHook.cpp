@@ -91,6 +91,9 @@ DEFINE_HOOK(0x414876, TechnoClass_DrawShadow, 0x7) // Aircraft
 	GET(TechnoClass*, pTechno, EBP);
 	GET(Matrix3D*, pMatrix, EAX);
 	TechnoTypeClass* pType = pTechno->GetTechnoType();
+	TechnoStatus* vxlStatus = nullptr;
+	const bool hasVxl3D = TryGetStatus<TechnoExt, TechnoStatus>(pTechno, vxlStatus) && vxlStatus->HasBody3DAttitude();
+
 	if (pType->ConsideredAircraft || pTechno->WhatAmI() == AbstractType::Aircraft)
 	{
 		// 修复子机导弹的影子位置
@@ -104,15 +107,18 @@ DEFINE_HOOK(0x414876, TechnoClass_DrawShadow, 0x7) // Aircraft
 		}
 		// 缩放影子
 		pMatrix->Scale(AudioVisual::Data()->VoxelShadowScaleInAir);
-		if (pType->MissileSpawn || pTechno->IsInAir())
+		if (pType->MissileSpawn || pTechno->IsInAir() || hasVxl3D)
 		{
 			// 调整倾斜时影子的纵向比例
 			FootClass* pFoot = abstract_cast<FootClass*, true>(pTechno);
 			// 从Matrix中读取的角度不可用
 			float x = 0; // 倾转轴
 			float y = 0; // 俯仰轴
-			// 火箭的俯仰角度，由RocketLoco记录
-			if (RocketLocomotionClass* rLoco = dynamic_cast<RocketLocomotionClass*>(pFoot->Locomotor.get()))
+			if (hasVxl3D)
+			{
+				vxlStatus->GetBody3DShadowAngles(x, y);
+			}
+			else if (RocketLocomotionClass* rLoco = dynamic_cast<RocketLocomotionClass*>(pFoot->Locomotor.get()))
 			{
 				x = pTechno->AngleRotatedSideways;
 				y = rLoco->CurrentPitch;
@@ -148,24 +154,49 @@ DEFINE_HOOK(0x414876, TechnoClass_DrawShadow, 0x7) // Aircraft
 				x = pTechno->AngleRotatedSideways;
 				y = pTechno->AngleRotatedForwards;
 			}
-			float scaleY = 1.0;
+			float scaleY = 1.0f;
 			float absX = std::abs(x);
-			if (absX >= 0.005)
+			if (absX >= 0.005f)
 			{
-				scaleY = (float)Math::cos(absX);
+				float cy = std::abs((float)Math::cos(absX));
+				scaleY = cy < 0.25f ? 0.25f : cy;
 				pMatrix->ScaleY(scaleY);
 			}
-			float scaleX = 1.0;
+			float scaleX = 1.0f;
 			float absY = std::abs(y);
-			if (absY >= 0.005)
+			if (absY >= 0.005f)
 			{
-				scaleX = (float)Math::cos(absY);
+				float cx = std::abs((float)Math::cos(absY));
+				scaleX = cx < 0.25f ? 0.25f : cx;
 				pMatrix->ScaleX(scaleX);
 			}
-			if (scaleY != 1.0 || scaleX != 1.0)
+			if (scaleY != 1.0f || scaleX != 1.0f)
 			{
 				pType->DestroyVoxelShadowCache();
 			}
+		}
+	}
+	else if (hasVxl3D)
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		vxlStatus->GetBody3DShadowAngles(x, y);
+		bool scaled = false;
+		if (std::abs(x) >= 0.005f)
+		{
+			float cy = std::abs((float)Math::cos(std::abs(x)));
+			pMatrix->ScaleY(cy < 0.25f ? 0.25f : cy);
+			scaled = true;
+		}
+		if (std::abs(y) >= 0.005f)
+		{
+			float cx = std::abs((float)Math::cos(std::abs(y)));
+			pMatrix->ScaleX(cx < 0.25f ? 0.25f : cx);
+			scaled = true;
+		}
+		if (scaled)
+		{
+			pType->DestroyVoxelShadowCache();
 		}
 	}
 	return 0;

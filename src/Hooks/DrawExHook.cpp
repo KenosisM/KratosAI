@@ -14,6 +14,9 @@
 #include <ObjectClass.h>
 #include <FootClass.h>
 #include <TechnoClass.h>
+#include <UnitClass.h>
+#include <AircraftClass.h>
+#include <BuildingClass.h>
 #include <AnimClass.h>
 #include <Ext/AnimType/SpringyAnim.h>
 #include <Drawing.h>
@@ -387,5 +390,91 @@ DEFINE_HOOK(0x705E00, TechnoClass_DrawObject_Springy, 0x7)
 		SpringyRefresh::AddDirtyOnly(pTechno);
 	}
 
+	return 0;
+}
+
+
+// ==================== VXL 3D 姿态矩阵（Vector.SyncFacing3D / BodySpin / TurretSpin）====================
+
+// UnitClass::Draw_Voxel (0x73B470)：Locomotion->Draw_Matrix(&key) 拷入 [esp+0x94] main_matrix 后。
+// 注入车体 3D 姿态（或当炮塔处于 3D 姿态时一并置 key=-1 旁路车体/炮塔/炮管 32 向 VXL 缓存）。
+DEFINE_HOOK(0x73B611, UnitClass_DrawVoxel_BodyMatrix3D, 0x8)
+{
+	GET(UnitClass*, pUnit, EBP);
+	TechnoStatus* status = nullptr;
+	if (pUnit && TryGetStatus<TechnoExt, TechnoStatus>(pUnit, status))
+	{
+		const bool body3D = status->HasBody3DAttitude();
+		const bool turret3D = status->HasTurret3DAttitude();
+		if (body3D || turret3D)
+		{
+			if (body3D)
+			{
+				LEA_STACK(Matrix3D*, pMainMtx, 0x94);
+				status->ApplyBody3DToDrawMatrix(*pMainMtx);
+			}
+			R->Stack<int>(0x14, -1);
+			R->EAX(-1);
+		}
+	}
+	return 0;
+}
+
+// UnitClass::Draw_Voxel (0x73B470)：炮塔枢轴平移与水平差角 Rotate_Z 之后、炮管矩阵拷贝之前。
+// 修正 32 向差角量化并注入炮塔局部 FLH 三轴旋转，炮塔与炮管体素同步继承。
+DEFINE_HOOK(0x73BAD8, UnitClass_DrawVoxel_TurretMatrix3D, 0x7)
+{
+	GET(UnitClass*, pUnit, EBP);
+	TechnoStatus* status = nullptr;
+	if (pUnit && TryGetStatus<TechnoExt, TechnoStatus>(pUnit, status))
+	{
+		if (status->HasTurret3DAttitude() || status->HasBody3DAttitude())
+		{
+			LEA_STACK(Matrix3D*, pTurretMtx, 0x94);
+			status->ApplyTurret3DToDrawMatrix(*pTurretMtx, false);
+		}
+	}
+	return 0;
+}
+
+// AircraftClass::Draw_It (0x4144B0)：Locomotion->Draw_Matrix(&key) 写入 [esp+0x44] 后。
+DEFINE_HOOK(0x414976, AircraftClass_DrawIt_BodyMatrix3D, 0x5)
+{
+	GET(AircraftClass*, pAircraft, EBP);
+	TechnoStatus* status = nullptr;
+	if (pAircraft && TryGetStatus<TechnoExt, TechnoStatus>(pAircraft, status) && status->HasBody3DAttitude())
+	{
+		LEA_STACK(Matrix3D*, pMtx, 0x44);
+		status->ApplyBody3DToDrawMatrix(*pMtx);
+		R->Stack<int>(0x10, -1);
+	}
+	return 0;
+}
+
+// BuildingClass::Draw_Overlays (0x43DA80)：建筑 VXL 炮塔（含炮管）矩阵构建完成后。
+DEFINE_HOOK(0x43E0E8, BuildingClass_DrawOverlays_TurretMatrix3D, 0x8)
+{
+	GET(BuildingClass*, pBuilding, EBP);
+	TechnoStatus* status = nullptr;
+	if (pBuilding && TryGetStatus<TechnoExt, TechnoStatus>(pBuilding, status) && status->HasTurret3DAttitude())
+	{
+		LEA_STACK(Matrix3D*, pMtx, 0x60);
+		status->ApplyTurret3DToDrawMatrix(*pMtx, true);
+		R->EBX(-1);
+	}
+	return 0;
+}
+
+// BuildingClass::Draw_Overlays (0x43DA80)：无炮塔体素但有 VXL 炮管建筑的矩阵构建点。
+DEFINE_HOOK(0x43E4ED, BuildingClass_DrawOverlays_BarrelOnlyMatrix3D, 0x6)
+{
+	GET(BuildingClass*, pBuilding, EBP);
+	TechnoStatus* status = nullptr;
+	if (pBuilding && TryGetStatus<TechnoExt, TechnoStatus>(pBuilding, status) && status->HasTurret3DAttitude())
+	{
+		LEA_STACK(Matrix3D*, pMtx, 0x60);
+		status->ApplyTurret3DToDrawMatrix(*pMtx, false);
+		R->EDI(-1);
+	}
 	return 0;
 }

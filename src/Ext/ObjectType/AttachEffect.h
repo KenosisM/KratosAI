@@ -40,6 +40,7 @@ struct VectorResult
 	bool HasFallingDestroyHeight = false; // 是否由活跃 Vector 显式提供坠毁高度
 	bool AllowCrawl = false; // 是否播放爬行帧
 	bool AllowRotateUnit = false; // 是否调整朝向
+	bool SyncFacing3D = false; // VXL 单位三维 360° 切线连续筋斗追踪
 	bool SubjectToCliffs = false; // Vector 接管期是否受悬崖/撞地影响（Vector.SubjectToCliffs=no 默认=免疫）
 	bool Active = false; // Vector 已启动且已过 DisabledFrames（含 TimeStep 跳帧期间）
 	bool ZeroVelocity = false; // 到位帧在帧尾清零弹体残留速度

@@ -282,6 +282,7 @@ VectorResult AttachEffect::MarginVectorOffset()
 					result.AllowFallingDestroy |= tempResult.AllowFallingDestroy;
 					result.AllowCrawl |= tempResult.AllowCrawl;
 					result.AllowRotateUnit |= tempResult.AllowRotateUnit;
+					result.SyncFacing3D |= tempResult.SyncFacing3D;
 					result.SubjectToCliffs |= tempResult.SubjectToCliffs;
 					result.Active |= tempResult.Active;
 					result.ZeroVelocity |= tempResult.ZeroVelocity;
@@ -1587,6 +1588,12 @@ void AttachEffect::OnLogicUpdate(EventSystem* sender, Event e, void* args)
 	{
 		// 渲染分支本来就有这个保护；逻辑分支每帧必跑，更需要
 		return;
+	}
+
+	// 在全部对象 AI / Locomotor::Process / UnitClass::Rotation_AI 完成后、替身定位前收口朝向锁死（BodySpin.Freeze / TurretSpin.Freeze / SyncFacing3D）
+	if (TechnoStatus* status = GetTechnoStatus())
+	{
+		status->OnLateLogicUpdate_Attitude();
 	}
 
 

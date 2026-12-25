@@ -28,7 +28,8 @@ public:
 
 	int TimeStep = 1;
 	int DisabledFrames = 0;              // 启动后前 N 帧不产生位移、不强制锁位（Force=false），不计入运动帧数
-	bool SyncFacing = false;             // yes=抛射体朝运动方向/单位转向运动方向，no=保持原朝向
+	bool SyncFacing = false;             // yes=抛射体朝运动方向/单位平面转向运动方向，no=保持原朝向
+	bool SyncFacing3D = false;           // yes=VXL 单位沿每帧三维运动切线做 360° 连续筋斗姿态追踪（结束后平滑衰减回正）
 	bool OriginIsOnWorld = false;        // yes=OriginFLH 锁定世界坐标系（朝北），无视单位/弹体朝向
 	bool OriginIsOnTurret = true;        // yes=挂炮塔（TurretFacing，默认），no=挂车身（PrimaryFacing）
 	bool SubjectToCliffs = false;        // Vector 接管期是否受悬崖/撞地影响（默认 no=免疫地下引爆）
@@ -212,6 +213,7 @@ public:
 		DisabledFrames = reader->Get(title + "DisabledFrames", 0);
 		if (DisabledFrames < 0) DisabledFrames = 0;
 		SyncFacing = reader->Get(title + "SyncFacing", SyncFacing);
+		SyncFacing3D = reader->Get(title + "SyncFacing3D", SyncFacing3D);
 		OriginIsOnWorld = reader->Get(title + "OriginIsOnWorld", OriginIsOnWorld);
 		OriginIsOnTurret = reader->Get(title + "OriginIsOnTurret", OriginIsOnTurret);
 		SubjectToCliffs = reader->Get(title + "SubjectToCliffs", SubjectToCliffs);
@@ -381,6 +383,7 @@ private:
 			.Process(this->TimeStep)
 			.Process(this->DisabledFrames)
 			.Process(this->SyncFacing)
+			.Process(this->SyncFacing3D)
 			.Process(this->OriginIsOnWorld)
 			.Process(this->OriginIsOnTurret)
 			.Process(this->SubjectToCliffs)

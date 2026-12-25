@@ -6,9 +6,12 @@
 
 #include <LocomotionClass.h>
 #include <JumpjetLocomotionClass.h>
+#include <BuildingClass.h>
 
 #include <Common/INI/INI.h>
+#include <Extension/TechnoExt.h>
 #include <Extension/TechnoTypeExt.h>
+#include <Ext/TechnoType/TechnoStatus.h>
 
 // ----------------
 // FLHHelper
@@ -46,6 +49,14 @@ Matrix3D GetMatrix3D(TechnoClass* pTechno, VoxelIndexKey* pKey, bool isShadow)
 	if ((pTechno->AbstractFlags & AbstractFlags::Foot) && ((FootClass*)pTechno)->Locomotor)
 	{
 		mtx = isShadow ? ((FootClass*)pTechno)->Locomotor->Shadow_Matrix(pKey) : ((FootClass*)pTechno)->Locomotor->Draw_Matrix(pKey);
+		if (!isShadow)
+		{
+			TechnoStatus* status = nullptr;
+			if (TryGetStatus<TechnoExt, TechnoStatus>(pTechno, status) && status->HasBody3DAttitude())
+			{
+				status->ApplyBody3DToDrawMatrix(mtx);
+			}
+		}
 	}
 	else // no locomotor means no rotation or transform of any kind (f.ex. buildings) - Kerbiter
 	{
@@ -111,10 +122,25 @@ CoordStruct GetFLHAbsoluteCoords(TechnoClass* pTechno, CoordStruct flh, bool isO
 	CoordStruct source = pTechno->GetCoords();
 	if (pTechno->WhatAmI() == AbstractType::Building)
 	{
-		// Building can't use Matrix3D get FLH
 		CoordStruct tempFLH = flh;
 		tempFLH.Y *= flipY;
 		DirStruct dir = pTechno->PrimaryFacing.Current();
+		TechnoStatus* bStatus = nullptr;
+		if (isOnTurret && (tempFLH != CoordStruct::Empty || turretOffset != CoordStruct::Empty)
+			&& TryGetStatus<TechnoExt, TechnoStatus>(pTechno, bStatus) && bStatus->HasTurret3DAttitude())
+		{
+			Matrix3D mtx;
+			mtx.MakeIdentity();
+			MoveMatrix3DOnTurret(mtx, turretOffset);
+			mtx.RotateZ(static_cast<float>(dir.GetRadian()));
+			bStatus->ApplyTurretLocalQuatOnly(mtx);
+			Vector3D<float> offset = GetFLHOffset(mtx, tempFLH);
+			source.X += std::lround(offset.X);
+			source.Y += std::lround(offset.Y);
+			source.Z += std::lround(offset.Z);
+			return source;
+		}
+		// Building can't use Matrix3D get FLH
 		return GetFLHAbsoluteCoords(source, tempFLH, dir, turretOffset);
 	}
 	else
@@ -142,6 +168,11 @@ CoordStruct GetFLHAbsoluteCoords(TechnoClass* pTechno, CoordStruct flh, bool isO
 					float angle = (float)(turretRad - bodyRad);
 
 					mtx.RotateZ(angle);
+				}
+				TechnoStatus* tStatus = nullptr;
+				if (TryGetStatus<TechnoExt, TechnoStatus>(pTechno, tStatus) && tStatus->HasTurret3DAttitude())
+				{
+					tStatus->ApplyTurretLocalQuatOnly(mtx);
 				}
 			}
 			// step 4

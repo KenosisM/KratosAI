@@ -1532,7 +1532,8 @@ VectorResult VectorEffect::ComputeVectorResult()
 	result.Force = Data->Force;
 	result.AllowFallingDestroy = Data->AllowFallingDestroy;
 	result.FallingDestroyHeight = Data->FallingDestroyHeight;
-	result.AllowRotateUnit = Data->SyncFacing;
+	result.AllowRotateUnit = Data->SyncFacing || Data->SyncFacing3D;
+	result.SyncFacing3D = Data->SyncFacing3D;
 
 	if (Data->RemoveOnUnderground)
 	{
