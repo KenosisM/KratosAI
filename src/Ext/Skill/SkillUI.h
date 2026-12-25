@@ -356,6 +356,7 @@ public:
 	bool LeftPressed = false;
 	uint64_t PanelId = 0;
 	uint64_t ButtonId = 0;
+	std::vector<std::pair<DWORD, uint64_t>> SubscribedPairs{};
 	SkillPanel* GetPanel() const;
 };
 
@@ -604,8 +605,11 @@ public:
 	SkillButton* GetCurrentButton() const;
 	void SetCurrentButton(SkillButton* button);
 	void ClearCurrentButton(SkillButton* button = nullptr);
+	void ClearCurrentGadget(const GadgetClass* gadget);
 	SkillPanel* FindPanelById(uint64_t panelId) const;
 	bool GlobalSetsReady = false;
+	bool AnyButtonDirty = false;
+	bool HasUnitAnchoredPanels = false;
 	uint8_t InvalidateMask = 0;
 	std::string DisplayedGroup{};
 	bool DisplayPinned = false;
@@ -652,12 +656,15 @@ private:
 	void Hide();
 	void EnsureDynamicPanel(SkillPanel& panel);
 	uint64_t EnsurePanelId(SkillPanel& panel);
+	uint64_t EnsureButtonId(SkillButton* button);
 	void RegisterPanelSubscriptions(SkillPanel& panel);
-	void UnregisterPanelSubscriptions(SkillPanel& panel);
-	void SyncButtonSubscriptions(SkillButton* button);
-	void RemoveButtonSubscriptions(SkillButton* button);
+	void UnregisterPanelSubscriptions(SkillPanel& panel, bool refreshWatchers = true);
+	void SyncButtonSubscriptions(SkillButton* button, bool refreshWatchers = true);
+	void RemoveButtonSubscriptions(SkillButton* button, bool refreshWatchers = true);
 	void RefreshCostWatchers(const std::vector<TechnoClass*>& units);
 
+	std::unordered_map<uint64_t, SkillPanel*> PanelsById{};
+	std::unordered_map<uint64_t, SkillButton*> ButtonsById{};
 	std::unordered_map<DWORD,
 		std::unordered_map<uint64_t, std::vector<SubscriptionRef>>> Subscriptions{};
 	std::vector<SkillButton*> ButtonsForSkill(uint64_t skillId) const;
