@@ -17,10 +17,10 @@ namespace OriginalSidebar
 	struct Slot
 	{
 		uint64_t SkillId = 0;
+		uint64_t PanelId = 0;
 		CommandButtonData* Data = nullptr;
 		SkillButton* Button = nullptr;
 		int TabIndex = 0;
-		std::string TooltipAnsi{};
 	};
 
 	struct TabState
@@ -33,6 +33,7 @@ namespace OriginalSidebar
 
 	void Reset();
 	void Invalidate();
+	void MarkDirty();
 	void Rebuild();
 	const std::array<TabState, 4>& GetTabs();
 	bool TabOverrideActive(int tab);

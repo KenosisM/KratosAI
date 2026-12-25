@@ -4,10 +4,12 @@
 #include <GameClasses.h>
 #include <Helpers/Macro.h>
 #include <SidebarClass.h>
+#include <ScenarioClass.h>
 #include <Surface.h>
 #include <WWMouseClass.h>
 #include <ToolTipManager.h>
 #include <CCToolTip.h>
+#include <Utilities/Macro.h>
 
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillUI.h>
@@ -20,6 +22,47 @@ namespace OriginalSidebar
 	namespace
 	{
 		std::array<TabState, 4> Tabs{};
+		bool SidebarDirty = true;
+
+		struct CameoGeometry
+		{
+			int OriginX = 0;
+			int OriginY = 0;
+			int ColumnPitch = 64;
+			int RowPitch = 50;
+			int Rows = 1;
+		};
+
+		CameoGeometry QueryCameoGeometry()
+		{
+			const RectangleStruct sidebar = DSurface::SidebarBounds();
+			const int side = ScenarioClass::Instance
+				? ScenarioClass::Instance->PlayerSideIndex : 1;
+
+			const int engineOriginX = Make_Global<int>(0xB0B4F4);
+			const int engineOriginY = Make_Global<int>(0xB0B4F8);
+			const int engineColPitch = Make_Global<int>(0xB0B4FC);
+			const int engineRowPitch = Make_Global<int>(0xB0B500);
+			const int engineAreaHeight = Make_Global<int>(0xB0B504);
+
+			CameoGeometry geom{};
+			geom.OriginX = engineOriginX > 0 ? engineOriginX : (sidebar.X + 22);
+			geom.OriginY = engineOriginY > 0 ? engineOriginY : (sidebar.Y + 69);
+			geom.ColumnPitch = engineColPitch > 0 ? engineColPitch : (side == 0 ? 63 : 64);
+			geom.RowPitch = engineRowPitch > 0 ? engineRowPitch : 50;
+
+			if (engineAreaHeight > 0 && geom.RowPitch > 0)
+			{
+				geom.Rows = std::clamp(engineAreaHeight / geom.RowPitch, 1, 30);
+			}
+			else
+			{
+				const int reserved = (side == 0) ? 0x1A : 0x12;
+				const int available = sidebar.Y - geom.OriginY - reserved + sidebar.Height - 7;
+				geom.Rows = std::clamp(available / geom.RowPitch, 1, 30);
+			}
+			return geom;
+		}
 
 		const CommandSetData* CollectorOf(const SkillPanel& panel)
 		{
@@ -42,47 +85,35 @@ namespace OriginalSidebar
 			{
 				return group->OriginalTab;
 			}
-			if (SidebarClass::Instance)
-			{
-				const int active = SidebarClass::Instance->ActiveTabIndex;
-				if (active >= 0 && active < 4)
-				{
-					return active;
-				}
-			}
 			return 0;
 		}
 
 		int VisibleRows()
 		{
-			const int height = DSurface::SidebarBounds().Height;
-			return std::clamp((height - 110) / 50, 1, 30);
+			return QueryCameoGeometry().Rows;
+		}
+
+		void RequestNativeSidebarBackgroundRedraw()
+		{
+			SidebarDirty = true;
+			if (SidebarClass* sidebar = SidebarClass::Instance)
+			{
+				sidebar->SidebarBackgroundNeedsRedraw = true;
+				sidebar->SidebarNeedsRedraw = true;
+			}
 		}
 	}
 
 	int LastRenderedActiveTab = -1;
 
+	void MarkDirty()
+	{
+		SidebarDirty = true;
+	}
+
 	bool TabOverrideActive(int tab)
 	{
 		return tab >= 0 && tab < 4 && Tabs[tab].Active;
-	}
-
-	bool PanelHasSlotsOnTab(const SkillPanel& panel, int tab)
-	{
-		if (tab < 0 || tab >= 4)
-		{
-			return false;
-		}
-		for (const Slot& slot : Tabs[tab].Slots)
-		{
-			if (slot.Button
-				&& std::find(panel.Buttons.begin(), panel.Buttons.end(),
-					slot.Button) != panel.Buttons.end())
-			{
-				return true;
-			}
-		}
-		return false;
 	}
 
 	void ClearSidebarPanelLayout(const SkillPanel& panel)
@@ -91,6 +122,7 @@ namespace OriginalSidebar
 		{
 			panel.Bar->SidebarSurface = false;
 			panel.Bar->SetUiHidden(true);
+			SkillUIManager::SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, false);
 		}
 		for (SkillButton* button : panel.Buttons)
 		{
@@ -98,6 +130,7 @@ namespace OriginalSidebar
 			{
 				button->SidebarSurface = false;
 				button->LayoutVisible = false;
+				SkillUIManager::SetGadgetInGScreen(button, button->InGScreen, false);
 			}
 		}
 	}
@@ -108,6 +141,7 @@ namespace OriginalSidebar
 		{
 			panel.Bar->SidebarSurface = visible;
 			panel.Bar->SetUiHidden(!visible);
+			SkillUIManager::SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, false);
 		}
 	}
 
@@ -153,84 +187,54 @@ namespace OriginalSidebar
 
 		ClearPanelSidebarFlags();
 
-		for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
+		const auto& slots = Tabs[activeTab].Slots;
+		if (slots.empty())
 		{
-			if (panel.Presentation != SkillPanelPresentation::Sidebar)
+			return;
+		}
+
+		const CameoGeometry geom = QueryCameoGeometry();
+		Tabs[activeTab].Rect = {
+			geom.OriginX,
+			geom.OriginY,
+			geom.ColumnPitch + 60,
+			geom.Rows * geom.RowPitch };
+		const RectangleStruct& tabRect = Tabs[activeTab].Rect;
+
+		for (int i = 0; i < static_cast<int>(slots.size()); ++i)
+		{
+			const Slot& slot = slots[i];
+			SkillButton* button = slot.Button;
+			if (!button || !button->Button)
 			{
 				continue;
 			}
-			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (group && group->HasNonGlobalMember)
+			SkillPanel* panel = SkillUIManager::Instance.FindPanelById(slot.PanelId);
+			if (panel && panel->Bar && !panel->Bar->SidebarSurface)
+			{
+				SetSidebarBarVisible(*panel, true);
+				panel->Bar->X = tabRect.X;
+				panel->Bar->Y = tabRect.Y;
+				panel->Bar->Width = tabRect.Width;
+				panel->Bar->Height = tabRect.Height;
+			}
+
+			const int row = i / 2 - Tabs[activeTab].TopRow;
+			if (row < 0 || row >= geom.Rows)
 			{
 				continue;
 			}
-
-			if (!panel.Bar)
+			const int column = i % 2;
+			button->SidebarSurface = true;
+			button->X = geom.OriginX + column * geom.ColumnPitch;
+			button->Y = geom.OriginY + row * geom.RowPitch + 1;
+			button->LayoutVisible = true;
+			if (!button->InGScreen)
 			{
-				continue;
-			}
-
-			const bool hasSlots = PanelHasSlotsOnTab(panel, activeTab);
-			SetSidebarBarVisible(panel, hasSlots);
-			if (hasSlots)
-			{
-				if (!panel.Bar->InGScreen)
-				{
-					SkillUIManager::SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, true);
-				}
-				if (Tabs[activeTab].Rect.Width <= 0)
-				{
-					const RectangleStruct sidebar = DSurface::SidebarBounds();
-					Tabs[activeTab].Rect = {
-						sidebar.X + 20,
-						sidebar.Y + 69,
-						120, VisibleRows() * 50 };
-				}
-				panel.Bar->X = Tabs[activeTab].Rect.X;
-				panel.Bar->Y = Tabs[activeTab].Rect.Y;
-				panel.Bar->Width = Tabs[activeTab].Rect.Width;
-				panel.Bar->Height = Tabs[activeTab].Rect.Height;
-			}
-
-			for (SkillButton* button : panel.Buttons)
-			{
-				if (!button || !button->Button)
-				{
-					continue;
-				}
-				button->LayoutVisible = false;
-				button->SidebarSurface = false;
-				const int tabIndex = ResolveTab(panel, button->Button);
-				if (tabIndex != activeTab)
-				{
-					continue;
-				}
-				const auto& slots = Tabs[tabIndex].Slots;
-				for (int i = 0; i < static_cast<int>(slots.size()); ++i)
-				{
-					if (slots[i].Button != button)
-					{
-						continue;
-					}
-					const int row = i / 2 - Tabs[tabIndex].TopRow;
-					if (row < 0 || row >= VisibleRows())
-					{
-						break;
-					}
-					button->SidebarSurface = true;
-					const int column = i % 2;
-					const RectangleStruct& tabRect = Tabs[tabIndex].Rect;
-					button->X = tabRect.X + column * 60 + (column > 0 ? 4 : 0);
-					button->Y = tabRect.Y + row * 50;
-					button->LayoutVisible = true;
-					if (!button->InGScreen)
-					{
-						SkillUIManager::SetGadgetInGScreen(button, button->InGScreen, true);
-					}
-					break;
-				}
+				SkillUIManager::SetGadgetInGScreen(button, button->InGScreen, true);
 			}
 		}
+		SidebarDirty = true;
 	}
 
 	namespace
@@ -284,6 +288,7 @@ namespace OriginalSidebar
 		}
 		Tabs[tab].TopRow = next;
 		RefreshLayout();
+		RequestNativeSidebarBackgroundRedraw();
 	}
 
 	SkillButton* ButtonAt(int tab, const Point2D& point)
@@ -387,22 +392,6 @@ namespace OriginalSidebar
 		return HandleClickAt(point, flags);
 	}
 
-	std::string ToAnsi(const wchar_t* text)
-	{
-		if (!text || !*text)
-		{
-			return {};
-		}
-		const int size = WideCharToMultiByte(CP_ACP, 0, text, -1, nullptr, 0, nullptr, nullptr);
-		if (size <= 1)
-		{
-			return {};
-		}
-		std::string result(static_cast<size_t>(size - 1), '\0');
-		WideCharToMultiByte(CP_ACP, 0, text, -1, result.data(), size, nullptr, nullptr);
-		return result;
-	}
-
 	void Reset()
 	{
 		for (TabState& tab : Tabs)
@@ -412,15 +401,27 @@ namespace OriginalSidebar
 		LastRenderedActiveTab = -1;
 		HasPendingClick = false;
 		PendingTab = -1;
+		SidebarDirty = true;
 	}
 
 	void Invalidate()
 	{
 		Reset();
+		RequestNativeSidebarBackgroundRedraw();
 	}
 
 	void Rebuild()
 	{
+		std::array<int, 4> prevTopRows{};
+		std::array<size_t, 4> prevSlotCounts{};
+		std::array<bool, 4> prevActive{};
+		for (int i = 0; i < 4; ++i)
+		{
+			prevTopRows[i] = Tabs[i].TopRow;
+			prevSlotCounts[i] = Tabs[i].Slots.size();
+			prevActive[i] = Tabs[i].Active;
+		}
+
 		Reset();
 		ClearPanelSidebarFlags();
 		HasPendingClick = false;
@@ -442,97 +443,134 @@ namespace OriginalSidebar
 					continue;
 				}
 				const int tabIndex = ResolveTab(panel, button->Button);
+				if (tabIndex < 0 || tabIndex >= 4)
+				{
+					continue;
+				}
 				Tabs[tabIndex].Active = true;
 				Tabs[tabIndex].Slots.push_back(Slot{
-					button->Button->SkillId, button->Button, button, tabIndex,
-					ToAnsi(button->GetTooltipText()) });
+					button->Button->SkillId, panel.Id, button->Button, button, tabIndex });
 			}
 		}
+
+		const int rows = VisibleRows();
+		for (int t = 0; t < 4; ++t)
+		{
+			const int maxTop = std::max(0,
+				(static_cast<int>(Tabs[t].Slots.size()) + 1) / 2 - rows);
+			Tabs[t].TopRow = std::clamp(prevTopRows[t], 0, maxTop);
+		}
+
 		LayoutPanels();
+
+		if (SidebarClass* sidebar = SidebarClass::Instance)
+		{
+			const int activeTab = sidebar->ActiveTabIndex;
+			if (activeTab >= 0 && activeTab < 4
+				&& (prevActive[activeTab] != Tabs[activeTab].Active
+					|| prevSlotCounts[activeTab] != Tabs[activeTab].Slots.size()
+					|| prevTopRows[activeTab] != Tabs[activeTab].TopRow))
+			{
+				RequestNativeSidebarBackgroundRedraw();
+			}
+		}
 	}
 
 	const std::array<TabState, 4>& GetTabs()
 	{
 		return Tabs;
 	}
-}
 
-void OriginalSidebar::SyncSkillTooltip()
+	bool TabHasAnimatedVisibleSlots(int activeTab)
 	{
-		CCToolTip* toolTip = CCToolTip::Instance;
-		if (!toolTip)
-		{
-			return;
-		}
-		static ToolTip tip{};
-		SkillButton* current = SkillUIManager::Instance.GetCurrentButton();
-		if (!current || !current->Button)
-		{
-			toolTip->CurrentToolTip = nullptr;
-			return;
-		}
-		tip.GadgetID = 500;
-		tip.Bounds = { current->X, current->Y, current->Width, current->Height };
-		tip.Text = nullptr;
-		tip.field_18 = false;
-		toolTip->CurrentToolTip = &tip;
-		toolTip->Process();
-	}
-
-DEFINE_HOOK(0x6A6E98, OriginalSidebar_DrawAfterNativeFooter, 0x5)
-{
-	if (!SidebarClass::Instance
-		|| !OriginalSidebar::TabOverrideActive(SidebarClass::Instance->ActiveTabIndex))
-	{
-		return 0;
-	}
-	const int activeTab = SidebarClass::Instance->ActiveTabIndex;
-	if (activeTab != OriginalSidebar::LastRenderedActiveTab)
-	{
-		OriginalSidebar::LastRenderedActiveTab = activeTab;
-		OriginalSidebar::RefreshLayout();
-	}
-	OriginalSidebar::SyncSkillTooltip();
-	const auto& slots = OriginalSidebar::GetTabs()[activeTab].Slots;
-	auto panelHasSlots = [&](const SkillPanel& panel)
-	{
-		if (panel.Presentation != SkillPanelPresentation::Sidebar)
+		if (activeTab < 0 || activeTab >= 4)
 		{
 			return false;
 		}
-		for (const auto& slot : slots)
+		for (const Slot& slot : Tabs[activeTab].Slots)
 		{
-			if (slot.Button
-				&& std::find(panel.Buttons.begin(), panel.Buttons.end(),
-					slot.Button) != panel.Buttons.end())
+			SkillButton* button = slot.Button;
+			if (!button || !button->Button || !button->LayoutVisible)
+			{
+				continue;
+			}
+			if (button->Button->Info.Enable)
+			{
+				return true;
+			}
+			const SkillTypeData* skill = SkillTypeRegistry::Get(slot.SkillId);
+			if (!skill)
+			{
+				continue;
+			}
+			ButtonRuntime* runtime = button->Runtime();
+			const SkillAggregate* agg = runtime ? &runtime->Aggregate : nullptr;
+			const SkillClockState clock = button->ComputeClock(agg, skill);
+			if (clock.Remain > 0 || (clock.Production && clock.Remain >= 0))
 			{
 				return true;
 			}
 		}
 		return false;
-	};
-	for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
-	{
-		if (panelHasSlots(panel) && panel.Bar && panel.Bar->SidebarSurface)
-		{
-			panel.Bar->DrawBackground();
-		}
 	}
-	for (const SkillPanel& panel : SkillUIManager::Instance.GetPanels())
+
+	void DrawActiveTab(int activeTab)
 	{
-		if (!panelHasSlots(panel))
+		if (activeTab < 0 || activeTab >= 4)
 		{
-			continue;
+			return;
 		}
-		for (SkillButton* button : panel.Buttons)
+		const auto& slots = Tabs[activeTab].Slots;
+		std::vector<uint64_t> drawnPanels{};
+		drawnPanels.reserve(4);
+		for (const Slot& slot : slots)
 		{
+			if (!slot.PanelId
+				|| std::find(drawnPanels.begin(), drawnPanels.end(), slot.PanelId) != drawnPanels.end())
+			{
+				continue;
+			}
+			drawnPanels.push_back(slot.PanelId);
+			SkillPanel* panel = SkillUIManager::Instance.FindPanelById(slot.PanelId);
+			if (panel && panel->Bar && panel->Bar->SidebarSurface)
+			{
+				panel->Bar->DrawBackground();
+			}
+		}
+		for (const Slot& slot : slots)
+		{
+			SkillButton* button = slot.Button;
 			if (button && button->Button && button->LayoutVisible)
 			{
 				button->Draw(true);
 			}
 		}
 	}
-	return 0;
+}
+
+void OriginalSidebar::SyncSkillTooltip()
+{
+	CCToolTip* toolTip = CCToolTip::Instance;
+	if (!toolTip)
+	{
+		return;
+	}
+	static ToolTip tip{};
+	SkillButton* current = SkillUIManager::Instance.GetCurrentButton();
+	if (!current || !current->Button)
+	{
+		if (toolTip->CurrentToolTip == &tip)
+		{
+			toolTip->CurrentToolTip = nullptr;
+		}
+		return;
+	}
+	tip.GadgetID = 500;
+	tip.Bounds = { current->X, current->Y, current->Width, current->Height };
+	tip.Text = nullptr;
+	tip.field_18 = false;
+	toolTip->CurrentToolTip = &tip;
+	toolTip->Process();
 }
 
 DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)
@@ -570,10 +608,36 @@ DEFINE_HOOK(0x6A6FDF, OriginalSidebar_SkipNativeStrip, 0x5)
 		return 0;
 	}
 
-	// 原调用点 0x6A6FC4 push 的参数仍在栈顶。
-	// 跳过原 call 时必须丢弃它。
+	// 原调用点 0x6A6FC4 push 的参数仍在栈顶。跳过原 call 时必须丢弃它。
 	R->ESP(R->ESP() + 4);
 	sidebar->Tabs[tab].NeedsRedraw = true;
+
+	if (!sidebar->IsSidebarActive)
+	{
+		return 0x6A6FE4;
+	}
+
+	if (tab != OriginalSidebar::LastRenderedActiveTab)
+	{
+		OriginalSidebar::LastRenderedActiveTab = tab;
+		OriginalSidebar::RefreshLayout();
+		OriginalSidebar::RequestNativeSidebarBackgroundRedraw();
+	}
+
+	OriginalSidebar::SyncSkillTooltip();
+
+	bool& isToBlitSidebar = Make_Global<bool>(0xB0B518);
+	const bool shouldDraw = isToBlitSidebar
+		|| sidebar->SidebarNeedsRedraw
+		|| sidebar->SidebarBackgroundNeedsRedraw
+		|| OriginalSidebar::SidebarDirty
+		|| OriginalSidebar::TabHasAnimatedVisibleSlots(tab);
+	if (shouldDraw)
+	{
+		OriginalSidebar::SidebarDirty = false;
+		OriginalSidebar::DrawActiveTab(tab);
+		isToBlitSidebar = true;
+	}
 	return 0x6A6FE4;
 }
 

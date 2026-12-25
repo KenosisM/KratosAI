@@ -1990,10 +1990,10 @@ static void DrawButtonClock(DSurface* surface, CommandSetData* set,
 bool SkillButton::Draw(bool forced)
 {
 	const int drawX = this->SidebarSurface
-		? this->X - DSurface::SidebarBounds().X + 2
+		? this->X - DSurface::SidebarBounds().X
 		: this->X - this->SurfaceOffsetX;
 	const int drawY = this->SidebarSurface
-		? this->Y + 1
+		? this->Y
 		: this->Y - this->SurfaceOffsetY;
 	if (this->UiHidden || !this->LayoutVisible)
 	{
@@ -2319,9 +2319,9 @@ const wchar_t* SkillButton::GetTooltipText()
 			for (const auto& [key, contribution] : runtime->Contributions)
 			{
 				(void)contribution;
-				if (key.Resolve())
+				if (TechnoClass* unit = key.Resolve())
 				{
-					owner = key.Resolve()->Owner;
+					owner = unit->Owner;
 					break;
 				}
 			}
@@ -2344,6 +2344,10 @@ const wchar_t* SkillButton::GetTooltipText()
 void SkillButton::OnMouseEnter()
 {
 	SkillUIManager::Instance.SetCurrentButton(this);
+	if (this->SidebarSurface)
+	{
+		OriginalSidebar::MarkDirty();
+	}
 	if (CCToolTip* toolTip = CCToolTip::Instance)
 	{
 		toolTip->SaveTimerDelay();
@@ -2358,6 +2362,10 @@ void SkillButton::OnMouseEnter()
 void SkillButton::OnMouseLeave()
 {
 	SkillUIManager::Instance.ClearCurrentButton(this);
+	if (this->SidebarSurface)
+	{
+		OriginalSidebar::MarkDirty();
+	}
 	if (CCToolTip* toolTip = CCToolTip::Instance)
 	{
 		toolTip->RestoreTimeDelay();
@@ -2373,6 +2381,10 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 	if (!this->LayoutVisible)
 	{
 		return false;
+	}
+	if (this->SidebarSurface)
+	{
+		OriginalSidebar::MarkDirty();
 	}
 	if (!SkillUIManager::Instance.Visible
 		&& !(this->GetPanel() && this->GetPanel()->Global))
@@ -2502,6 +2514,11 @@ namespace
 
 bool SkillBar::Draw(bool forced)
 {
+	(void)forced;
+	if (this->SidebarSurface)
+	{
+		return false;
+	}
 	if (!this->DrawBackground())
 	{
 		return false;
@@ -5419,6 +5436,10 @@ void SkillUIManager::RefreshDirtyButtons()
 			button->CastDisabled = !runtime->Aggregate.CanCast
 				|| !runtime->Aggregate.OwnerCanCast;
 			runtime->Dirty = false;
+			if (button->SidebarSurface)
+			{
+				OriginalSidebar::MarkDirty();
+			}
 		}
 	}
 }
@@ -5823,6 +5844,26 @@ void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresent
 			button->SidebarSurface = false;
 			button->LayoutVisible = false;
 			button->SetUiHidden(true);
+			SetGadgetInGScreen(button, button->InGScreen, false);
+		}
+	}
+	else if (mode == SkillPanelPresentation::Sidebar)
+	{
+		if (panel.Bar)
+		{
+			panel.Bar->SidebarSurface = false;
+			panel.Bar->SetUiHidden(true);
+			SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, false);
+		}
+		for (SkillButton* button : panel.Buttons)
+		{
+			if (!button)
+			{
+				continue;
+			}
+			button->SidebarSurface = false;
+			button->LayoutVisible = false;
+			button->SetUiHidden(false);
 			SetGadgetInGScreen(button, button->InGScreen, false);
 		}
 	}
