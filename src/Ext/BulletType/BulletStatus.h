@@ -78,11 +78,15 @@ public:
 		CaptureByBlackHole = false;
 		// 正在被Vector强制位移
 		VectorForced = false;
+		_vectorResult = {};
+		_vectorStartPos = CoordStruct::Empty;
+		_vectorPreStepVelocity = BulletVelocity::Empty;
 
 		SpeedChanged = false; // 改变抛射体的速度
 		LocationLocked = false; // 锁定抛射体的位置
 
 		_initFlag = false;
+		_aeManager = nullptr;
 
 		_recordStatus = {};
 
@@ -188,7 +192,7 @@ public:
 	// 供 BulletClass_AI_PreDetonation_Vector hook 判断是否跳过引爆流程。
 	bool HasActiveVector()
 	{
-		return VectorForced || !_vectorResult.MoveDisp.IsEmpty() || _vectorResult.Freeze;
+		return _vectorResult.Active || VectorForced || !_vectorResult.MoveDisp.IsEmpty() || _vectorResult.Freeze;
 	}
 
 	// Vector 接管 + SubjectToCliffs=no（默认）：接管期无视悬崖/撞地（免疫地下引爆）；
@@ -237,6 +241,7 @@ public:
 			.Process(this->VectorForced)
 			.Process(this->_vectorResult)
 			.Process(this->_vectorStartPos)
+			.Process(this->_vectorPreStepVelocity)
 			// 碰撞引信
 			.Process(this->_proximity)
 			.Process(this->_activeProximity)
@@ -264,6 +269,7 @@ public:
 #pragma endregion
 
 private:
+	AttachEffect* _aeManager = nullptr;
 	AttachEffect* AEManager();
 
 	void InitState();
@@ -313,6 +319,7 @@ private:
 	// 向量位移
 	VectorResult _vectorResult{};
 	CoordStruct _vectorStartPos{};       // Force 模式起始位置快照
+	BulletVelocity _vectorPreStepVelocity{}; // 帧前速度快照（防止 ROT=0 弹体在 Force 锁位期无限累积重力）
 
 	// 碰撞引信配置
 	ProximityData* _proximityData = nullptr;

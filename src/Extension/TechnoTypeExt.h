@@ -74,6 +74,8 @@ public:
 			NoAmmoAmount = reader->Get("NoAmmoAmount", NoAmmoAmount);
 			NoAmmoWeapon = reader->Get("NoAmmoWeapon", NoAmmoWeapon);
 
+			std::string image = reader->Get("Image", reader->Section);
+			TurretOffset = INI::GetSection(INI::Art, image.c_str())->Get("TurretOffset", CoordStruct::Empty);
 			TurretOffset = reader->Get("TurretOffset", TurretOffset);
 
 			WarpIn = reader->Get("WarpIn", WarpIn);

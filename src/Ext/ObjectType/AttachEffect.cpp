@@ -222,9 +222,13 @@ CrateBuffData AttachEffect::CountAttachStatusMultiplier()
 		}
 	}
 	// 统计AE加成
+	if (_children.empty())
+	{
+		return multiplier;
+	}
 	ForeachChild([&multiplier](Component* c) {
 		auto temp = dynamic_cast<AttachEffectScript*>(c);
-		if (temp && temp->IsAlive() && !temp->IsPaused() && temp->AEData.CrateBuff.Enable)
+		if (temp && temp->AEData.CrateBuff.Enable && temp->RefreshAliveOnce() && !temp->IsPaused())
 		{
 			multiplier.FirepowerMultiplier *= temp->AEData.CrateBuff.FirepowerMultiplier;
 			multiplier.ArmorMultiplier *= temp->AEData.CrateBuff.ArmorMultiplier;
@@ -244,31 +248,40 @@ CrateBuffData AttachEffect::CountAttachStatusMultiplier()
 VectorResult AttachEffect::MarginVectorOffset()
 {
 	VectorResult result;
-	CoordStruct currentPos = pObject->GetCoords();
-	ForeachChild([&result, &currentPos](Component* c) {
+	if (_children.empty())
+	{
+		return result;
+	}
+	ForeachChild([&result](Component* c) {
 		auto temp = dynamic_cast<AttachEffectScript*>(c);
-		if (temp && temp->IsAlive() && !temp->IsPaused())
+		if (temp && temp->AEData.Vector.Enable && temp->RefreshAliveOnce() && !temp->IsPaused())
 		{
-			// Vector（替代 V1，包括 Freeze）
-			if (temp->AEData.Vector.Enable)
+			if (auto* ve = temp->GetComponent<VectorEffect>())
 			{
-				if (auto* ve = temp->GetComponent<VectorEffect>())
+				VectorResult tempResult = ve->GetVectorResult();
+				result.MoveDisp.X += tempResult.MoveDisp.X;
+				result.MoveDisp.Y += tempResult.MoveDisp.Y;
+				result.MoveDisp.Z += tempResult.MoveDisp.Z;
+				result.CanPassBuilding |= tempResult.CanPassBuilding;
+				result.Freeze |= tempResult.Freeze;
+				result.Force |= tempResult.Force;
+				result.AllowFallingDestroy |= tempResult.AllowFallingDestroy;
+				result.AllowCrawl |= tempResult.AllowCrawl;
+				result.AllowRotateUnit |= tempResult.AllowRotateUnit;
+				result.SubjectToCliffs |= tempResult.SubjectToCliffs;
+				result.Active |= tempResult.Active;
+				result.ZeroVelocity |= tempResult.ZeroVelocity;
+				if (tempResult.AllowFallingDestroy)
 				{
-					VectorResult tempResult = ve->GetVectorResult();
-					result.MoveDisp.X += tempResult.MoveDisp.X;
-					result.MoveDisp.Y += tempResult.MoveDisp.Y;
-					result.MoveDisp.Z += tempResult.MoveDisp.Z;
-					result.Freeze |= tempResult.Freeze;
-					result.Force |= tempResult.Force;
-					result.AllowFallingDestroy |= tempResult.AllowFallingDestroy;
-					result.AllowRotateUnit |= tempResult.AllowRotateUnit;
-					result.SubjectToCliffs |= tempResult.SubjectToCliffs;
-					if (tempResult.FallingDestroyHeight > result.FallingDestroyHeight)
-						result.FallingDestroyHeight = tempResult.FallingDestroyHeight;
-					if (tempResult.Freeze && !tempResult.FrozenPos.IsEmpty())
+					if (!result.HasFallingDestroyHeight || tempResult.FallingDestroyHeight > result.FallingDestroyHeight)
 					{
-						result.FrozenPos = tempResult.FrozenPos;
+						result.FallingDestroyHeight = tempResult.FallingDestroyHeight;
+						result.HasFallingDestroyHeight = true;
 					}
+				}
+				if (tempResult.Freeze && !tempResult.FrozenPos.IsEmpty())
+				{
+					result.FrozenPos = tempResult.FrozenPos;
 				}
 			}
 		}
@@ -279,10 +292,14 @@ VectorResult AttachEffect::MarginVectorOffset()
 ImmuneData AttachEffect::GetImmuneData()
 {
 	ImmuneData data{};
+	if (_children.empty())
+	{
+		return data;
+	}
 	// 统计AE加成
 	ForeachChild([&data](Component* c) {
 		auto temp = dynamic_cast<AttachEffectScript*>(c);
-		if (temp && temp->IsAlive() && !temp->IsPaused() && temp->AEData.Immune.Enable)
+		if (temp && temp->AEData.Immune.Enable && temp->RefreshAliveOnce() && !temp->IsPaused())
 		{
 			data.Psionics |= temp->AEData.Immune.Psionics;
 			data.PsionicWeapons |= temp->AEData.Immune.PsionicWeapons;
@@ -1032,10 +1049,9 @@ void AttachEffect::CheckDurationAndDisable(bool silence)
 	ForeachChild([&](Component* c) {
 		if (auto ae = dynamic_cast<AttachEffectScript*>(c))
 		{
-			// 执行IsAlive时，检查AE的生命状态，失效的AE会在这里被标记为Deactivate
+			// 执行RefreshAliveOnce时，检查AE的生命状态，失效的AE会在这里被标记为Deactivate
 			// ⚠ IsAlive 带副作用，同一逻辑帧只调用这一次；结果缓存给渲染分支与逻辑晚阶段读
-			bool alive = ae->IsAlive();
-			ae->AliveCached = alive;
+			bool alive = ae->RefreshAliveOnce();
 			if (!alive)
 			{
 				const AttachEffectData& data = ae->AEData;

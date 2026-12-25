@@ -121,6 +121,8 @@ void AttachEffectScript::TimeToDie()
 	_hold = false;
 	_immortal = false;
 	_lifeTimer.Stop();
+	AliveCached = false;
+	_aliveCheckedFrame = -1;
 }
 
 void AttachEffectScript::InheritedTo(TechnoClass* pNewOwner, HouseClass* pNewOwnerHouse)
@@ -387,6 +389,7 @@ void AttachEffectScript::Deactivate()
 {
 	const bool wasActive = this->IsActive();
 	Component::Deactivate();
+	AliveCached = false;
 	if (wasActive)
 	{
 		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,

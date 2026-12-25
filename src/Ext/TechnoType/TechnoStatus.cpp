@@ -30,12 +30,11 @@
 
 AttachEffect* TechnoStatus::AEManager()
 {
-	AttachEffect* aeManager = nullptr;
-	if (_parent)
+	if (!_aeManager && _parent)
 	{
-		aeManager = _parent->GetComponent<AttachEffect>();
+		_aeManager = _parent->GetComponent<AttachEffect>();
 	}
-	return aeManager;
+	return _aeManager;
 }
 
 void TechnoStatus::InitState()
@@ -107,8 +106,9 @@ void TechnoStatus::Awake()
 
 void TechnoStatus::Destroy()
 {
-	// Stand
+	// Stand & Vector target watch
 	EventSystems::General.RemoveHandler(Events::ObjectUnInitEvent, this, &TechnoStatus::OnTechnoDelete);
+	_registeredObjectUnInit = false;
 	// Airstrike
 	EventSystems::General.RemoveHandler(Events::DetachAll, this, &TechnoStatus::OnAirstrikeDetach);
 	// TargetLaser
@@ -307,7 +307,7 @@ void TechnoStatus::OnReceiveDamageEnd(int* pRealDamage, WarheadTypeClass* pWH, D
 	if (damageState == DamageState::NowDead)
 	{
 		// 步兵在飞行的途中被击杀会导致异常，原因不明，似乎是死亡后仍然被索敌，在检查所属时因为是野指针，导致崩溃
-		if ((CaptureByBlackHole || Jumping) && pTechno->IsInAir())
+		if ((CaptureByBlackHole || Jumping || VectorActive || VectorPendingFall) && pTechno->IsInAir())
 		{
 			pTechno->IsFallingDown = true;
 			if (IsInfantry())
@@ -345,6 +345,30 @@ void TechnoStatus::CanFire(AbstractClass* pTarget, WeaponTypeClass* pWeapon, boo
 	if (!pWeapon || !pWeapon->Warhead)
 	{
 		return;
+	}
+	// Vector 接管期的自杀子机导弹（IsKamikaze / MissileSpawn）：
+	// TechnoClass::In_Range (0x006F77B0) 在 In_Air() 时会抹平 Z 高度差只算水平投影距离，
+	// 导致导弹高空掠过目标格投影瞬间就在半空触发 Fire_At -> Delete_Me() 自爆。
+	// 此处补齐真实 3D 射程门槛，仅在三维距离真正进入武器射程时才允许引爆。
+	if ((VectorActive || VectorPendingFall) && pTarget && IsAircraft())
+	{
+		AircraftClass* pAir = abstract_cast<AircraftClass*, true>(pTechno);
+		if (pAir->IsKamikaze || pTechno->GetTechnoType()->MissileSpawn)
+		{
+			CoordStruct targetCoords = pTarget->GetCoords();
+			if (CellClass* pTgtCell = abstract_cast<CellClass*>(pTarget))
+			{
+				targetCoords = pTgtCell->GetCoordsWithBridge();
+			}
+			const int weaponIdx = pTechno->SelectWeapon(pTarget);
+			const int range = pTechno->GetWeaponRange(weaponIdx);
+			if (range > 0 && pTechno->GetCoords().DistanceFrom(targetCoords) > range)
+			{
+				ceaseFire = true;
+				Break();
+				return;
+			}
+		}
 	}
 	ceaseFire = CanFire_DisableWeapon(pTarget, pWeapon);
 	if (ceaseFire)

@@ -37,9 +37,12 @@ struct VectorResult
 	bool Force = false; // Force 模式，Vector 完全接管位置（非运动帧也 SetLocation 保持原地）
 	bool AllowFallingDestroy = false; // 是否允许掉落摧毁
 	int FallingDestroyHeight = 2 * Unsorted::LevelHeight; // 掉落摧毁高度，仅当AllowFallingDestroy为true时有效
+	bool HasFallingDestroyHeight = false; // 是否由活跃 Vector 显式提供坠毁高度
 	bool AllowCrawl = false; // 是否播放爬行帧
 	bool AllowRotateUnit = false; // 是否调整朝向
 	bool SubjectToCliffs = false; // Vector 接管期是否受悬崖/撞地影响（Vector.SubjectToCliffs=no 默认=免疫）
+	bool Active = false; // Vector 已启动且已过 DisabledFrames（含 TimeStep 跳帧期间）
+	bool ZeroVelocity = false; // 到位帧在帧尾清零弹体残留速度
 };
 
 /// @brief AEManager, sub-component is AttachEffectScript, and AttachEffectScript 's sub-component is EffectScript

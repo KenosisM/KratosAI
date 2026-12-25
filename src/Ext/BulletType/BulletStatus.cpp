@@ -32,12 +32,11 @@ void BulletStatus::OnTechnoDelete(EventSystem* sender, Event e, void* args)
 
 AttachEffect* BulletStatus::AEManager()
 {
-	AttachEffect* aeManager = nullptr;
-	if (_parent)
+	if (!_aeManager && _parent)
 	{
-		aeManager = _parent->GetComponent<AttachEffect>();
+		_aeManager = _parent->GetComponent<AttachEffect>();
 	}
-	return aeManager;
+	return _aeManager;
 }
 
 void BulletStatus::InitState()

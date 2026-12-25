@@ -69,6 +69,23 @@ public:
 		{
 			pMyMaster = nullptr;
 		}
+		if (args == _savedVectorTarget)
+		{
+			_savedVectorTarget = nullptr;
+		}
+		if (args == _vectorCachedTarget)
+		{
+			_vectorCachedTarget = nullptr;
+		}
+	}
+
+	void EnsureObjectUnInitRegistered()
+	{
+		if (!_registeredObjectUnInit)
+		{
+			EventSystems::General.AddHandler(Events::ObjectUnInitEvent, this, &TechnoStatus::OnTechnoDelete);
+			_registeredObjectUnInit = true;
+		}
 	}
 
 	void RockerPitch(WeaponTypeClass* pWeapon);
@@ -223,8 +240,23 @@ public:
 
 		// 阿伟死了，DestroySelfState干的
 		_isDead = false;
+		_registeredObjectUnInit = false;
+		_aeManager = nullptr;
 
-		// Vector 目标缓存
+		// Vector 状态与目标缓存
+		VectorActive = false;
+		VectorForced = false;
+		VectorPendingFall = false;
+		VectorFreezeActive = false;
+		_vectorPiggybackedJumpjet = false;
+		_vectorAllowFallingDestroy = false;
+		_vectorFallingDestroyHeight = 2 * Unsorted::LevelHeight;
+		_vectorHasDesiredFacing = false;
+		_vectorDesiredFacing.SetValue(0);
+		_vectorDesiredPos = CoordStruct::Empty;
+		_vectorLastRevealCell = CellStruct::Empty;
+		_savedVectorTarget = nullptr;
+		_vectorResult = {};
 		_vectorCachedTarget = nullptr;
 		_vectorCachedCell = {};
 		_vectorCachedCellValid = false;
@@ -495,11 +527,17 @@ public:
 	bool AttackBeaconRecruited = false;
 
 	bool CaptureByBlackHole = false;
+	bool VectorActive = false;
 	bool VectorForced = false;
 	bool VectorPendingFall = false;
 	bool VectorFreezeActive = false;
+	bool _vectorPiggybackedJumpjet = false; // Vector 是否为该地面单位挂载了 JumpjetLocomotion
+	bool _vectorAllowFallingDestroy = false;
+	int _vectorFallingDestroyHeight = 2 * Unsorted::LevelHeight;
+	bool _vectorHasDesiredFacing = false;
+	DirStruct _vectorDesiredFacing{};
 	CoordStruct _vectorDesiredPos{};
-	GUID _vectorSavedLocomotor{}; // Vector 接管时保存的原 Locomotor
+	CellStruct _vectorLastRevealCell = CellStruct::Empty;
 	AbstractClass* _savedVectorTarget = nullptr; // Vector 接管时锁定的攻击目标
 
 	// Vector 目标缓存（归一目标保护机制到 Spawn）：
@@ -517,6 +555,10 @@ public:
 		_vectorCachedTarget = pTarget;
 		_vectorCachedCell = cell;
 		_vectorCachedCellValid = true;
+		if (pTarget && abstract_cast<ObjectClass*>(pTarget))
+		{
+			EnsureObjectUnInitRegistered();
+		}
 	}
 
 	double _spinRad = 0;
@@ -615,11 +657,17 @@ public:
 			.Process(this->_lostControl)
 
 			// 向量位移
+			.Process(this->VectorActive)
 			.Process(this->VectorForced)
 			.Process(this->VectorPendingFall)
 			.Process(this->VectorFreezeActive)
+			.Process(this->_vectorPiggybackedJumpjet)
+			.Process(this->_vectorAllowFallingDestroy)
+			.Process(this->_vectorFallingDestroyHeight)
+			.Process(this->_vectorHasDesiredFacing)
+			.Process(this->_vectorDesiredFacing)
 			.Process(this->_vectorDesiredPos)
-			.Process(this->_vectorSavedLocomotor)
+			.Process(this->_vectorLastRevealCell)
 			.Process(this->_spinRad)
 			.Process(this->_spinTime)
 			.Process(this->_spinFlip)
@@ -638,9 +686,9 @@ public:
 	{
 		Component::Load(stream, registerForChange);
 		bool res = this->Serialize(stream);
-		if (MyStandData.Enable)
+		if (MyStandData.Enable || _savedVectorTarget != nullptr || _vectorCachedTarget != nullptr)
 		{
-			EventSystems::General.AddHandler(Events::ObjectUnInitEvent, this, &TechnoStatus::OnTechnoDelete);
+			EnsureObjectUnInitRegistered();
 		}
 		if (!_airstrikes.empty())
 		{
@@ -665,6 +713,7 @@ private:
 	bool InnateCloakable = false;		// 原本能否隐身
 	bool ExternalCloakable = false;	// 是否隐身
 
+	AttachEffect* _aeManager = nullptr;
 	AttachEffect* AEManager();
 
 	/**
@@ -707,6 +756,11 @@ private:
 	void OnUpdate_Transform();
 	void OnUpdate_Vector();
 	void OnUpdateEnd_Vector();
+	void EnsureVectorLocomotor(FootClass* pFoot);
+	void RestoreVectorLocomotor(FootClass* pFoot);
+	void StopVectorUnitMotion(FootClass* pFoot);
+	CoordStruct RelocateVectorTechno(const CoordStruct& rawTargetPos, bool preserveBridge, bool explicitOnBridge = false);
+	void SyncVectorAirTracker(FootClass* pFoot, bool forceRemove = false);
 	void OnUpdate_TurretSpin();
 	void OnUpdate_BodySpin();
 
@@ -741,6 +795,7 @@ private:
 
 	// 阿伟死了，DestroySelfState干的
 	bool _isDead = false;
+	bool _registeredObjectUnInit = false;
 
 	Mission _lastMission = Mission::Guard;
 

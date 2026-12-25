@@ -1,12 +1,14 @@
 ﻿#include "FLH.h"
 #include "CastEx.h"
 #include "MathEx.h"
+#include "Scripts.h"
 #include "Status.h"
 
 #include <LocomotionClass.h>
 #include <JumpjetLocomotionClass.h>
 
 #include <Common/INI/INI.h>
+#include <Extension/TechnoTypeExt.h>
 
 // ----------------
 // FLHHelper
@@ -126,9 +128,10 @@ CoordStruct GetFLHAbsoluteCoords(TechnoClass* pTechno, CoordStruct flh, bool isO
 			{
 				if (turretOffset.IsEmpty())
 				{
-					const char* section = pTechno->GetTechnoType()->ID;
-					std::string image = INI::GetSection(INI::Rules, section)->Get("Image", std::string{ section });
-					turretOffset = INI::GetSection(INI::Art, image.c_str())->Get("TurretOffset", turretOffset);
+					if (auto* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(pTechno->GetTechnoType()))
+					{
+						turretOffset = typeData->TurretOffset;
+					}
 				}
 				MoveMatrix3DOnTurret(mtx, turretOffset);
 				// step 3

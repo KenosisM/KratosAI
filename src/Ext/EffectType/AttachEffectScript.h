@@ -96,6 +96,17 @@ public:
 	 */
 	virtual bool IsAlive() override;
 
+	bool RefreshAliveOnce()
+	{
+		const int frame = Unsorted::CurrentFrame;
+		if (_aliveCheckedFrame != frame)
+		{
+			_aliveCheckedFrame = frame;
+			AliveCached = IsAlive();
+		}
+		return AliveCached;
+	}
+
 	bool IsPaused();
 
 	virtual void Clean() override
@@ -130,6 +141,7 @@ public:
 		_hold = false; // 跳过效果器死亡检查，用于暂停效果器，AE不会当成死亡结束
 
 		AliveCached = false;
+		_aliveCheckedFrame = -1;
 
 		_diffSource = false; // pSource是外人，需要监听死亡
 	}
@@ -200,6 +212,7 @@ public:
 	/// 不参与存档：每逻辑帧都会重算。
 	/// </summary>
 	bool AliveCached = false;
+	int _aliveCheckedFrame = -1;
 
 #pragma region Save/Load
 	template <typename T>
