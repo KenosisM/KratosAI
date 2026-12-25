@@ -247,20 +247,25 @@ namespace OriginalSidebar
 
 	bool IsCursorOverSidebar()
 	{
-		if (!SidebarClass::Instance
+		if (!SkillUIManager::IsGameplayMouseAllowed()
+			|| !SidebarClass::Instance
+			|| !SidebarClass::Instance->IsSidebarActive
 			|| !TabOverrideActive(SidebarClass::Instance->ActiveTabIndex))
 		{
 			return false;
 		}
+		Point2D clientPoint{};
+		if (WWMouseClass::Instance && WWMouseClass::Instance->GetCoords(&clientPoint))
+		{
+			const RectangleStruct bounds = DSurface::SidebarBounds();
+			return clientPoint.X >= bounds.X && clientPoint.X < bounds.X + bounds.Width
+				&& clientPoint.Y >= bounds.Y && clientPoint.Y < bounds.Y + bounds.Height;
+		}
+		HWND hwnd = Game::hWnd;
 		POINT point{};
-		if (!GetCursorPos(&point))
+		if (!hwnd || !GetCursorPos(&point) || !ScreenToClient(hwnd, &point))
 		{
 			return false;
-		}
-		HWND hwnd = GetForegroundWindow();
-		if (hwnd)
-		{
-			ScreenToClient(hwnd, &point);
 		}
 		const RectangleStruct bounds = DSurface::SidebarBounds();
 		return point.x >= bounds.X && point.x < bounds.X + bounds.Width
@@ -645,19 +650,19 @@ DEFINE_HOOK(0x777991, OriginalSidebar_WheelScroll, 0x7)
 {
 	const int wParam = R->ECX();
 	const int delta = static_cast<short>(wParam >> 16);
-	if (OriginalSidebar::IsCursorOverSidebar())
+	if (delta != 0 && SkillUIManager::IsGameplayMouseAllowed())
 	{
-		if (delta != 0)
+		if (OriginalSidebar::IsCursorOverSidebar())
 		{
 			OriginalSidebar::ScrollActiveTab(delta > 0 ? -1 : 1);
 		}
-	}
-	else if (delta != 0 && WWMouseClass::Instance)
-	{
-		Point2D point{};
-		if (WWMouseClass::Instance->GetCoords(&point))
+		else if (WWMouseClass::Instance)
 		{
-			SkillUIManager::Instance.ScrollPanelAt(point, delta > 0 ? -1 : 1);
+			Point2D point{};
+			if (WWMouseClass::Instance->GetCoords(&point))
+			{
+				SkillUIManager::Instance.ScrollPanelAt(point, delta > 0 ? -1 : 1);
+			}
 		}
 	}
 	R->ECX(wParam);

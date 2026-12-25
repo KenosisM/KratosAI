@@ -31,8 +31,21 @@
 #include <FileSystem.h>
 #include <FileFormats/SHP.h>
 #include <ScenarioClass.h>
+#include <MessageListClass.h>
 #include <Unsorted.h>
 
+struct ResolvedClick
+{
+	Point2D MousePoint{ -1, -1 };
+	CellStruct Cell{};
+	CoordStruct Location{};
+	ObjectClass* Object = nullptr;
+	bool Valid = false;
+	bool FromEngine = false;
+};
+
+static void InvalidateFrameResolvedClick();
+static const ResolvedClick& GetFrameResolvedClick();
 static CellStruct ResolveClickCellFromMouse();
 
 #include <Common/INI/INI.h>
@@ -2611,7 +2624,9 @@ void SkillUIManager::ResetTargetingState()
 	this->TargetingSingle = false;
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = false;
+	this->SuppressNextRightRelease = false;
 	this->TargetClickCell = {};
+	this->TargetClickObject = TargetClass();
 	this->TargetClickCellValid = false;
 }
 
@@ -2828,15 +2843,44 @@ void SkillUIManager::Hide()
 	OriginalSidebar::Invalidate();
 }
 
+bool SkillUIManager::IsGameplayMouseAllowed()
+{
+	return Game::IsActive
+		&& Game::IsFocused
+		&& Make_Global<int>(0xA8ED8C) == 0
+		&& !Make_Global<bool>(0xA8ED9C);
+}
+
+bool SkillUIManager::IsGameplayKeyboardAllowed()
+{
+	return IsGameplayMouseAllowed()
+		&& !MessageListClass::Instance->IsEdit
+		&& !Unsorted::TypeSelecting;
+}
+
 void SkillUIManager::ProcessHotkeys()
 {
 	static std::map<int, bool> wasDown{};
 	static std::map<int, bool> tabWasDown{};
 	static int lastActiveTab = -1;
+	const int tabKeys[4] = { 'Q', 'W', 'E', 'R' };
+
+	if (!IsGameplayKeyboardAllowed())
+	{
+		for (int tab = 0; tab < 4; ++tab)
+		{
+			tabWasDown[tabKeys[tab]] = (GetAsyncKeyState(tabKeys[tab]) & 0x8000) != 0;
+		}
+		for (auto& [vk, prev] : wasDown)
+		{
+			prev = (GetAsyncKeyState(vk) & 0x8000) != 0;
+		}
+		return;
+	}
+
 	if (SidebarClass::Instance)
 	{
 		const int activeTab = SidebarClass::Instance->ActiveTabIndex;
-		const int tabKeys[4] = { 'Q', 'W', 'E', 'R' };
 		for (int tab = 0; tab < 4; ++tab)
 		{
 			const bool down = (GetAsyncKeyState(tabKeys[tab]) & 0x8000) != 0;
@@ -2876,35 +2920,50 @@ void SkillUIManager::ProcessHotkeys()
 		}
 		lastActiveTab = activeTab;
 	}
-	auto scan = [&](const SkillPanel& panel, bool needVisible)
+
+	// 0 = unsampled, 1 = up, 2 = held (no edge), 3 = rising edge
+	uint8_t sampled[256]{};
+	for (auto& [vk, prev] : wasDown)
 	{
-		if (needVisible && !this->Visible)
+		if (prev && vk > 0 && vk < 256)
 		{
-			return;
+			const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+			prev = down;
+			sampled[vk] = down ? 2 : 1;
 		}
-		for (SkillButton* button : panel.Buttons)
+	}
+
+	for (uint64_t panelId : this->ActivePanels)
+	{
+		SkillPanel* panel = this->FindPanelById(panelId);
+		if (!panel || (!panel->Global && !this->Visible))
 		{
-			if (!button || !button->Button || button->UiHidden
-				|| button->Button->HotkeyVK == 0)
+			continue;
+		}
+		for (SkillButton* button : panel->Buttons)
+		{
+			if (!button || !button->Button || button->UiHidden)
 			{
 				continue;
 			}
 			const int vk = button->Button->HotkeyVK;
-			const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
-			const bool previous = wasDown[vk];
-			wasDown[vk] = down;
-			if (down && !previous)
+			if (vk <= 0 || vk >= 256)
 			{
-				this->OnButtonClick(button);
+				continue;
 			}
-		}
-	};
-	for (uint64_t panelId : this->ActivePanels)
-	{
-		SkillPanel* panel = this->FindPanelById(panelId);
-		if (panel)
-		{
-			scan(*panel, !panel->Global);
+			if (sampled[vk] == 0)
+			{
+				const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+				const bool previous = wasDown[vk];
+				wasDown[vk] = down;
+				sampled[vk] = (down && !previous) ? 3 : (down ? 2 : 1);
+			}
+			if (sampled[vk] == 3)
+			{
+				sampled[vk] = 2;
+				this->OnButtonClick(button);
+				return;
+			}
 		}
 	}
 }
@@ -6398,6 +6457,7 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 
 void SkillUIManager::Update()
 {
+	InvalidateFrameResolvedClick();
 	OriginalSidebar::ProcessPendingClick();
 #ifdef _DEBUG
 	++SkillPerf::UIRenderTicks;
@@ -6485,21 +6545,27 @@ void SkillUIManager::Update()
 	{
 		const SkillTypeData* skill = SkillTypeRegistry::Get(this->TargetingSkill);
 		MouseCursorType cursor = ResolveCursor(skill ? skill->CursorInRange : "Attack", MouseCursorType::Attack);
+		const ResolvedClick& click = GetFrameResolvedClick();
+		CellStruct hoverCell = ResolveClickCellFromMouse();
 		if (skill && !skill->GlobalRange && skill->Range > 0
 			&& skill->Type != SkillType::Self)
 		{
-			CellStruct targetCell = ResolveClickCellFromMouse();
+			CellStruct targetCell = hoverCell;
 			bool haveCell = MapClass::Instance->TryGetCellAt(targetCell) != nullptr;
 			ObjectClass* hoverObject = nullptr;
 			if (haveCell && (this->TargetingKind == 2 || this->TargetingKind == 3))
 			{
-				if (CellClass* pCell = MapClass::Instance->GetCellAt(targetCell))
+				hoverObject = click.Object;
+				if (!hoverObject)
 				{
-					hoverObject = pCell->GetContent();
-					if (hoverObject)
+					if (CellClass* pCell = MapClass::Instance->GetCellAt(targetCell))
 					{
-						targetCell = CellClass::Coord2Cell(hoverObject->GetCoords());
+						hoverObject = pCell->GetContent();
 					}
+				}
+				if (hoverObject)
+				{
+					targetCell = CellClass::Coord2Cell(hoverObject->GetCoords());
 				}
 			}
 
@@ -6550,8 +6616,7 @@ void SkillUIManager::Update()
 		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 		if (skill && status)
 		{
-			const CellStruct targetCell = ResolveClickCellFromMouse();
-			if (!status->PollDesignators(this->TargetingSkill, targetCell))
+			if (!status->PollDesignators(this->TargetingSkill, hoverCell))
 			{
 				cursor = ResolveCursor(skill->CursorNoCast, MouseCursorType::NoMove);
 			}
@@ -6560,7 +6625,7 @@ void SkillUIManager::Update()
 	}
 	static bool focusWasDown = false;
 	const bool focusDown = (GetAsyncKeyState(this->FocusKey) & 0x8000) != 0;
-	if (focusDown && !focusWasDown)
+	if (IsGameplayKeyboardAllowed() && focusDown && !focusWasDown)
 	{
 		this->Invalidate(SkillInvalidateReason::DisplayCycle);
 	}
@@ -7143,6 +7208,8 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	this->TargetingKind = targetKind;
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = false;
+	this->SuppressNextRightRelease = false;
+	this->TargetClickObject = TargetClass();
 	this->TargetClickCellValid = false;
 	if (MouseClass* mouse = MouseClass::Instance)
 	{
@@ -7225,6 +7292,8 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude,
 	this->TargetingKind = 3;
 	this->TargetingWaitRelease = true;
 	this->SuppressNextClick = false;
+	this->SuppressNextRightRelease = false;
+	this->TargetClickObject = TargetClass();
 	this->TargetClickCellValid = false;
 
 	this->PlacementMode = true;
@@ -7268,10 +7337,50 @@ bool SkillUIManager::IsTargeting() const
 	return this->Targeting || this->PlacementMode;
 }
 
+void SkillUIManager::RecordTargetingClick(const Point2D& tacticalPoint)
+{
+	if (!this->IsTargeting() || this->TargetingWaitRelease || this->IsMouseOver())
+	{
+		return;
+	}
+	Point2D src = tacticalPoint;
+	CellStruct cell{};
+	CoordStruct coord{};
+	ObjectClass* object = nullptr;
+	BYTE fog = 0;
+	BYTE shroud = 0;
+	if (DisplayClass::Instance
+		&& DisplayClass::Instance->ProcessClickCoords(&src, &cell, &coord, &object, &fog, &shroud))
+	{
+		this->TargetClickCell = cell;
+		this->TargetClickObject = object ? TargetClass(object) : TargetClass();
+		this->TargetClickCellValid = true;
+	}
+}
+
+void SkillUIManager::CancelActiveTargetingFromRightClick()
+{
+	if (this->PlacementMode)
+	{
+		this->EndPlacement();
+	}
+	else if (this->Targeting)
+	{
+		this->CancelTargeting();
+	}
+}
+
 bool SkillUIManager::ConsumeSuppressClick()
 {
 	const bool value = this->SuppressNextClick;
 	this->SuppressNextClick = false;
+	return value;
+}
+
+bool SkillUIManager::ConsumeSuppressRightRelease()
+{
+	const bool value = this->SuppressNextRightRelease;
+	this->SuppressNextRightRelease = false;
 	return value;
 }
 
@@ -7282,43 +7391,45 @@ void SkillUIManager::ProcessTargetingInput()
 		return;
 	}
 
-	if (this->Targeting || this->PlacementMode)
+	static bool leftWasDown = false;
+	if (!IsGameplayMouseAllowed())
 	{
-		TechnoClass* representative = !this->TargetingPool.empty()
-			? this->TargetingPool.front().Resolve() : this->ActivePanelFocus();
-		TechnoExt::ExtData* ext = representative
-			? TechnoExt::ExtMap.Find(representative) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
+		this->TargetClickCellValid = false;
+		this->TargetClickObject = TargetClass();
+		leftWasDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+		if (leftWasDown)
 		{
-			const uint64_t skillId = this->PlacementMode
-				? this->PlacementSkill : this->TargetingSkill;
-			status->PollDesignators(skillId, ResolveClickCellFromMouse());
+			this->TargetingWaitRelease = true;
 		}
+		return;
 	}
 
-	static bool leftWasDown = false;
-	static bool rightWasDown = false;
-	static bool rightDragging = false;
-	static Point2D rightStart{};
+	TechnoClass* representative = !this->TargetingPool.empty()
+		? this->TargetingPool.front().Resolve() : this->ActivePanelFocus();
+	TechnoExt::ExtData* repExt = representative
+		? TechnoExt::ExtMap.Find(representative) : nullptr;
+	SkillStatus* repStatus = repExt ? repExt->GetScript<SkillStatus>() : nullptr;
+	if (repStatus)
+	{
+		const uint64_t skillId = this->PlacementMode
+			? this->PlacementSkill : this->TargetingSkill;
+		repStatus->PollDesignators(skillId, ResolveClickCellFromMouse());
+	}
 
 	if (this->PlacementMode)
 	{
-		const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-		const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-		if (escDown)
+		if (IsGameplayKeyboardAllowed()
+			&& (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0)
 		{
-			rightWasDown = rmbDown;
 			this->EndPlacement();
 			return;
 		}
-		if (rmbDown && !rightWasDown)
+
+		if (this->IsMouseOver())
 		{
-			rightWasDown = true;
-			this->EndPlacement();
+			leftWasDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
 			return;
 		}
-		rightWasDown = rmbDown;
 
 		const bool lmbDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
 		if (this->TargetingWaitRelease)
@@ -7331,17 +7442,20 @@ void SkillUIManager::ProcessTargetingInput()
 			return;
 		}
 
-		if (lmbDown && !leftWasDown)
+		const bool clickTriggered = (lmbDown && !leftWasDown) || this->TargetClickCellValid;
+		if (clickTriggered)
 		{
+			leftWasDown = lmbDown;
 			CellStruct cell{};
 			bool haveCell = false;
 			if (this->TargetClickCellValid)
 			{
 				cell = this->TargetClickCell;
 				this->TargetClickCellValid = false;
+				this->TargetClickObject = TargetClass();
 				haveCell = true;
 			}
-			else if (WWMouseClass* mouse = WWMouseClass::Instance)
+			else if (WWMouseClass::Instance)
 			{
 				if (CellClass* targetCell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
 				{
@@ -7351,7 +7465,6 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 			if (haveCell)
 			{
-
 				const SkillTypeData* placementSkill =
 					SkillTypeRegistry::Get(this->PlacementSkill);
 				bool accepted = placementSkill != nullptr;
@@ -7393,10 +7506,9 @@ void SkillUIManager::ProcessTargetingInput()
 						}
 					}
 				}
-			if (!accepted)
+				if (!accepted)
 				{
 					this->SuppressNextClick = true;
-					leftWasDown = lmbDown;
 					return;
 				}
 				std::vector<TechnoClass*> casters = ResolveUnitKeys(this->TargetingPool);
@@ -7404,7 +7516,6 @@ void SkillUIManager::ProcessTargetingInput()
 				if (casters.empty())
 				{
 					this->SuppressNextClick = true;
-					leftWasDown = lmbDown;
 					return;
 				}
 				SkillCommandEvent::EnqueueBatch(casters,
@@ -7414,23 +7525,21 @@ void SkillUIManager::ProcessTargetingInput()
 				if (!shiftHeld && !placementSkill->Repeat)
 				{
 					this->EndPlacement();
+					this->SuppressNextClick = true;
 				}
 				else
 				{
 					this->TargetingWaitRelease = true;
 					this->SuppressNextClick = true;
 				}
-				leftWasDown = lmbDown;
 				return;
 			}
 			this->SuppressNextClick = true;
-			leftWasDown = lmbDown;
 			return;
 		}
 		leftWasDown = lmbDown;
 		return;
 	}
-
 
 	if (this->IsMouseOver())
 	{
@@ -7439,65 +7548,11 @@ void SkillUIManager::ProcessTargetingInput()
 	}
 
 	if (!this->TargetingRepeat
-		&& (GetAsyncKeyState(VK_ESCAPE) & 0x8000))
+		&& IsGameplayKeyboardAllowed()
+		&& (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0)
 	{
 		this->CancelTargeting();
 		return;
-	}
-
-	const bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-	if (rightDown && !rightWasDown)
-	{
-		rightDragging = false;
-		rightWasDown = true;
-		if (WWMouseClass* mouse = WWMouseClass::Instance)
-		{
-			mouse->GetCoords(&rightStart);
-			if (MouseClass* mouseClass = MouseClass::Instance)
-			{
-				unsigned char* raw = reinterpret_cast<unsigned char*>(mouseClass);
-				*reinterpret_cast<int*>(raw + 0x5550) = rightStart.X;
-				*reinterpret_cast<int*>(raw + 0x5554) = rightStart.Y;
-				raw[0x5558] = 1;
-			}
-		}
-	}
-	if (rightDown)
-	{
-		if (WWMouseClass* mouse = WWMouseClass::Instance)
-		{
-			Point2D current{};
-			if (mouse->GetCoords(&current)
-				&& (std::abs(current.X - rightStart.X) > 4
-					|| std::abs(current.Y - rightStart.Y) > 4))
-			{
-				rightDragging = true;
-			}
-			if (rightDragging)
-			{
-				Point2D* camera = reinterpret_cast<Point2D*>(0x00886FA0);
-				int point[2] = { current.X - camera->X, current.Y - camera->Y };
-				reinterpret_cast<void(__thiscall*)(void*, int*)>(0x00693440)(
-					MouseClass::Instance, point);
-
-			}
-		}
-		return;
-	}
-	if (rightWasDown)
-	{
-		rightWasDown = false;
-		if (MouseClass* mouseClass = MouseClass::Instance)
-		{
-			reinterpret_cast<unsigned char*>(mouseClass)[0x5558] = 0;
-		}
-		if (!rightDragging)
-		{
-			this->CancelTargeting();
-			return;
-		}
-		rightDragging = false;
-		this->TargetingWaitRelease = true;
 	}
 
 	const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
@@ -7511,18 +7566,25 @@ void SkillUIManager::ProcessTargetingInput()
 		return;
 	}
 
-	if (leftDown && !leftWasDown)
+	const bool clickTriggered = (leftDown && !leftWasDown) || this->TargetClickCellValid;
+	if (clickTriggered)
 	{
+		leftWasDown = leftDown;
 		CellStruct cell{};
+		ObjectClass* clickedObject = nullptr;
 		bool haveCell = false;
 		if (this->TargetClickCellValid)
 		{
 			cell = this->TargetClickCell;
+			clickedObject = this->TargetClickObject.As_Object();
 			this->TargetClickCellValid = false;
-			haveCell = true;
+			this->TargetClickObject = TargetClass();
+			haveCell = MapClass::Instance->TryGetCellAt(cell) != nullptr;
 		}
-		else if (WWMouseClass* mouse = WWMouseClass::Instance)
+		else if (WWMouseClass::Instance)
 		{
+			const ResolvedClick& click = GetFrameResolvedClick();
+			clickedObject = click.Object;
 			if (CellClass* targetCell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
 			{
 				cell = targetCell->MapCoords;
@@ -7541,7 +7603,9 @@ void SkillUIManager::ProcessTargetingInput()
 		TargetClass target{};
 		if (kind == 2 || kind == 3)
 		{
-			ObjectClass* object = pCell ? pCell->GetContent() : nullptr;
+			ObjectClass* object = clickedObject
+				? clickedObject
+				: (pCell ? pCell->GetContent() : nullptr);
 			TechnoClass* objectTechno = abstract_cast<TechnoClass*>(object);
 			if (object && !objectTechno)
 			{
@@ -7554,8 +7618,6 @@ void SkillUIManager::ProcessTargetingInput()
 				}
 				else
 				{
-
-					leftWasDown = leftDown;
 					return;
 				}
 			}
@@ -7587,12 +7649,13 @@ void SkillUIManager::ProcessTargetingInput()
 					{
 						this->TargetingWaitRelease = true;
 						this->SuppressNextClick = true;
-						leftWasDown = leftDown;
 						return;
 					}
 					selfCaster = objectTechno;
 					kind = 2;
 					target = TargetClass(objectTechno);
+					cell = CellClass::Coord2Cell(objectTechno->GetCoords());
+					pCell = MapClass::Instance->TryGetCellAt(cell);
 				}
 				else
 				{
@@ -7602,13 +7665,13 @@ void SkillUIManager::ProcessTargetingInput()
 					SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
 					if (!casterStatus || !casterStatus->IsValidTarget(this->TargetingSkill, object))
 					{
-
-						leftWasDown = leftDown;
 						return;
 					}
 
 					kind = 2;
 					target = TargetClass(object);
+					cell = CellClass::Coord2Cell(object->GetCoords());
+					pCell = MapClass::Instance->TryGetCellAt(cell);
 				}
 			}
 			else if (kind == 3)
@@ -7618,7 +7681,6 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 			else
 			{
-				leftWasDown = leftDown;
 				return;
 			}
 		}
@@ -7671,18 +7733,18 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 		}
 
-			if (casters.empty())
+		if (casters.empty())
+		{
+			if (!queueable && RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
 			{
-				if (!queueable && RetargetPendingCasters(data, this->TargetingPool, kind, cell, target))
-				{
-					this->TargetingWaitRelease = true;
-					this->SuppressNextClick = true;
-					return;
-				}
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
 				return;
 			}
+			this->TargetingWaitRelease = true;
+			this->SuppressNextClick = true;
+			return;
+		}
 		bool anyUsableCaster = false;
 		for (TechnoClass* unit : casters)
 		{
@@ -7703,7 +7765,6 @@ void SkillUIManager::ProcessTargetingInput()
 		{
 			this->TargetingWaitRelease = true;
 			this->SuppressNextClick = true;
-			leftWasDown = leftDown;
 			return;
 		}
 
@@ -7726,16 +7787,15 @@ void SkillUIManager::ProcessTargetingInput()
 			{
 				this->TargetingWaitRelease = true;
 				this->SuppressNextClick = true;
-				leftWasDown = leftDown;
 				return;
 			}
 		}
 		bool raised = false;
 		std::vector<TechnoClass*> commonCasters{};
-		AbstractClass* commonTarget = kind == 2
-			? static_cast<AbstractClass*>(pCell->GetContent())
-			: (target.As_Object()
-				? static_cast<AbstractClass*>(target.As_Object())
+		AbstractClass* commonTarget = target.As_Object()
+			? static_cast<AbstractClass*>(target.As_Object())
+			: (kind == 2
+				? static_cast<AbstractClass*>(pCell ? pCell->GetContent() : nullptr)
 				: static_cast<AbstractClass*>(pCell));
 		for (TechnoClass* unit : casters)
 		{
@@ -7995,52 +8055,83 @@ namespace
 	}
 }
 
-struct ResolvedClick
+namespace
 {
-	CellStruct Cell{};
-	CoordStruct Location{};
-	bool FromEngine = false;
-};
+	ResolvedClick g_FrameResolvedClick{};
+	bool g_FrameResolvedClickValid = false;
+}
+
+static void InvalidateFrameResolvedClick()
+{
+	g_FrameResolvedClickValid = false;
+}
 
 static ResolvedClick ResolveClickFromMouse(TacticalClass* tactical, const Point2D& mouse)
 {
 	ResolvedClick result{};
+	result.MousePoint = mouse;
 	const RectangleStruct& view = DSurface::ViewBounds.get();
 	Point2D src{ mouse.X - view.X, mouse.Y - view.Y };
-	ObjectClass* target = nullptr;
 	BYTE a5 = 0;
 	BYTE a6 = 0;
-	if (DisplayClass::Instance->ProcessClickCoords(
-		&src, &result.Cell, &result.Location, &target, &a5, &a6))
+	if (DisplayClass::Instance
+		&& DisplayClass::Instance->ProcessClickCoords(
+			&src, &result.Cell, &result.Location, &result.Object, &a5, &a6))
 	{
+		result.Valid = true;
 		result.FromEngine = true;
 		return result;
 	}
 
 	result.Location = tactical->ClientToCoords(mouse);
 	result.Cell = CellClass::Coord2Cell(result.Location);
+	result.Valid = true;
 	return result;
 }
 
-static CellStruct ResolveClickCellFromMouse()
+static const ResolvedClick& GetFrameResolvedClick()
 {
 	WWMouseClass* mouse = WWMouseClass::Instance;
 	TacticalClass* tactical = TacticalClass::Instance;
 	if (!mouse || !tactical)
 	{
-		return CellStruct{};
+		g_FrameResolvedClick = {};
+		g_FrameResolvedClickValid = false;
+		return g_FrameResolvedClick;
 	}
 	Point2D mousePoint{};
 	if (!mouse->GetCoords(&mousePoint))
 	{
+		g_FrameResolvedClick = {};
+		g_FrameResolvedClickValid = false;
+		return g_FrameResolvedClick;
+	}
+	if (!g_FrameResolvedClickValid
+		|| g_FrameResolvedClick.MousePoint.X != mousePoint.X
+		|| g_FrameResolvedClick.MousePoint.Y != mousePoint.Y)
+	{
+		g_FrameResolvedClick = ResolveClickFromMouse(tactical, mousePoint);
+		g_FrameResolvedClickValid = true;
+	}
+	return g_FrameResolvedClick;
+}
+
+static CellStruct ResolveClickCellFromMouse()
+{
+	const ResolvedClick& click = GetFrameResolvedClick();
+	if (!click.Valid)
+	{
 		return CellStruct{};
 	}
-	const ResolvedClick click = ResolveClickFromMouse(tactical, mousePoint);
-	CellStruct cell = DisplayClass::Display_ZoneCell.get()
-		+ DisplayClass::Display_ZoneOffset.get();
-	if (MapClass::Instance->TryGetCellAt(cell))
+	if (click.FromEngine && MapClass::Instance->TryGetCellAt(click.Cell))
 	{
-		return cell;
+		return click.Cell;
+	}
+	const CellStruct zoneCell = DisplayClass::Display_ZoneCell.get()
+		+ DisplayClass::Display_ZoneOffset.get();
+	if (MapClass::Instance->TryGetCellAt(zoneCell))
+	{
+		return zoneCell;
 	}
 	return click.Cell;
 }
@@ -8121,27 +8212,14 @@ void SkillUIManager::DrawPlacementPreview()
 		{
 			return;
 		}
-		WWMouseClass* mouse = WWMouseClass::Instance;
 		TacticalClass* tactical = TacticalClass::Instance;
 		HouseClass* owner = HouseClass::CurrentPlayer;
-		if (!mouse || !tactical || !owner)
+		if (!tactical || !owner)
 		{
 			return;
 		}
-		Point2D mousePoint{};
-		if (!mouse->GetCoords(&mousePoint))
-		{
-			return;
-		}
-		const ResolvedClick click = ResolveClickFromMouse(tactical, mousePoint);
-		CellStruct cell = DisplayClass::Display_ZoneCell.get()
-			+ DisplayClass::Display_ZoneOffset.get();
+		const CellStruct cell = ResolveClickCellFromMouse();
 		CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
-		if (!pCell)
-		{
-			cell = click.Cell;
-			pCell = MapClass::Instance->TryGetCellAt(cell);
-		}
 		if (!pCell)
 		{
 			return;
@@ -8327,27 +8405,14 @@ void SkillUIManager::DrawPlacementPreview()
 			return;
 		}
 		SHPStruct* image = spawnType->GetImage();
-		WWMouseClass* mouse = WWMouseClass::Instance;
 		TacticalClass* tactical = TacticalClass::Instance;
 		HouseClass* owner = HouseClass::CurrentPlayer;
-		if (!mouse || !tactical || !owner)
+		if (!tactical || !owner)
 		{
 			return;
 		}
-		Point2D mousePoint{};
-		if (!mouse->GetCoords(&mousePoint))
-		{
-			return;
-		}
-		const ResolvedClick click = ResolveClickFromMouse(tactical, mousePoint);
-		CellStruct cell = DisplayClass::Display_ZoneCell.get()
-			+ DisplayClass::Display_ZoneOffset.get();
+		const CellStruct cell = ResolveClickCellFromMouse();
 		CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
-		if (!pCell)
-		{
-			cell = click.Cell;
-			pCell = MapClass::Instance->TryGetCellAt(cell);
-		}
 		if (!pCell)
 		{
 			return;
@@ -8378,29 +8443,15 @@ void SkillUIManager::DrawPlacementPreview()
 		return;
 	}
 
-	WWMouseClass* mouse = WWMouseClass::Instance;
 	TacticalClass* tactical = TacticalClass::Instance;
 	HouseClass* owner = HouseClass::CurrentPlayer;
-	if (!mouse || !tactical || !owner)
+	if (!tactical || !owner)
 	{
 		return;
 	}
 
-	Point2D mousePoint{};
-	if (!mouse->GetCoords(&mousePoint))
-	{
-		return;
-	}
-
-	const ResolvedClick click = ResolveClickFromMouse(tactical, mousePoint);
-	CellStruct cell = DisplayClass::Display_ZoneCell.get()
-		+ DisplayClass::Display_ZoneOffset.get();
+	const CellStruct cell = ResolveClickCellFromMouse();
 	CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
-	if (!pCell)
-	{
-		cell = click.Cell;
-		pCell = MapClass::Instance->TryGetCellAt(cell);
-	}
 	if (!pCell)
 	{
 		return;
@@ -8873,16 +8924,11 @@ void SkillUIManager::DrawRangeCircles()
 
 	if (this->Targeting && skill->PreviewRange > 0)
 	{
-		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		const CellStruct cell = ResolveClickCellFromMouse();
+		if (MapClass::Instance->TryGetCellAt(cell))
 		{
-			Point2D point{};
-			if (mouse->GetCoords(&point))
-			{
-				const CoordStruct world = tactical->ClientToCoords(point);
-				const CellStruct cell = CellClass::Coord2Cell(world);
-				const CoordStruct center = CellClass::Cell2Coord(cell);
-				drawCircle(center, skill->PreviewRange * 256, Drawing::RGB_To_Int(255, 255, 0));
-			}
+			const CoordStruct center = CellClass::Cell2Coord(cell);
+			drawCircle(center, skill->PreviewRange * 256, Drawing::RGB_To_Int(255, 255, 0));
 		}
 	}
 }
@@ -8966,6 +9012,7 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 {
 	if (args == EventArgsLate)
 	{
+		InvalidateFrameResolvedClick();
 		try
 		{
 			SkillUIManager::Instance.DrawCastQueueLines();

@@ -1,4 +1,6 @@
 #include <GameClasses.h>
+#include <DisplayClass.h>
+#include <MouseClass.h>
 #include <Helpers/Macro.h>
 #include <map>
 
@@ -159,31 +161,99 @@ DEFINE_HOOK(0x4AE51E, DisplayClass_GetToolTip_SkillUI, 0x6)
 
 	return 0;
 }
-DEFINE_HOOK(0x692419, DisplayClass_ProcessClickCoords_SkillTargeting, 0x7)
+DEFINE_HOOK(0x4AAE90, DisplayClass_MouseLeftUp_SkillUI, 0x8)
 {
-	enum { DoNothing = 0x6925FC };
+	enum { SkipHoverCursor = 0x4AB796 };
 
-	if (SkillUIManager::Instance.IsTargeting()
-		&& SkillUIManager::Instance.IsMouseOver())
+	if (SkillUIManager::Instance.IsTargeting())
 	{
-		return DoNothing;
+		return SkipHoverCursor;
+	}
+
+	if (SkillUIManager::Instance.IsMouseOver())
+	{
+		if (MouseClass* mouse = MouseClass::Instance)
+		{
+			mouse->UpdateCursor(MouseCursorType::Default, false);
+		}
+		return SkipHoverCursor;
+	}
+
+	return 0;
+}
+
+DEFINE_HOOK(0x4AC310, DisplayClass_MouseLeftPress_SkillUI, 0x6)
+{
+	enum { SkipTentativeBand = 0x4AC36E };
+
+	if (SkillUIManager::Instance.IsMouseOver())
+	{
+		return SkipTentativeBand;
 	}
 
 	if (SkillUIManager::Instance.IsTargeting())
 	{
-		GET(CellStruct*, pCell, ESI);
-		if (pCell)
+		GET_STACK(const Point2D*, pPoint, 0x4);
+		if (pPoint)
 		{
-			SkillUIManager::Instance.TargetClickCell = *pCell;
-			SkillUIManager::Instance.TargetClickCellValid = true;
+			SkillUIManager::Instance.RecordTargetingClick(*pPoint);
 		}
-		return DoNothing;
+		return SkipTentativeBand;
 	}
 
-	if (SkillUIManager::Instance.IsMouseOver()
-		|| SkillUIManager::Instance.ConsumeSuppressClick())
+	return 0;
+}
+
+DEFINE_HOOK(0x4AB9B0, DisplayClass_MouseLeftRelease_SkillUI, 0x6)
+{
+	enum { SkipLeftRelease = 0x4AC2A7 };
+
+	GET(DisplayClass*, pThis, ECX);
+	const bool targeting = SkillUIManager::Instance.IsTargeting();
+	const bool suppressed = SkillUIManager::Instance.ConsumeSuppressClick();
+	if (targeting || suppressed)
 	{
-		return DoNothing;
+		if (pThis->DraggingRectangle)
+		{
+			reinterpret_cast<void(__thiscall*)(DisplayClass*)>(0x4AEAD0)(pThis);
+		}
+		pThis->unknown_bool_11D0 = false;
+		return SkipLeftRelease;
+	}
+
+	if (SkillUIManager::Instance.IsMouseOver())
+	{
+		if (pThis->DraggingRectangle)
+		{
+			R->Stack<ObjectClass*>(0xC, nullptr);
+			R->Stack<Action>(0x10, Action::None);
+			return 0;
+		}
+		pThis->unknown_bool_11D0 = false;
+		return SkipLeftRelease;
+	}
+
+	return 0;
+}
+
+DEFINE_HOOK(0x4AAD30, DisplayClass_MouseRightRelease_SkillUI, 0xA)
+{
+	enum { SkipRightRelease = 0x4AAE84 };
+
+	if (SkillUIManager::Instance.IsMouseOver()
+		|| SkillUIManager::Instance.ConsumeSuppressRightRelease())
+	{
+		return SkipRightRelease;
+	}
+
+	if (SkillUIManager::Instance.IsTargeting())
+	{
+		SkillUIManager::Instance.CancelActiveTargetingFromRightClick();
+		if (MouseClass* mouse = MouseClass::Instance)
+		{
+			mouse->UpdateCursor(MouseCursorType::Default, false);
+		}
+		return SkipRightRelease;
 	}
 
 	return 0;

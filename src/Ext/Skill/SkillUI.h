@@ -475,6 +475,8 @@ public:
 	static void ClearLiveUnitIndex();
 	static TechnoClass* FindUnitById(DWORD uniqueId);
 	static HouseClass* FindHouseById(DWORD uniqueId);
+	static bool IsGameplayMouseAllowed();
+	static bool IsGameplayKeyboardAllowed();
 	void EnsureGlobalCarrierIndex();
 	void RefreshGlobalForUnit(TechnoClass* unit, bool collect = true,
 		int eligibleOverride = -1);
@@ -574,7 +576,10 @@ public:
 	void DrawPlacementPreview();
 	void ProcessTargetingInput();
 	bool IsTargeting() const;
+	void RecordTargetingClick(const Point2D& tacticalPoint);
+	void CancelActiveTargetingFromRightClick();
 	bool ConsumeSuppressClick();
+	bool ConsumeSuppressRightRelease();
 	bool ScrollPanelAt(const Point2D& point, int direction);
 	bool IsMouseOver() const;
 
@@ -629,7 +634,9 @@ public:
 	bool TargetingSingle = false;
 	bool TargetingWaitRelease = true;
 	bool SuppressNextClick = false;
+	bool SuppressNextRightRelease = false;
 	CellStruct TargetClickCell{};
+	TargetClass TargetClickObject{};
 	bool TargetClickCellValid = false;
 
 	int OffsetX = 8;
