@@ -247,6 +247,42 @@ struct SkillAvailabilityConditions
 	std::vector<std::string> WithoutMarks{};
 	bool BelowVeteran = false;
 	bool BelowElite = false;
+
+	bool Empty() const
+	{
+		return WithTechs.empty() && WithoutTechs.empty()
+			&& WithPrerequisites.empty() && WithoutPrerequisites.empty()
+			&& WithOwnedTypeCounts.empty() && WithoutOwnedTypeCounts.empty()
+			&& WithAttachEffects.empty() && WithoutAttachEffects.empty()
+			&& WithMarks.empty() && WithoutMarks.empty()
+			&& !BelowVeteran && !BelowElite;
+	}
+
+	bool UsesAttachEffects() const
+	{
+		return !WithAttachEffects.empty() || !WithoutAttachEffects.empty();
+	}
+
+	bool UsesMarks() const
+	{
+		return !WithMarks.empty() || !WithoutMarks.empty();
+	}
+
+	bool UsesTechs() const
+	{
+		return !WithTechs.empty() || !WithoutTechs.empty();
+	}
+
+	bool UsesVeterancy() const
+	{
+		return BelowVeteran || BelowElite;
+	}
+
+	bool UsesInventory() const
+	{
+		return !WithPrerequisites.empty() || !WithoutPrerequisites.empty()
+			|| !WithOwnedTypeCounts.empty() || !WithoutOwnedTypeCounts.empty();
+	}
 };
 struct SkillStageData
 {
@@ -402,6 +438,15 @@ struct SkillTypeData
 	SkillRequireMode RequireMode = SkillRequireMode::All;
 	SkillOnFail OnFail = SkillOnFail::Hide;
 
+	bool HasPrerequisites = false;
+	bool HasAvailabilityConditions = false;
+	bool UsesAttachEffectAvailability = false;
+	bool UsesMarkAvailability = false;
+	bool UsesTechAvailability = false;
+	bool UsesAttachConditions = false;
+	bool UsesVeterancyConditions = false;
+	bool UsesInventoryConditions = false;
+
 	bool HasBuildingEffect() const
 	{
 		return this->Windup.BuildingEffect != SkillBuildingEffect::None
@@ -469,6 +514,7 @@ public:
 	static SkillTypeData* Get(uint64_t id);
 	static uint64_t GetId(const std::string& id);
 	static const std::map<uint64_t, SkillTypeData>& GetAll();
+	static bool AnyUsesInventoryConditions() { return _anyUsesInventoryConditions; }
 	static void Clear();
 
 private:
@@ -477,4 +523,5 @@ private:
 	inline static std::map<uint64_t, SkillTypeData> _skills{};
 	inline static std::map<std::string, uint64_t> _ids{};
 	inline static std::set<std::string> _invalidIds{};
+	inline static bool _anyUsesInventoryConditions = false;
 };

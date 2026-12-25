@@ -722,6 +722,43 @@ namespace
 			: (uppercase(ReadString(reader, "Default", "Available")) == "DISABLE"
 				? SkillAvailability::Disable : SkillAvailability::Available);
 
+		bool anyPrereqList = false;
+		for (const auto& list : data.PrerequisiteLists)
+		{
+			if (!list.empty())
+			{
+				anyPrereqList = true;
+				break;
+			}
+		}
+		data.HasPrerequisites = anyPrereqList
+			|| !data.PrerequisiteOverrides.empty()
+			|| !data.PrerequisiteNegatives.empty();
+		data.HasAvailabilityConditions = !data.HideConditions.Empty()
+			|| !data.DisableConditions.Empty()
+			|| !data.EnableConditions.Empty();
+		data.UsesAttachEffectAvailability = data.HideConditions.UsesAttachEffects()
+			|| data.DisableConditions.UsesAttachEffects()
+			|| data.EnableConditions.UsesAttachEffects();
+		data.UsesMarkAvailability = data.HideConditions.UsesMarks()
+			|| data.DisableConditions.UsesMarks()
+			|| data.EnableConditions.UsesMarks();
+		data.UsesTechAvailability = data.HideConditions.UsesTechs()
+			|| data.DisableConditions.UsesTechs()
+			|| data.EnableConditions.UsesTechs();
+		data.UsesAttachConditions = !data.RequireAE.empty()
+			|| !data.RequireMark.empty()
+			|| data.UsesAttachEffectAvailability
+			|| data.UsesMarkAvailability;
+		data.UsesVeterancyConditions = data.HideConditions.UsesVeterancy()
+			|| data.DisableConditions.UsesVeterancy()
+			|| data.EnableConditions.UsesVeterancy();
+		data.UsesInventoryConditions = data.HasPrerequisites
+			|| data.CostDynamic
+			|| data.HideConditions.UsesInventory()
+			|| data.DisableConditions.UsesInventory()
+			|| data.EnableConditions.UsesInventory();
+
 		return true;
 	}
 }
@@ -885,6 +922,10 @@ SkillTypeData* SkillTypeRegistry::GetOrRegister(const std::string& id)
 
 	_invalidIds.erase(canonical);
 	_ids[canonical] = skillId;
+	if (inserted->second.UsesInventoryConditions)
+	{
+		_anyUsesInventoryConditions = true;
+	}
 
 	return &inserted->second;
 }
@@ -911,4 +952,5 @@ void SkillTypeRegistry::Clear()
 	_skills.clear();
 	_ids.clear();
 	_invalidIds.clear();
+	_anyUsesInventoryConditions = false;
 }

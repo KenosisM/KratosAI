@@ -469,6 +469,9 @@ public:
 	void RecomputeGroupFocus(GroupRuntime& group);
 	void SortGroupSets(GroupRuntime& group);
 	static UnitKey MakeUnitKey(TechnoClass* unit);
+	static void IndexLiveUnit(TechnoClass* unit);
+	static void UnindexLiveUnit(TechnoClass* unit);
+	static void ClearLiveUnitIndex();
 	static TechnoClass* FindUnitById(DWORD uniqueId);
 	static HouseClass* FindHouseById(DWORD uniqueId);
 	void EnsureGlobalCarrierIndex();
@@ -496,7 +499,7 @@ public:
 	bool ValidateGroups() const;
 	bool PanelHasVisibleButton(const SkillPanel& panel) const;
 	bool GroupHasVisibleButton(const GroupRuntime& group) const;
-	void RefreshLocalForUnit(TechnoClass* unit);
+	void RefreshLocalForUnit(TechnoClass* unit, bool resetPinned = true);
 	void RemoveUnitFromGroupScope(TechnoClass* unit, bool global);
 	void AddLocalUnit(TechnoClass* unit);
 	void RemoveLocalUnit(TechnoClass* unit);

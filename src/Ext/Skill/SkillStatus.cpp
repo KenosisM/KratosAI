@@ -1150,36 +1150,12 @@ namespace
 
 	TechnoClass* FindTechnoById(DWORD id)
 	{
-		if (!TechnoClass::Array)
-		{
-			return nullptr;
-		}
-		for (int i = 0; i < TechnoClass::Array->Count; ++i)
-		{
-			TechnoClass* pTechno = TechnoClass::Array->Items[i];
-			if (pTechno && pTechno->UniqueID == id)
-			{
-				return pTechno;
-			}
-		}
-		return nullptr;
+		return SkillUIManager::FindUnitById(id);
 	}
 
 	BuildingClass* FindBuildingById(DWORD id)
 	{
-		if (!BuildingClass::Array)
-		{
-			return nullptr;
-		}
-		for (int i = 0; i < BuildingClass::Array->Count; ++i)
-		{
-			BuildingClass* pBuilding = BuildingClass::Array->Items[i];
-			if (pBuilding && pBuilding->UniqueID == id)
-			{
-				return pBuilding;
-			}
-		}
-		return nullptr;
+		return abstract_cast<BuildingClass*>(SkillUIManager::FindUnitById(id));
 	}
 
 	void MarkFactoryDirty(BuildingClass* factory)
@@ -2954,27 +2930,10 @@ void SkillStatus::OnMoneyChanged(HouseClass* house, int oldValue, int newValue)
 	{
 		return;
 	}
-	if (SkillUiReport::MoneyWatchers.size() == 1)
+	for (DWORD watcherId : SkillUiReport::MoneyWatchers)
 	{
-		TechnoClass* unit = FindTechnoById(*SkillUiReport::MoneyWatchers.begin());
+		TechnoClass* unit = FindTechnoById(watcherId);
 		if (!unit || unit->Owner != house)
-		{
-			return;
-		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
-		{
-			status->CheckCostReports(newValue);
-		}
-		return;
-	}
-	for (int i = 0; i < TechnoClass::Array->Count; ++i)
-	{
-		TechnoClass* unit = TechnoClass::Array->Items[i];
-		if (!unit || unit->Owner != house
-			|| SkillUiReport::MoneyWatchers.find(unit->UniqueID)
-				== SkillUiReport::MoneyWatchers.end())
 		{
 			continue;
 		}
@@ -3903,24 +3862,37 @@ SkillAvailability SkillStatus::EvaluateAvailabilityRaw(const SkillTypeData* data
 	{
 		return data ? data->DefaultAvailability : SkillAvailability::Available;
 	}
-	if (!this->CheckPrerequisites(data->PrerequisiteLists,
-		data->PrerequisiteOverrides, data->PrerequisiteNegatives))
+	if (data->HasPrerequisites
+		&& !this->CheckPrerequisites(data->PrerequisiteLists,
+			data->PrerequisiteOverrides, data->PrerequisiteNegatives))
 	{
 		return SkillAvailability::Hide;
+	}
+	if (!data->HasAvailabilityConditions)
+	{
+		return data->DefaultAvailability;
 	}
 
 	HouseClass* house = this->pTechno->Owner;
 	std::vector<std::string> names{};
 	std::vector<std::string> marks{};
-	AttachEffect* ae = this->GetAE();
-	if (ae)
+	if (data->UsesAttachEffectAvailability || data->UsesMarkAvailability)
 	{
-		ae->GetAENames(names);
-		ae->GetMarks(marks);
+		if (AttachEffect* ae = this->GetAE())
+		{
+			if (data->UsesAttachEffectAvailability)
+			{
+				ae->GetAENames(names);
+			}
+			if (data->UsesMarkAvailability)
+			{
+				ae->GetMarks(marks);
+			}
+		}
 	}
 
 	const int rank = static_cast<int>(this->pTechno->Veterancy.GetRemainingLevel());
-	HouseTech* houseTech = HouseTech::Get(house);
+	HouseTech* houseTech = data->UsesTechAvailability ? HouseTech::Get(house) : nullptr;
 	auto techStack = [&](const std::string& name) -> int
 	{
 		return houseTech ? houseTech->GetTechStack(name) : 0;

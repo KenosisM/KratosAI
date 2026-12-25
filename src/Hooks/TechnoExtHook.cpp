@@ -56,6 +56,7 @@ DEFINE_HOOK(0x6F3260, TechnoClass_CTOR, 0x5)
 DEFINE_HOOK(0x6F4500, TechnoClass_DTOR, 0x5)
 {
 	GET(TechnoClass*, pItem, ECX);
+	SkillUIManager::UnindexLiveUnit(pItem);
 	// 从ExtMap中删除
 	if (TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pItem))
 	{
@@ -100,6 +101,7 @@ DEFINE_HOOK(0x70C264, TechnoClass_Save_Suffix, 0x5)
 DEFINE_HOOK(0x6F42ED, TechnoClass_Init, 0xA)
 {
 	GET(TechnoClass*, pThis, ESI);
+	SkillUIManager::IndexLiveUnit(pThis);
 
 	if (auto pExt = TechnoExt::ExtMap.Find(pThis))
 	{

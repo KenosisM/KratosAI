@@ -30,6 +30,8 @@
 #include <CCToolTip.h>
 #include <FileSystem.h>
 #include <FileFormats/SHP.h>
+#include <ScenarioClass.h>
+#include <Unsorted.h>
 
 static CellStruct ResolveClickCellFromMouse();
 
@@ -647,53 +649,11 @@ static std::vector<TechnoClass*> ResolveUnitKeys(const std::vector<UnitKey>& key
 {
 	std::vector<TechnoClass*> units{};
 	units.reserve(keys.size());
-	if (keys.empty() || !TechnoClass::Array)
+	for (const UnitKey& key : keys)
 	{
-		return units;
-	}
-	if (keys.size() == 1)
-	{
-		if (TechnoClass* unit = keys.front().Resolve())
+		if (TechnoClass* unit = key.Resolve())
 		{
 			units.push_back(unit);
-		}
-		return units;
-	}
-
-	std::unordered_map<DWORD, TechnoClass*> resolved{};
-	resolved.reserve(keys.size());
-	size_t unresolved = 0;
-	for (const UnitKey& key : keys)
-	{
-		if (key.UniqueID && resolved.emplace(key.UniqueID, nullptr).second)
-		{
-			++unresolved;
-		}
-	}
-	if (resolved.empty())
-	{
-		return units;
-	}
-	for (int i = 0; i < TechnoClass::Array->Count && unresolved > 0; ++i)
-	{
-		TechnoClass* unit = TechnoClass::Array->Items[i];
-		if (!unit)
-		{
-			continue;
-		}
-		auto it = resolved.find(unit->UniqueID);
-		if (it != resolved.end() && !it->second)
-		{
-			it->second = unit;
-			--unresolved;
-		}
-	}
-	for (const UnitKey& key : keys)
-	{
-		auto it = resolved.find(key.UniqueID);
-		if (it != resolved.end() && it->second)
-		{
-			units.push_back(it->second);
 		}
 	}
 	return units;
@@ -2523,6 +2483,7 @@ void SkillUIManager::DetachReferences()
 void SkillUIManager::InitClear()
 {
 	ClearSkillPreviewResourceCache();
+	ClearLiveUnitIndex();
 	g_RangeCircleGeometry = {};
 	this->RetiredUnits.clear();
 	this->ResetTargetingState();
@@ -2607,6 +2568,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 	{
 		return;
 	}
+	UnindexLiveUnit(unit);
 	const UnitKey removalKey = MakeUnitKey(unit);
 	if (this->RetiredUnits.find(removalKey) != this->RetiredUnits.end())
 	{
@@ -3348,6 +3310,51 @@ static std::string NormalizeGroupId(const std::string& value)
 	return begin == end ? std::string("default") : value.substr(begin, end - begin);
 }
 
+namespace
+{
+	std::unordered_map<DWORD, TechnoClass*> g_LiveUnitsById{};
+	int g_LastSyncedScenarioUniqueId = -1;
+	bool g_LiveUnitIndexPopulated = false;
+}
+
+void SkillUIManager::IndexLiveUnit(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	const DWORD id = unit->UniqueID;
+	if (id != 0 && id != static_cast<DWORD>(-1))
+	{
+		g_LiveUnitsById[id] = unit;
+	}
+}
+
+void SkillUIManager::UnindexLiveUnit(TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return;
+	}
+	const DWORD id = unit->UniqueID;
+	if (id == 0 || id == static_cast<DWORD>(-1))
+	{
+		return;
+	}
+	auto it = g_LiveUnitsById.find(id);
+	if (it != g_LiveUnitsById.end() && it->second == unit)
+	{
+		g_LiveUnitsById.erase(it);
+	}
+}
+
+void SkillUIManager::ClearLiveUnitIndex()
+{
+	g_LiveUnitsById.clear();
+	g_LastSyncedScenarioUniqueId = -1;
+	g_LiveUnitIndexPopulated = false;
+}
+
 UnitKey SkillUIManager::MakeUnitKey(TechnoClass* unit)
 {
 	return UnitKey(unit ? unit->UniqueID : 0);
@@ -3355,19 +3362,53 @@ UnitKey SkillUIManager::MakeUnitKey(TechnoClass* unit)
 
 TechnoClass* SkillUIManager::FindUnitById(DWORD uniqueId)
 {
-	if (!uniqueId || !TechnoClass::Array)
+	if (!uniqueId || uniqueId == static_cast<DWORD>(-1) || !TechnoClass::Array)
 	{
 		return nullptr;
 	}
-	for (int i = 0; i < TechnoClass::Array->Count; ++i)
+
+	auto it = g_LiveUnitsById.find(uniqueId);
+	if (it != g_LiveUnitsById.end())
 	{
-		TechnoClass* unit = TechnoClass::Array->Items[i];
+		TechnoClass* unit = it->second;
 		if (unit && unit->UniqueID == uniqueId)
 		{
 			return unit;
 		}
+		g_LiveUnitsById.erase(it);
 	}
-	return nullptr;
+
+	const int currentScenUid = ScenarioClass::Instance
+		? ScenarioClass::Instance->UniqueID : -1;
+	if (g_LiveUnitIndexPopulated && currentScenUid >= 0
+		&& (currentScenUid == g_LastSyncedScenarioUniqueId
+			|| static_cast<int>(uniqueId) <= g_LastSyncedScenarioUniqueId))
+	{
+		return nullptr;
+	}
+
+	g_LiveUnitsById.reserve(static_cast<size_t>(std::max(0, TechnoClass::Array->Count)));
+	TechnoClass* found = nullptr;
+	for (int i = 0; i < TechnoClass::Array->Count; ++i)
+	{
+		TechnoClass* unit = TechnoClass::Array->Items[i];
+		if (!unit)
+		{
+			continue;
+		}
+		const DWORD id = unit->UniqueID;
+		if (id != 0 && id != static_cast<DWORD>(-1))
+		{
+			g_LiveUnitsById[id] = unit;
+			if (id == uniqueId)
+			{
+				found = unit;
+			}
+		}
+	}
+	g_LiveUnitIndexPopulated = true;
+	g_LastSyncedScenarioUniqueId = currentScenUid;
+	return found;
 }
 
 TechnoClass* UnitKey::Resolve() const
@@ -4688,6 +4729,7 @@ void SkillUIManager::RegisterGlobalUnit(TechnoClass* unit)
 	{
 		return;
 	}
+	IndexLiveUnit(unit);
 	const UnitKey key = MakeUnitKey(unit);
 	if (SkillUIManager::Instance.UnitCreationOrder.find(key)
 		== SkillUIManager::Instance.UnitCreationOrder.end())
@@ -5005,7 +5047,7 @@ void SkillUIManager::ApplyLocalSelectionDelta(
 	this->Invalidate(SkillInvalidateReason::LocalGroups);
 }
 
-void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit)
+void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit, bool resetPinned)
 {
 	if (std::find(this->SelectedUnits.begin(), this->SelectedUnits.end(), UnitKey(unit))
 		== this->SelectedUnits.end())
@@ -5021,7 +5063,10 @@ void SkillUIManager::RefreshLocalForUnit(TechnoClass* unit)
 	this->RemoveLocalUnit(unit);
 	this->AddLocalUnit(unit);
 	this->SortLocalGroups();
-	this->DisplayPinned = false;
+	if (resetPinned)
+	{
+		this->DisplayPinned = false;
+	}
 	this->Invalidate(SkillInvalidateReason::LocalGroups);
 }
 
@@ -5774,61 +5819,75 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 
 void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
 {
+	if (!house || house != HouseClass::CurrentPlayer || Unsorted::ScenarioInit > 0)
+	{
+		return;
+	}
 	for (const SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
 	{
 		if (event.Type == SkillUiEventType::HouseTechChanged
-			&& event.HouseId == (house ? house->UniqueID : 0))
+			&& event.HouseId == house->UniqueID)
 		{
 			return;
 		}
 	}
 	SkillUiEvent event{};
 	event.Type = SkillUiEventType::HouseTechChanged;
-	event.HouseId = house ? house->UniqueID : 0;
+	event.HouseId = house->UniqueID;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
 void SkillUIManager::NotifyHouseInventoryChanged(HouseClass* house)
 {
+	if (!house || house != HouseClass::CurrentPlayer
+		|| Unsorted::ScenarioInit > 0
+		|| !SkillTypeRegistry::AnyUsesInventoryConditions())
+	{
+		return;
+	}
 	for (const SkillUiEvent& event : SkillUIManager::Instance.SkillUiEvents)
 	{
 		if (event.Type == SkillUiEventType::HouseInventoryChanged
-			&& event.HouseId == (house ? house->UniqueID : 0))
+			&& event.HouseId == house->UniqueID)
 		{
 			return;
 		}
 	}
 	SkillUiEvent event{};
 	event.Type = SkillUiEventType::HouseInventoryChanged;
-	event.HouseId = house ? house->UniqueID : 0;
+	event.HouseId = house->UniqueID;
 	SkillUIManager::Instance.SkillUiEvents.push_back(event);
 }
 
 bool SkillUIManager::UnitUsesAttachConditions(TechnoClass* unit) const
 {
-	TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	auto usesAttach = [](const SkillAvailabilityConditions& conditions)
+	if (!unit)
 	{
-		return !conditions.WithAttachEffects.empty() || !conditions.WithoutAttachEffects.empty()
-			|| !conditions.WithMarks.empty() || !conditions.WithoutMarks.empty();
-	};
+		return false;
+	}
+	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
 	if (status)
 	{
 		for (const auto& [skillId, runtime] : status->GetRuntimes())
 		{
 			const SkillTypeData* data = runtime.Data ? runtime.Data : SkillTypeRegistry::Get(skillId);
-			if (data && (!data->RequireAE.empty() || !data->RequireMark.empty()
-				|| usesAttach(data->HideConditions) || usesAttach(data->DisableConditions)))
+			if (data && data->UsesAttachConditions)
 			{
 				return true;
 			}
 		}
+		if (CommandSetRegistry::AnyButtonUsesAttachConditions()
+			&& !status->GetGrantedCommandSets().empty())
+		{
+			return true;
+		}
 	}
-	for (SkillButton* button : this->ButtonsForUnit(unit))
+	if (CommandSetRegistry::AnyButtonUsesAttachConditions())
 	{
-		if (button && button->Button
-			&& (!button->Button->RequireAE.empty() || !button->Button->RequireMark.empty()))
+		TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
+		if (typeData && !typeData->CommandSets.empty())
 		{
 			return true;
 		}
@@ -5847,8 +5906,7 @@ bool SkillUIManager::UnitUsesVeterancyConditions(TechnoClass* unit) const
 	for (const auto& [skillId, runtime] : status->GetRuntimes())
 	{
 		const SkillTypeData* data = runtime.Data ? runtime.Data : SkillTypeRegistry::Get(skillId);
-		if (data && (data->HideConditions.BelowVeteran || data->HideConditions.BelowElite
-			|| data->DisableConditions.BelowVeteran || data->DisableConditions.BelowElite))
+		if (data && data->UsesVeterancyConditions)
 		{
 			return true;
 		}
@@ -5859,28 +5917,73 @@ bool SkillUIManager::UnitUsesVeterancyConditions(TechnoClass* unit) const
 void SkillUIManager::NotifyUnitAvailabilityChanged(TechnoClass* unit,
 	SkillAvailabilityChangeReason reason)
 {
-	(void)reason;
-	if (!unit)
+	if (!unit || Unsorted::ScenarioInit > 0)
 	{
 		return;
 	}
-	// Availability is a state transition of the unit's granted panels, not a
-	// deferred report: rebuild its local/global groups immediately.
-	SkillUIManager::Instance.RefreshGlobalForUnit(unit);
-	SkillUIManager::Instance.RefreshLocalForUnit(unit);
+
+	SkillUIManager& mgr = SkillUIManager::Instance;
+	if (reason == SkillAvailabilityChangeReason::CommandSet)
+	{
+		mgr.RefreshGlobalForUnit(unit);
+		mgr.RefreshLocalForUnit(unit, true);
+		return;
+	}
+
+	const UnitKey key = MakeUnitKey(unit);
+	if (mgr.RetiredUnits.find(key) != mgr.RetiredUnits.end())
+	{
+		return;
+	}
+
+	const bool isSelected = std::find(
+		mgr.SelectedUnits.begin(), mgr.SelectedUnits.end(), key) != mgr.SelectedUnits.end();
+	const bool isTrackedGlobal = mgr.GlobalCarrierIndex.find(key) != mgr.GlobalCarrierIndex.end();
+	if (!unit->IsOwnedByCurrentPlayer && !isSelected && !isTrackedGlobal)
+	{
+		return;
+	}
+
+	if (reason == SkillAvailabilityChangeReason::AttachEffect)
+	{
+		if (!mgr.UnitUsesAttachConditions(unit))
+		{
+			return;
+		}
+	}
+	else if (reason == SkillAvailabilityChangeReason::Veterancy)
+	{
+		if (!mgr.UnitUsesVeterancyConditions(unit))
+		{
+			return;
+		}
+	}
+
+	for (SkillUiEvent& queued : mgr.SkillUiEvents)
+	{
+		if (queued.Type == SkillUiEventType::UnitAvailabilityChanged
+			&& queued.Key == key)
+		{
+			return;
+		}
+	}
+
+	SkillUiEvent event{};
+	event.Type = SkillUiEventType::UnitAvailabilityChanged;
+	event.Key = key;
+	event.UnitId = unit->UniqueID;
+	event.OldValue = static_cast<int>(reason);
+	mgr.SkillUiEvents.push_back(std::move(event));
 }
 
 void SkillUIManager::FlushSkillUiEvents()
 {
 	while (!this->SkillUiEvents.empty())
 	{
-		SkillUiEvent event = this->SkillUiEvents.front();
+		SkillUiEvent event = std::move(this->SkillUiEvents.front());
 		this->SkillUiEvents.pop_front();
-		TechnoClass* eventUnit = FindUnitById(event.UnitId);
-		HouseClass* eventHouse = FindHouseById(event.HouseId);
-		HouseClass* newOwner = FindHouseById(event.NewOwnerId);
 		if (event.Type != SkillUiEventType::SelectionChanged
-			&& event.Key.Resolve()
+			&& event.Key.IsValid()
 			&& this->RetiredUnits.find(event.Key) != this->RetiredUnits.end())
 		{
 			continue;
@@ -5914,10 +6017,12 @@ void SkillUIManager::FlushSkillUiEvents()
 			break;
 		case SkillUiEventType::UnitOwnerChanged:
 		{
+			TechnoClass* eventUnit = FindUnitById(event.UnitId);
 			if (!eventUnit)
 			{
 				break;
 			}
+			HouseClass* newOwner = FindHouseById(event.NewOwnerId);
 			const bool eligible = event.HasOwner
 				&& newOwner == HouseClass::CurrentPlayer;
 			this->RefreshGlobalForUnit(eventUnit, true, eligible ? 1 : 0);
@@ -5933,6 +6038,8 @@ void SkillUIManager::FlushSkillUiEvents()
 		}
 			break;
 		case SkillUiEventType::UnitLimboChanged:
+		{
+			TechnoClass* eventUnit = FindUnitById(event.UnitId);
 			if (!eventUnit)
 			{
 				break;
@@ -5948,28 +6055,48 @@ void SkillUIManager::FlushSkillUiEvents()
 				this->RefreshGlobalForUnit(eventUnit);
 				this->RefreshLocalForUnit(eventUnit);
 			}
-			if (eventUnit->Owner == HouseClass::CurrentPlayer)
+			if (eventUnit->Owner == HouseClass::CurrentPlayer
+				&& SkillTypeRegistry::AnyUsesInventoryConditions())
 			{
 				this->MarkHouseConditionsDirty();
 			}
+		}
+			break;
+		case SkillUiEventType::UnitAvailabilityChanged:
+		{
+			TechnoClass* eventUnit = FindUnitById(event.UnitId);
+			if (!eventUnit)
+			{
+				break;
+			}
+			this->RefreshGlobalForUnit(eventUnit);
+			this->RefreshLocalForUnit(eventUnit, false);
+		}
 			break;
 		case SkillUiEventType::SkillReport:
+		{
+			TechnoClass* eventUnit = FindUnitById(event.UnitId);
 			if (eventUnit && (event.Structural || ShouldReport(eventUnit, event.SkillId)))
 			{
 				OnSkillChanged(eventUnit, event.SkillId, event.Structural,
 					event.Kind);
 			}
+		}
 			break;
 		case SkillUiEventType::HouseTechChanged:
 		case SkillUiEventType::HouseInventoryChanged:
+		{
+			HouseClass* eventHouse = FindHouseById(event.HouseId);
 			if (eventHouse && eventHouse != HouseClass::CurrentPlayer)
 			{
 				break;
 			}
 			this->MarkHouseConditionsDirty();
+		}
 			break;
 		}
 	}
+	this->RetiredUnits.clear();
 }
 
 void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
@@ -5977,6 +6104,7 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 	std::vector<TechnoClass*> currentUnits{};
 	if (payload && payload->HasSelection)
 	{
+		currentUnits.reserve(payload->NewSelection.size());
 		for (DWORD unitId : payload->NewSelection)
 		{
 			if (TechnoClass* unit = FindUnitById(unitId))
@@ -6013,8 +6141,9 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 	{
 		return std::find(list.begin(), list.end(), unit) != list.end();
 	};
+	const std::vector<TechnoClass*> oldResolved = ResolveUnitKeys(this->SelectedUnits);
 	bool onlyDeadRemoved = !this->SelectedUnits.empty() && !currentUnits.empty();
-	for (TechnoClass* oldUnit : ResolveUnitKeys(this->SelectedUnits))
+	for (TechnoClass* oldUnit : oldResolved)
 	{
 		if (!contains(currentUnits, oldUnit) && oldUnit
 			&& oldUnit->IsAlive && !oldUnit->InLimbo)
@@ -6027,7 +6156,7 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 	{
 		for (TechnoClass* newUnit : currentUnits)
 		{
-			if (!contains(ResolveUnitKeys(this->SelectedUnits), newUnit))
+			if (!contains(oldResolved, newUnit))
 			{
 				onlyDeadRemoved = false;
 				break;
@@ -6038,6 +6167,7 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 	std::vector<TechnoClass*> previousSelected{};
 	if (payload && payload->HasSelection)
 	{
+		previousSelected.reserve(payload->OldSelection.size());
 		for (DWORD unitId : payload->OldSelection)
 		{
 			if (TechnoClass* unit = FindUnitById(unitId))
@@ -6048,7 +6178,7 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 	}
 	else
 	{
-		previousSelected = ResolveUnitKeys(this->SelectedUnits);
+		previousSelected = oldResolved;
 	}
 	this->SelectedUnits = MakeUnitKeys(currentUnits);
 	const bool pruneDeadOnly = onlyDeadRemoved && firstNow;

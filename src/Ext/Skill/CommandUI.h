@@ -180,6 +180,7 @@ public:
 	static const std::vector<CommandButtonData*>& GetCollectorButtons(const CommandSetData& collector);
 	static const std::map<std::string, CommandSetData>& GetAllSets();
 	static const std::map<std::string, CommandButtonData>& GetAllButtons();
+	static bool AnyButtonUsesAttachConditions() { return _anyButtonUsesAttachConditions; }
 	static void Clear();
 
 private:
@@ -192,4 +193,5 @@ private:
 	inline static uint64_t _nextButtonRegistrationOrder = 0;
 	inline static uint64_t _buttonRegistryEpoch = 1;
 	inline static bool _allButtonsRegistered = false;
+	inline static bool _anyButtonUsesAttachConditions = false;
 };

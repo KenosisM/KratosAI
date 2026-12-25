@@ -435,6 +435,10 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 
 	_invalidButtons.erase(canonical);
 	CommandButtonData* registered = &inserted->second;
+	if (!registered->RequireAE.empty() || !registered->RequireMark.empty())
+	{
+		_anyButtonUsesAttachConditions = true;
+	}
 	if (registered->Action == CommandAction::CastSkill && registered->SkillId != 0)
 	{
 		_allCastButtons.push_back(registered);
@@ -568,4 +572,5 @@ void CommandSetRegistry::Clear()
 	_nextButtonRegistrationOrder = 0;
 	_buttonRegistryEpoch = 1;
 	_allButtonsRegistered = false;
+	_anyButtonUsesAttachConditions = false;
 }
