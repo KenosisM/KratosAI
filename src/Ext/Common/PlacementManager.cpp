@@ -2,6 +2,7 @@
 
 #include <FootClass.h>
 #include <BuildingClass.h>
+#include <OverlayTypeClass.h>
 #include <CellClass.h>
 #include <MapClass.h>
 #include <TechnoClass.h>
@@ -64,6 +65,112 @@ CellStruct PlacementManager::GetHostBuildingAnchor(const BuildingClass* pBuildin
 	}
 
 	return cell;
+}
+
+namespace
+{
+	// 该格是否不适合放置建筑：已有建筑（0x80），或矿石/围墙 Overlay
+	bool IsCellBlockedForBuilding(CellClass* pCell)
+	{
+		if (!pCell)
+		{
+			return true;
+		}
+		if ((pCell->OccupationFlags & 0x80) != 0)
+		{
+			return true;
+		}
+		if (pCell->OverlayTypeIndex >= 0)
+		{
+			if (OverlayTypeClass* pOverlay = OverlayTypeClass::Array->GetItem(pCell->OverlayTypeIndex))
+			{
+				if (pOverlay->Wall || pOverlay->Tiberium)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	// 该 anchor 对应的整块地基是否都没有建筑/矿石/围墙（且必须在地图内）
+	bool IsAnchorFreeOfBuildings(const BuildingClass* pBuilding, const CellStruct& anchor)
+	{
+		if (!pBuilding || !pBuilding->Type || !pBuilding->Type->FoundationData)
+		{
+			return false;
+		}
+		for (const CellStruct* p = pBuilding->Type->FoundationData; p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+		{
+			const CellStruct cell
+			{
+				static_cast<short>(anchor.X + p->X),
+				static_cast<short>(anchor.Y + p->Y)
+			};
+			CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+			if (IsCellBlockedForBuilding(pCell))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// 目标地基上是否有建筑/矿石/围墙占着
+	bool IsFoundationOccupiedByBuilding(const BuildingClass* pBuilding, const CoordStruct& location)
+	{
+		if (!pBuilding || !pBuilding->Type || !pBuilding->Type->FoundationData)
+		{
+			return false;
+		}
+		for (const CellStruct* p = pBuilding->Type->FoundationData; p->X != 0x7FFF || p->Y != 0x7FFF; ++p)
+		{
+			const CellStruct cell
+			{
+				static_cast<short>(location.X / 256 + p->X),
+				static_cast<short>(location.Y / 256 + p->Y)
+			};
+			if (CellClass* pCell = MapClass::Instance->TryGetCellAt(cell))
+			{
+				if (IsCellBlockedForBuilding(pCell))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	// 以 start 为中心按环向外找最近的、整块地基都没有建筑/矿石/围墙的 anchor
+	bool FindBuildingFreeAnchor(const BuildingClass* pBuilding, const CellStruct& start, int maxRadius, CellStruct& outAnchor)
+	{
+		for (int r = 0; r <= maxRadius; ++r)
+		{
+			for (int dy = -r; dy <= r; ++dy)
+			{
+				for (int dx = -r; dx <= r; ++dx)
+				{
+					const int adx = dx < 0 ? -dx : dx;
+					const int ady = dy < 0 ? -dy : dy;
+					if ((adx > ady ? adx : ady) != r)
+					{
+						continue;
+					}
+					CellStruct cand
+					{
+						static_cast<short>(start.X + dx),
+						static_cast<short>(start.Y + dy)
+					};
+					if (IsAnchorFreeOfBuildings(pBuilding, cand))
+					{
+						outAnchor = cand;
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
 }
 
 void PlacementManager::FinalizeVirtualBuilding(BuildingClass* pBuilding)
@@ -482,6 +589,12 @@ bool PlacementManager::QueueBuildingPlacement(BuildingClass* pBuilding, const Co
 		};
 	item.Place = [pBuilding, location, facing, noBuildup, boomBuilding]()
 		{
+			// 等待期间地基上若出现了建筑，不引爆、不重叠：直接放弃这次放置
+			if (IsFoundationOccupiedByBuilding(pBuilding, location))
+			{
+				return false;
+			}
+
 			// 等待期间可能又出现建筑/单位，放置前再清一次
 			if (!ClearFoundation(pBuilding, location, nullptr, boomBuilding))
 			{
@@ -550,7 +663,17 @@ bool PlacementManager::PutBuilding(BuildingClass* pBuilding, const CoordStruct& 
 {
 	deferred = false;
 
-	const CellStruct anchor = pAnchor ? *pAnchor : GetBuildingAnchor(pBuilding, pCell->MapCoords);
+	CellStruct anchor = pAnchor ? *pAnchor : GetBuildingAnchor(pBuilding, pCell->MapCoords);
+	if (forceCreate && IsFoundationOccupiedByBuilding(pBuilding, CellClass::Cell2Coord(anchor, location.Z)))
+	{
+		// 目标地基上有建筑：不击杀、不重叠，按环向外找最近的空地（最多 25 格）
+		CellStruct shifted{};
+		if (!FindBuildingFreeAnchor(pBuilding, anchor, 25, shifted))
+		{
+			return false;
+		}
+		anchor = shifted;
+	}
 	CoordStruct xyz = CellClass::Cell2Coord(anchor, location.Z);
 	Debug::Log("[PlacementTrace] put type=%s click=%d,%d anchor=%d,%d xy=%d,%d,%d force=%d noBuildup=%d\n",
 		pBuilding->Type->ID, pCell->MapCoords.X, pCell->MapCoords.Y,
