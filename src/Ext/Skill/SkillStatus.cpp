@@ -794,10 +794,6 @@ void SkillStatus::ProcessNext()
 	{
 		return;
 	}
-	if (SkillUIManager::Instance.PlacementMode)
-	{
-		return;
-	}
 
 	QueuedCast& front = this->CastQueue.front();
 	if (front.Delay > 0)
@@ -875,14 +871,20 @@ void SkillStatus::ProcessNext()
 			SkillRuntime* nextRuntime = this->GetRuntime(queued.SkillId);
 			if (nextRuntime && nextRuntime->AutoCastEnabled)
 			{
+				nextRuntime->AutoCastTimer = 0;
 				admitted = true;
 			}
 			else
 			{
-				std::vector<TechnoClass*> casters{ this->pTechno };
-				SkillUIManager::RequestPlayerTargeting(
-					queued.SkillId, next->AllowGround ? 3 : 2, casters);
-				admitted = SkillUIManager::Instance.Targeting;
+				// Simulation pops deterministically on all peers; local UI opens
+				// targeting only as a view side-effect on the owning client.
+				admitted = true;
+				if (this->pTechno->IsOwnedByCurrentPlayer)
+				{
+					std::vector<TechnoClass*> casters{ this->pTechno };
+					SkillUIManager::RequestPlayerTargeting(
+						queued.SkillId, next->AllowGround ? 3 : 2, casters);
+				}
 			}
 		}
 		else if (queued.Kind != 0)
@@ -6047,30 +6049,18 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		}
 
 		this->Pending.RangeApproach = true;
-		bool issued = false;
-		this->Pending.IssuingCommand = true;
+		AbstractClass* moveDest = nullptr;
 		if (targetKind == 2)
 		{
-			ObjectClass* object = target.As_Object()
-				? abstract_cast<ObjectClass*>(target.As_Object()) : nullptr;
-			CommandLink::NativeForwardGuard nativeForwardGuard;
-			issued = object && this->pTechno->ClickedMission(
-				Mission::Attack, object, nullptr, nullptr);
+			moveDest = target.As_Object();
 		}
-		else
+		if (!moveDest)
 		{
-			CellClass* targetCell = MapClass::Instance->GetCellAt(cell);
-			ObjectClass* targetObject = target.As_Object()
-				? abstract_cast<ObjectClass*>(target.As_Object()) : nullptr;
-			CommandLink::NativeForwardGuard nativeForwardGuard;
-			issued = targetCell && this->pTechno->ClickedMission(
-				Mission::Attack, targetObject, targetCell, nullptr);
+			moveDest = MapClass::Instance->TryGetCellAt(cell);
 		}
-		this->Pending.IssuingCommand = false;
-		if (!issued)
+		if (!this->IssueSimMoveTo(moveDest))
 		{
 			this->CancelPendingCast();
-
 		}
 		return;
 	}
@@ -6546,7 +6536,6 @@ void SkillStatus::OnNewOrder()
 {
 	if (this->Pending.Active && !this->Pending.IssuingCommand)
 	{
-
 		this->CancelPendingCast();
 	}
 	for (auto& [skillId, prod] : this->Productions)
@@ -6554,9 +6543,55 @@ void SkillStatus::OnNewOrder()
 		if (prod.PendingPlace)
 		{
 			prod.PendingPlace = false;
-
+			prod.PendingPlaceCell = {};
 		}
 	}
+}
+
+void SkillStatus::OnOwnerChanged(HouseClass* oldOwner, HouseClass* newOwner)
+{
+	(void)oldOwner;
+	this->InvalidateWorkCache();
+	if (this->Pending.Active)
+	{
+		this->CancelPendingCast(true, false);
+	}
+	this->PendingReadyProduction = 0;
+	this->ClearRecordedClickPoint();
+	this->CastQueue.clear();
+	this->CastQueueCursors.clear();
+
+	if (!this->Productions.empty() || !this->ProductionQueues.empty())
+	{
+		for (const auto& [skillId, prod] : this->Productions)
+		{
+			(void)prod;
+			this->StopFactoryProduction(skillId);
+		}
+		this->Productions.clear();
+		this->ProductionQueues.clear();
+	}
+
+	const bool humanControlled = newOwner && newOwner->IsControlledByHuman();
+	this->AutoCastEnabledCount = 0;
+	for (auto& [skillId, runtime] : this->Runtimes)
+	{
+		const SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (data && data->AutoCastForAI && !data->AutoCast)
+		{
+			runtime.AutoCastEnabled = !humanControlled;
+			runtime.AutoCastTimer = 0;
+		}
+		if (runtime.AutoCastEnabled)
+		{
+			++this->AutoCastEnabledCount;
+		}
+	}
+
+	this->UpdateCostWatchers();
+	this->RefreshLimboTimerWatcher();
+	this->RefreshComponentActivity();
 }
 
 void SkillStatus::LockChannel()
@@ -6712,6 +6747,27 @@ bool SkillStatus::IsTooCloseForSkill(const SkillTypeData* data, const CellStruct
 	return this->IsTooCloseFrom(targetCell, minRange, origin);
 }
 
+bool SkillStatus::IssueSimMoveTo(AbstractClass* destination)
+{
+	if (!this->pTechno || !destination)
+	{
+		return false;
+	}
+	FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
+	if (!foot)
+	{
+		return false;
+	}
+	this->Pending.IssuingCommand = true;
+	this->pTechno->SetFocus(nullptr);
+	foot->ClearSomeVector();
+	this->pTechno->SetTarget(nullptr);
+	this->pTechno->SetDestination(destination, true);
+	this->pTechno->QueueMission(Mission::Move, false);
+	this->Pending.IssuingCommand = false;
+	return true;
+}
+
 void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 {
 	(void)range;
@@ -6720,13 +6776,9 @@ void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 		return;
 	}
 
-	CellClass* pTargetCell = MapClass::Instance->GetCellAt(targetCell);
-	if (pTargetCell)
+	if (CellClass* pTargetCell = MapClass::Instance->TryGetCellAt(targetCell))
 	{
-		this->Pending.IssuingCommand = true;
-		CommandLink::NativeForwardGuard nativeForwardGuard;
-		this->pTechno->ClickedMission(Mission::Move, nullptr, pTargetCell, nullptr);
-		this->Pending.IssuingCommand = false;
+		this->IssueSimMoveTo(pTargetCell);
 	}
 }
 bool SkillStatus::IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
@@ -7520,13 +7572,9 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRa
 
 	this->Pending.MoveCell = bestCell;
 	this->Pending.Retreating = true;
-	CellClass* pTargetCell = MapClass::Instance->GetCellAt(bestCell);
-	if (pTargetCell)
+	if (CellClass* pTargetCell = MapClass::Instance->TryGetCellAt(bestCell))
 	{
-		this->Pending.IssuingCommand = true;
-		CommandLink::NativeForwardGuard nativeForwardGuard;
-		this->pTechno->ClickedMission(Mission::Move, nullptr, pTargetCell, nullptr);
-		this->Pending.IssuingCommand = false;
+		this->IssueSimMoveTo(pTargetCell);
 	}
 
 }
@@ -7625,6 +7673,18 @@ void SkillStatus::ProcessPendingCast()
 	{
 		if (!this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
 		{
+			FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
+			if (foot && !foot->Destination
+				&& (foot->CurrentMission == Mission::Stop || foot->CurrentMission == Mission::Guard))
+			{
+				AbstractClass* moveDest = this->Pending.Kind == 2
+					? this->Pending.Target.As_Object() : nullptr;
+				if (!moveDest)
+				{
+					moveDest = MapClass::Instance->TryGetCellAt(this->Pending.Cell);
+				}
+				this->IssueSimMoveTo(moveDest);
+			}
 			return;
 		}
 

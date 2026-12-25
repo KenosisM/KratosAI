@@ -1,5 +1,6 @@
 #include <GameClasses.h>
 #include <DisplayClass.h>
+#include <EventClass.h>
 #include <MouseClass.h>
 #include <Helpers/Macro.h>
 #include <map>
@@ -46,10 +47,14 @@ namespace
 		const bool result = original->second(unit, newOwner, announce);
 		if (result && unit->Owner != oldOwner)
 		{
+			if (SkillStatus* status = SkillStatus::From(unit))
+			{
+				status->OnOwnerChanged(oldOwner, unit->Owner);
+			}
 			SkillUIManager::NotifyHouseInventoryChanged(oldOwner);
 			SkillUIManager::NotifyHouseInventoryChanged(unit->Owner);
 			SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType::UnitOwnerChanged,
-			unit, oldOwner, unit->Owner);
+				unit, oldOwner, unit->Owner);
 		}
 		return result;
 	}
@@ -321,9 +326,40 @@ DEFINE_HOOK(0x4AAD30, DisplayClass_MouseRightRelease_SkillUI, 0xA)
 
 	return 0;
 }
-DEFINE_HOOK(0x6FFBE0, TechnoClass_ClickedMission_CancelSkill, 0x6)
+// EventClass::Execute (0x4C6CB0, prologue `sub esp, 370h` = 6 bytes).
+// Cancel pending / channeling skills deterministically on ALL peers when a
+// synchronized player mission or unit control event executes, instead of
+// mutating simulation state locally inside TechnoClass::ClickedMission.
+DEFINE_HOOK(0x4C6CB0, EventClass_Execute_CancelPendingSkill, 0x6)
 {
-	TechnoClass* techno = R->ECX<TechnoClass*>();
+	GET(EventClass*, pEvent, ECX);
+	if (!pEvent)
+	{
+		return 0;
+	}
+
+	TechnoClass* techno = nullptr;
+	switch (pEvent->Type)
+	{
+	case EventType::MEGAMISSION:
+		if (pEvent->Data.MegaMission.IsPlanningEvent)
+		{
+			return 0;
+		}
+		techno = pEvent->Data.MegaMission.Whom.As_Techno();
+		break;
+	case EventType::MEGAMISSION_F:
+		techno = pEvent->Data.MegaMission.Whom.As_Techno();
+		break;
+	case EventType::IDLE:
+	case EventType::SCATTER:
+	case EventType::DEPLOY:
+		techno = pEvent->Data.Target.Whom.As_Techno();
+		break;
+	default:
+		return 0;
+	}
+
 	if (SkillStatus* status = SkillStatus::From(techno))
 	{
 		status->OnNewOrder();

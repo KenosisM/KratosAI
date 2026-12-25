@@ -274,6 +274,7 @@ public:
 	void ApplyStageTarget(const SkillTypeData* data, const SkillStageData& stage,
 		uint8_t targetKind, TargetClass target, CellStruct cell);
 	void OnNewOrder();
+	void OnOwnerChanged(HouseClass* oldOwner, HouseClass* newOwner);
 	void LockChannel();
 	struct ProductionRuntime;
 	void StartProduction(uint64_t skillId);
@@ -782,6 +783,7 @@ private:
 	bool IsTooCloseFrom(const CellStruct& targetCell, int minRange,
 		const CoordStruct& origin);
 	bool ResolveRecordedPointCoords(CoordStruct& out) const;
+	bool IssueSimMoveTo(AbstractClass* destination);
 	void MoveToRange(const CellStruct& targetCell, int range);
 	void MoveAwayFromTarget(const CellStruct& targetCell, int minRange);
 	bool StartEngineApproach(AbstractClass* target);

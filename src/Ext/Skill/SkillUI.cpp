@@ -7488,15 +7488,6 @@ void SkillUIManager::EndPlacement()
 
 void SkillUIManager::CancelTargeting()
 {
-	for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
-	{
-		SkillStatus* status = SkillStatus::From(unit);
-		if (status)
-		{
-			status->ClearRecordedClickPoint();
-		}
-	}
-
 	this->ResetTargetingState();
 }
 
