@@ -68,14 +68,7 @@ DEFINE_HOOK_AGAIN(0x518F82, InfantryClass_GetCurrentFrame_SkillAction, 0x6)
 DEFINE_HOOK(0x518F29, InfantryClass_GetCurrentFrame_SkillAction, 0x5)
 {
 	GET(InfantryClass*, pInf, EBP);
-	int custom = -1;
-	if (TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pInf))
-	{
-		if (SkillStatus* status = ext->GetScript<SkillStatus>())
-		{
-			custom = status->GetInfantryActionFrame(pInf);
-		}
-	}
+	const int custom = SkillStatus::TryGetInfantryActionFrame(pInf);
 
 	if (custom >= 0)
 	{

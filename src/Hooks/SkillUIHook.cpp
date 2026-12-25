@@ -264,14 +264,9 @@ DEFINE_HOOK(0x4AAD30, DisplayClass_MouseRightRelease_SkillUI, 0xA)
 DEFINE_HOOK(0x6FFBE0, TechnoClass_ClickedMission_CancelSkill, 0x6)
 {
 	TechnoClass* techno = R->ECX<TechnoClass*>();
-	if (techno)
+	if (SkillStatus* status = SkillStatus::From(techno))
 	{
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(techno);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
-		{
-			status->OnNewOrder();
-		}
+		status->OnNewOrder();
 	}
 	return 0;
 }

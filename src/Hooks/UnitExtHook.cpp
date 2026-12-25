@@ -86,6 +86,47 @@ DEFINE_HOOK(0x6F3B5C, UnitClassClass_GetFLH_UnbindTurret, 0x6)
 	return turretMitrix;
 }
 
+DEFINE_HOOK(0x6F3BB9, TechnoClass_GetFLH_BodyMatrix3D, 0x7)
+{
+	GET(TechnoClass*, pTechno, EBX);
+	TechnoStatus* status = nullptr;
+	if (pTechno && TryGetStatus<TechnoExt, TechnoStatus>(pTechno, status) && status->HasBody3DAttitude())
+	{
+		LEA_STACK(Matrix3D*, pMtx, 0x48);
+		status->ApplyBody3DToDrawMatrix(*pMtx);
+	}
+	return 0;
+}
+
+DEFINE_HOOK(0x6F3C7E, TechnoClass_GetFLH_TurretMatrix3D, 0xA)
+{
+	GET(TechnoClass*, pTechno, EBX);
+	TechnoStatus* status = nullptr;
+	if (pTechno && TryGetStatus<TechnoExt, TechnoStatus>(pTechno, status))
+	{
+		if (pTechno->HasTurret() && status->IsFLHOnBody(status->FLHIndex))
+			return 0;
+		if (status->HasTurret3DAttitude() || status->HasBody3DAttitude())
+		{
+			LEA_STACK(Matrix3D*, pMtx, 0x48);
+			status->ApplyTurret3DToDrawMatrix(*pMtx, false);
+		}
+	}
+	return 0;
+}
+
+DEFINE_HOOK(0x6F3DD5, TechnoClass_TurretCoord_BodyMatrix3D, 0x7)
+{
+	GET(TechnoClass*, pTechno, EBX);
+	TechnoStatus* status = nullptr;
+	if (pTechno && TryGetStatus<TechnoExt, TechnoStatus>(pTechno, status) && status->HasBody3DAttitude())
+	{
+		LEA_STACK(Matrix3D*, pMtx, 0x3C);
+		status->ApplyBody3DToDrawMatrix(*pMtx);
+	}
+	return 0;
+}
+
 DEFINE_HOOK(0x6F3D2F, UnitClassClass_GetFLH_OnTarget, 0x5)
 {
 	GET(TechnoClass*, pTechno, EBX);
@@ -548,15 +589,10 @@ DEFINE_HOOK(0x73C7AC, UnitClass_DrawSHP_SkillBodyFrame, 0x6)
 	GET(UnitClass*, pUnit, EBP);
 	GET(int, frame, EBX);
 
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pUnit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	if (status)
+	const int custom = SkillStatus::TryGetSHPBodyFrame(pUnit);
+	if (custom >= 0)
 	{
-		const int custom = status->GetSHPBodyFrame(pUnit);
-		if (custom >= 0)
-		{
-			frame = custom;
-		}
+		frame = custom;
 	}
 
 	R->EBX(frame);

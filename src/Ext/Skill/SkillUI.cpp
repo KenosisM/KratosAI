@@ -702,8 +702,7 @@ static bool RetargetPendingCasters(const SkillTypeData* data,
 	std::vector<SkillStatus*> pending{};
 	for (TechnoClass* unit : pool)
 	{
-		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(unit);
 		if (status && status->HasPendingCast())
 		{
 			pending.push_back(status);
@@ -748,9 +747,8 @@ static TechnoClass* ChooseCasterFromPool(const SkillTypeData* skill,
 		{
 			continue;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status)
+		SkillStatus* status = SkillStatus::From(unit);
+		if (!status || (!status->Pending.Active && status->CastQueue.empty()))
 		{
 			continue;
 		}
@@ -794,8 +792,7 @@ static TechnoClass* ChooseQueuedCaster(const SkillTypeData* skill,
 	int bestLoad = INT_MAX;
 	for (TechnoClass* unit : pool)
 	{
-		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(unit);
 		if (!status || !status->CanEnqueueCast(skill))
 		{
 			continue;
@@ -976,8 +973,7 @@ void SkillUIManager::RefreshCostWatchers(const std::vector<TechnoClass*>& units)
 {
 	for (TechnoClass* unit : units)
 	{
-		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(unit);
 		if (status)
 		{
 			status->UpdateCostWatchers();
@@ -1345,8 +1341,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId,
 		}
 		return;
 	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	SkillStatus* status = SkillStatus::From(unit);
 	if (!status)
 	{
 		return;
@@ -1538,7 +1533,7 @@ static SkillAggregate BuildButtonAggregate(
 void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId,
 	bool markDirty)
 {
-	if (!unit || !skillId)
+	if (!markDirty || !unit || !skillId)
 	{
 		return;
 	}
@@ -1546,12 +1541,7 @@ void SkillUIManager::SyncRuntimeContribution(TechnoClass* unit, uint64_t skillId
 	for (auto& [groupId, group] : this->Groups)
 	{
 		(void)groupId;
-		auto member = group.Members.find(key);
-		if (member == group.Members.end())
-		{
-			continue;
-		}
-		if (markDirty)
+		if (group.Members.find(key) != group.Members.end())
 		{
 			group.Dirty = true;
 		}
@@ -1690,13 +1680,6 @@ void SkillButton::RefreshAvailability(const std::vector<TechnoClass*>& units)
 		return;
 	}
 
-	std::vector<UnitKey> oldKeys{};
-	oldKeys.reserve(runtime->Contributions.size());
-	for (const auto& [key, contribution] : runtime->Contributions)
-	{
-		(void)contribution;
-		oldKeys.push_back(key);
-	}
 	runtime->Contributions.clear();
 
 	if (this->Button->Action == CommandAction::CastSkill
@@ -1709,8 +1692,7 @@ void SkillButton::RefreshAvailability(const std::vector<TechnoClass*>& units)
 			{
 				continue;
 			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillStatus* status = SkillStatus::From(unit);
 			SkillRuntime* skillRuntime = status ? status->GetRuntime(this->Button->SkillId) : nullptr;
 			if (skillRuntime)
 			{
@@ -1724,28 +1706,6 @@ void SkillButton::RefreshAvailability(const std::vector<TechnoClass*>& units)
 	this->CastDisabled = !runtime->Aggregate.CanCast
 		|| !runtime->Aggregate.OwnerCanCast;
 	runtime->Dirty = false;
-
-	for (const UnitKey& key : oldKeys)
-	{
-		if (runtime->Contributions.find(key) == runtime->Contributions.end())
-		{
-			TechnoClass* resolved = key.Resolve();
-			if (resolved && !this->HasOtherButtonContribution(resolved))
-			{
-				SkillUIManager::Instance.SyncRuntimeContribution(resolved,
-					this->Button->SkillId, false);
-			}
-		}
-	}
-	for (const auto& [key, contribution] : runtime->Contributions)
-	{
-		(void)contribution;
-		if (TechnoClass* resolved = key.Resolve())
-		{
-			SkillUIManager::Instance.SyncRuntimeContribution(resolved,
-				this->Button->SkillId, false);
-		}
-	}
 }
 
 SkillClockState SkillButton::ComputeClock(
@@ -2656,8 +2616,7 @@ void SkillUIManager::RefreshTargetingCounters()
 	}
 	for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
 	{
-		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(unit);
 		if (status)
 		{
 			this->RepeatRemaining += status->GetReadyNextCount(this->TargetingSkill);
@@ -2796,6 +2755,7 @@ void SkillUIManager::RemoveUnit(TechnoClass* unit)
 			});
 	if (!tracked)
 	{
+		this->UnitCreationOrder.erase(removalKey);
 		return;
 	}
 
@@ -3476,8 +3436,7 @@ static bool UnitOwnsCommandSet(TechnoClass* unit, const CommandSetData* set)
 			}
 		}
 	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	SkillStatus* status = SkillStatus::From(unit);
 	if (status)
 	{
 		for (const std::string& id : status->GetGrantedCommandSets())
@@ -3514,8 +3473,7 @@ static bool UnitHasRevealSet(TechnoClass* unit)
 			}
 		}
 	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	SkillStatus* status = SkillStatus::From(unit);
 	if (status)
 	{
 		for (const std::string& id : status->GetGrantedCommandSets())
@@ -3575,8 +3533,7 @@ static bool SetHasVisibleContribution(TechnoClass* unit, CommandSetData* set)
 	{
 		return false;
 	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	SkillStatus* status = SkillStatus::From(unit);
 	if (!status)
 	{
 		return false;
@@ -4097,8 +4054,7 @@ void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
 		group.Focus = key;
 	}
 
-	TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	SkillStatus* status = SkillStatus::From(unit);
 	if (status)
 	{
 		for (const auto& [skillId, runtime] : status->GetRuntimes())
@@ -4303,8 +4259,7 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 		{
 			continue;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* unitStatus = SkillStatus::From(unit);
 		if (unitStatus
 			&& std::find(ownerStatuses.begin(), ownerStatuses.end(), unitStatus) == ownerStatuses.end())
 		{
@@ -4700,8 +4655,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 				{
 					continue;
 				}
-				TechnoExt::ExtData* unitExt = TechnoExt::ExtMap.Find(unit);
-				SkillStatus* unitStatus = unitExt ? unitExt->GetScript<SkillStatus>() : nullptr;
+				SkillStatus* unitStatus = SkillStatus::From(unit);
 				if (unitStatus && unitStatus->HasSkill(entry.Data->SkillId))
 				{
 					buttonUnits.push_back(unit);
@@ -5475,9 +5429,8 @@ bool SkillUIManager::CollectGroupsForUnits(
 				any = true;
 			}
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status)
+		SkillStatus* status = SkillStatus::From(unit);
+		if (!status || (!status->Pending.Active && status->CastQueue.empty()))
 		{
 			continue;
 		}
@@ -6258,8 +6211,7 @@ bool SkillUIManager::UnitUsesAttachConditions(TechnoClass* unit) const
 	{
 		return false;
 	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	SkillStatus* status = SkillStatus::From(unit);
 	if (status)
 	{
 		for (const auto& [skillId, runtime] : status->GetRuntimes())
@@ -6290,8 +6242,7 @@ bool SkillUIManager::UnitUsesAttachConditions(TechnoClass* unit) const
 
 bool SkillUIManager::UnitUsesVeterancyConditions(TechnoClass* unit) const
 {
-	TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	SkillStatus* status = SkillStatus::From(unit);
 	if (!status)
 	{
 		return false;
@@ -6623,12 +6574,7 @@ void SkillUIManager::Update()
 		}
 		TechnoClass* representative = !this->TargetingPool.empty()
 			? this->TargetingPool.front().Resolve() : this->ActivePanelFocus();
-		SkillStatus* status = nullptr;
-		if (TechnoExt::ExtData* ext = representative
-			? TechnoExt::ExtMap.Find(representative) : nullptr)
-		{
-			status = ext->GetScript<SkillStatus>();
-		}
+		SkillStatus* status = SkillStatus::From(representative);
 		if (!haveCell)
 		{
 			cursor = ResolveCursor(skill ? skill->CursorNoCast : "NoMove",
@@ -6681,8 +6627,7 @@ void SkillUIManager::Update()
 
 			TechnoClass* caster = !this->TargetingPool.empty()
 				? this->TargetingPool.front().Resolve() : this->ActivePanelFocus();
-			TechnoExt::ExtData* casterExt = caster ? TechnoExt::ExtMap.Find(caster) : nullptr;
-			SkillStatus* casterStatus = casterExt ? casterExt->GetScript<SkillStatus>() : nullptr;
+			SkillStatus* casterStatus = SkillStatus::From(caster);
 
 			if (TechnoClass* hoverTechno = abstract_cast<TechnoClass*>(hoverObject))
 			{
@@ -6721,9 +6666,7 @@ void SkillUIManager::Update()
 		}
 		TechnoClass* representative = !this->TargetingPool.empty()
 			? this->TargetingPool.front().Resolve() : this->ActivePanelFocus();
-		TechnoExt::ExtData* ext = representative
-			? TechnoExt::ExtMap.Find(representative) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(representative);
 		if (skill && status)
 		{
 			if (!status->PollDesignators(this->TargetingSkill, hoverCell))
@@ -6978,13 +6921,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			continue;
 		}
 
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		if (!ext)
-		{
-			continue;
-		}
-
-		SkillStatus* status = ext->GetScript<SkillStatus>();
+		SkillStatus* status = SkillStatus::From(unit);
 		const bool eligible = skill && skill->Queueable
 			? (status && status->CanEnqueueCast(skill))
 			: IsEligibleCaster(status, button->Button->SkillId);
@@ -7166,13 +7103,7 @@ void SkillUIManager::OnButtonRightClick(SkillButton* button)
 			return;
 		}
 
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		if (!ext)
-		{
-			return;
-		}
-
-		if (SkillStatus* status = ext->GetScript<SkillStatus>())
+		if (SkillStatus* status = SkillStatus::From(unit))
 		{
 			if (status->HasSkill(button->Button->SkillId))
 			{
@@ -7285,8 +7216,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 		{
 			continue;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* unitStatus = SkillStatus::From(unit);
 		if (IsEligibleCaster(unitStatus, skillId))
 		{
 			this->TargetingPool.push_back(UnitKey(unit));
@@ -7307,8 +7237,7 @@ void SkillUIManager::BeginTargeting(uint64_t skillId, uint8_t targetKind, bool s
 	{
 		for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
 		{
-			TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillStatus* unitStatus = SkillStatus::From(unit);
 			if (unitStatus)
 			{
 				this->RepeatRemaining += unitStatus->GetReadyNextCount(skillId);
@@ -7359,8 +7288,7 @@ void SkillUIManager::BeginPlacement(uint64_t skillId, TechnoClass* exclude,
 		{
 			continue;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* unitStatus = SkillStatus::From(unit);
 		if (IsEligibleCaster(unitStatus, skillId, true))
 		{
 			this->TargetingPool.push_back(UnitKey(unit));
@@ -7425,8 +7353,7 @@ void SkillUIManager::CancelTargeting()
 {
 	for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
 	{
-		TechnoExt::ExtData* ext = unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(unit);
 		if (status)
 		{
 			status->ClearRecordedClickPoint();
@@ -7865,10 +7792,7 @@ void SkillUIManager::ProcessTargetingInput()
 			bool spawnTargetValid = false;
 			for (TechnoClass* unit : casters)
 			{
-				TechnoExt::ExtData* ext =
-					unit ? TechnoExt::ExtMap.Find(unit) : nullptr;
-				SkillStatus* status =
-					ext ? ext->GetScript<SkillStatus>() : nullptr;
+				SkillStatus* status = SkillStatus::From(unit);
 				if (status && status->CanSpawnAt(data, cell, true))
 				{
 					spawnTargetValid = true;
@@ -8353,8 +8277,7 @@ void SkillUIManager::DrawPlacementPreview()
 			{
 				return;
 			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(representative);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillStatus* status = SkillStatus::From(representative);
 			if (originMode == SkillPreviewOrigin::Record)
 			{
 				if (!status || !status->GetRecordedPointCoords(originWorld))
@@ -8634,9 +8557,8 @@ void SkillUIManager::DrawCastQueueLines()
 			continue;
 		}
 		visited.push_back(unit);
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (!status)
+		SkillStatus* status = SkillStatus::From(unit);
+		if (!status || (!status->Pending.Active && status->CastQueue.empty()))
 		{
 			continue;
 		}

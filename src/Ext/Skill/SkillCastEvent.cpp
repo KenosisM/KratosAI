@@ -86,15 +86,9 @@ namespace SkillCastEvent
 			{
 				continue;
 			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(caster);
-			if (!ext)
-			{
-				continue;
-			}
-			SkillStatus* status = ext->GetScript<SkillStatus>();
+			SkillStatus* status = SkillStatus::From(caster);
 			if (!status)
 			{
-
 				continue;
 			}
 			if (data->Queue)
@@ -233,12 +227,7 @@ namespace SkillCommandEvent
 			{
 				continue;
 			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(caster);
-			if (!ext)
-			{
-				continue;
-			}
-			ApplyCommand(ext->GetScript<SkillStatus>(), data);
+			ApplyCommand(SkillStatus::From(caster), data);
 		}
 	}
 }

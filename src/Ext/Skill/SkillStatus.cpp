@@ -213,6 +213,82 @@ void SkillStatus::EnsureAmmoInitialized()
 	this->pTechno->Ammo = initial;
 }
 
+#include <unordered_map>
+#include <unordered_set>
+
+namespace
+{
+	std::unordered_map<const TechnoClass*, SkillStatus*> g_SkillStatusByTechno{};
+	std::unordered_map<const TechnoClass*, SkillStatus*> g_ActiveActionStatus{};
+
+	bool TechnoHasTypeCommandSets(const TechnoClass* unit)
+	{
+		if (!unit || !unit->GetTechnoType())
+		{
+			return false;
+		}
+		TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
+		return typeData && !typeData->CommandSets.empty();
+	}
+}
+
+SkillStatus* SkillStatus::From(const TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return nullptr;
+	}
+	const auto it = g_SkillStatusByTechno.find(unit);
+	return it != g_SkillStatusByTechno.end() ? it->second : nullptr;
+}
+
+int SkillStatus::TryGetSHPBodyFrame(TechnoClass* unit)
+{
+	if (!unit || g_ActiveActionStatus.empty())
+	{
+		return -1;
+	}
+	const auto it = g_ActiveActionStatus.find(unit);
+	return it != g_ActiveActionStatus.end() ? it->second->GetSHPBodyFrame(unit) : -1;
+}
+
+int SkillStatus::TryGetInfantryActionFrame(InfantryClass* infantry)
+{
+	if (!infantry || g_ActiveActionStatus.empty())
+	{
+		return -1;
+	}
+	const auto it = g_ActiveActionStatus.find(infantry);
+	return it != g_ActiveActionStatus.end() ? it->second->GetInfantryActionFrame(infantry) : -1;
+}
+
+bool SkillStatus::IsUiRelevantUnit() const
+{
+	return !this->Runtimes.empty()
+		|| !this->GrantedCommandSets.empty()
+		|| TechnoHasTypeCommandSets(const_cast<SkillStatus*>(this)->pTechno);
+}
+
+void SkillStatus::RefreshComponentActivity()
+{
+	const bool active = !this->Runtimes.empty()
+		|| !this->GrantedCommandSets.empty()
+		|| !this->FactoryDoors.empty()
+		|| !this->FactoryPendingSpawns.empty()
+		|| !this->FactoryRuntimes.empty()
+		|| this->ActionActive
+		|| this->ActionOneShot;
+	if (active)
+	{
+		this->Activate();
+	}
+	else
+	{
+		this->Deactivate();
+	}
+}
+
 void SkillStatus::Awake()
 {
 	this->InvalidateWorkCache();
@@ -222,15 +298,23 @@ void SkillStatus::Awake()
 		counterSubscribed = true;
 		CounterChange::Subscribe(&SkillStatus::OnCounterChanged);
 	}
+	if (this->pTechno)
+	{
+		g_SkillStatusByTechno[this->pTechno] = this;
+		SkillUIManager::IndexLiveUnit(this->pTechno);
+	}
 	this->EnsureAmmoInitialized();
 	this->LastLimbo = this->pTechno ? this->pTechno->InLimbo : false;
-	SkillUIManager::RegisterGlobalUnit(this->pTechno);
+	RebuildRuntimes();
+	if (this->pTechno && this->IsUiRelevantUnit())
+	{
+		SkillUIManager::RegisterGlobalUnit(this->pTechno);
+	}
 	if (this->pTechno && this->pTechno->Owner)
 	{
 		SkillUIManager::NotifyHouseInventoryChanged(this->pTechno->Owner);
 	}
-
-	RebuildRuntimes();
+	this->RefreshComponentActivity();
 }
 
 void SkillStatus::ProcessRuntimeRemaining(bool advanceAutoCastTimers)
@@ -305,24 +389,31 @@ void SkillStatus::RefreshLimboTimerWatcher()
 	{
 		return;
 	}
-	bool hasTimer = false;
-	for (const auto& [skillId, runtime] : this->Runtimes)
+	bool wantWatch = false;
+	if (this->pTechno->InLimbo)
 	{
-		const SkillTypeData* data = runtime.Data
-			? runtime.Data : SkillTypeRegistry::Get(skillId);
-		if (RuntimeHasTimerWork(runtime, data))
+		for (const auto& [skillId, runtime] : this->Runtimes)
 		{
-			hasTimer = true;
-			break;
+			const SkillTypeData* data = runtime.Data
+				? runtime.Data : SkillTypeRegistry::Get(skillId);
+			if (RuntimeHasTimerWork(runtime, data))
+			{
+				wantWatch = true;
+				break;
+			}
 		}
 	}
-	if (hasTimer)
+	if (wantWatch != this->IsLimboWatched)
 	{
-		SkillUiReport::LimboTimerWatchers.insert(this->pTechno->UniqueID);
-	}
-	else
-	{
-		SkillUiReport::LimboTimerWatchers.erase(this->pTechno->UniqueID);
+		this->IsLimboWatched = wantWatch;
+		if (wantWatch)
+		{
+			SkillUiReport::LimboTimerWatchers.insert(this->pTechno->UniqueID);
+		}
+		else
+		{
+			SkillUiReport::LimboTimerWatchers.erase(this->pTechno->UniqueID);
+		}
 	}
 }
 
@@ -370,7 +461,7 @@ bool SkillStatus::ScanPendingWork() const
 	}
 	for (const auto& [queueName, queue] : this->ProductionQueues)
 	{
-		if (!queue.empty())
+		if (!queue.empty() && !this->IsProductionQueueHeld(queueName))
 		{
 			return true;
 		}
@@ -380,6 +471,15 @@ bool SkillStatus::ScanPendingWork() const
 
 void SkillStatus::OnUnInit()
 {
+	if (this->_extData && this->pTechno)
+	{
+		g_ActiveActionStatus.erase(this->pTechno);
+		auto it = g_SkillStatusByTechno.find(this->pTechno);
+		if (it != g_SkillStatusByTechno.end() && it->second == this)
+		{
+			g_SkillStatusByTechno.erase(it);
+		}
+	}
 	// Object removal is owned by SkillUIManager::OnObjectUnInit, the single
 	// object-lifecycle entry. RemoveUnit is idempotent for late notifications.
 	TechnoScript::OnUnInit();
@@ -446,9 +546,7 @@ void SkillStatus::OnUpdate()
 
 	if (!this->HasPendingWork())
 	{
-		if (this->pTechno
-			&& SkillUiReport::LimboTimerWatchers.find(this->pTechno->UniqueID)
-				!= SkillUiReport::LimboTimerWatchers.end())
+		if (this->IsLimboWatched)
 		{
 			this->RefreshLimboTimerWatcher();
 		}
@@ -502,6 +600,11 @@ SkillRuntime SkillStatus::MakeRuntime(const SkillTypeData* data, int order) cons
 		&& !techno->Owner->IsControlledByHuman();
 	runtime.AutoCastEnabled = aiAutoCast
 		|| (data->AutoCast && data->AutoCastDefaultEnabled);
+	if (runtime.AutoCastEnabled && techno && data->AutoCastInterval > 1)
+	{
+		runtime.AutoCastTimer = static_cast<int>(
+			techno->UniqueID % static_cast<DWORD>(data->AutoCastInterval));
+	}
 	if (data->MaxCharges > 0)
 	{
 		runtime.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
@@ -929,6 +1032,10 @@ void SkillStatus::ProcessAutoCast()
 		{
 			return;
 		}
+		if (bestTarget && distance >= bestDistance)
+		{
+			return;
+		}
 		if (autoCastMarks)
 		{
 			marksBuffer.clear();
@@ -1006,24 +1113,35 @@ void SkillStatus::OnPut(CoordStruct* pCoords, DirType faceDir)
 {
 	if (this->pTechno)
 	{
+		const bool wasLimbo = this->LastLimbo;
 		this->LastLimbo = false;
-		SkillUIManager::RegisterGlobalUnit(this->pTechno);
-		SkillUIManager::EnqueueSkillUiEvent(
-			SkillUiEventType::UnitLimboChanged, this->pTechno,
-			nullptr, nullptr, 0, 0);
+		this->RefreshLimboTimerWatcher();
+		SkillUIManager::IndexLiveUnit(this->pTechno);
+		if (this->IsUiRelevantUnit())
+		{
+			SkillUIManager::RegisterGlobalUnit(this->pTechno);
+			SkillUIManager::EnqueueSkillUiEvent(
+				SkillUiEventType::UnitLimboChanged, this->pTechno,
+				nullptr, nullptr, wasLimbo ? 1 : 0, 0);
+		}
 	}
 	TechnoScript::OnPut(pCoords, faceDir);
 }
 
 void SkillStatus::OnRemove()
 {
-	SkillUiReport::MoneyWatchers.erase(this->pTechno->UniqueID);
 	if (this->pTechno)
 	{
+		SkillUiReport::MoneyWatchers.erase(this->pTechno->UniqueID);
+		const bool wasLimbo = this->LastLimbo;
 		this->LastLimbo = true;
-		SkillUIManager::EnqueueSkillUiEvent(
-			SkillUiEventType::UnitLimboChanged, this->pTechno,
-			nullptr, nullptr, 0, 1);
+		this->RefreshLimboTimerWatcher();
+		if (this->IsUiRelevantUnit())
+		{
+			SkillUIManager::EnqueueSkillUiEvent(
+				SkillUiEventType::UnitLimboChanged, this->pTechno,
+				nullptr, nullptr, wasLimbo ? 1 : 0, 1);
+		}
 	}
 	TechnoScript::OnRemove();
 }
@@ -1180,10 +1298,18 @@ void SkillStatus::Clean()
 {
 	// Clean runs from ComponentPool::Acquire before _extData is attached.
 	// pTechno is a property that dereferences _extData, so it must be guarded.
-	if (this->_extData)
+	if (this->_extData && this->pTechno)
 	{
 		SkillUiReport::LimboTimerWatchers.erase(this->pTechno->UniqueID);
+		g_ActiveActionStatus.erase(this->pTechno);
+		auto it = g_SkillStatusByTechno.find(this->pTechno);
+		if (it != g_SkillStatusByTechno.end() && it->second == this)
+		{
+			g_SkillStatusByTechno.erase(it);
+		}
 	}
+	this->IsLimboWatched = false;
+	this->Activate();
 	this->InvalidateWorkCache();
 	TechnoScript::Clean();
 	this->CancelPendingCast(false);
@@ -1280,11 +1406,20 @@ void SkillStatus::RebuildRuntimes()
 	}
 	this->UpdateCostWatchers();
 	this->RefreshLimboTimerWatcher();
+	this->RefreshComponentActivity();
 }
 
 void SkillStatus::RebindAfterLoad()
 {
 	this->InvalidateWorkCache();
+	if (this->pTechno)
+	{
+		g_SkillStatusByTechno[this->pTechno] = this;
+		if (this->ActionActive)
+		{
+			g_ActiveActionStatus[this->pTechno] = this;
+		}
+	}
 	this->RuntimesInitialized = !this->Runtimes.empty();
 	this->AutoCastEnabledCount = 0;
 	for (auto& [skillId, runtime] : this->Runtimes)
@@ -1297,6 +1432,7 @@ void SkillStatus::RebindAfterLoad()
 	}
 	this->UpdateCostWatchers();
 	this->RefreshLimboTimerWatcher();
+	this->RefreshComponentActivity();
 }
 
 SkillProductionState SkillStatus::GetProductionState(uint64_t skillId) const
@@ -2453,6 +2589,7 @@ void SkillStatus::TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId,
 	}
 	this->FactoryDoors[factoryId] = runtime;
 	this->InvalidateWorkCache();
+	this->RefreshComponentActivity();
 	if (hadExisting)
 	{
 		StopFactoryDoorAnims(oldRuntime);
@@ -2465,8 +2602,6 @@ void SkillStatus::TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId,
 		}
 	}
 	MarkFactoryDirty(factory);
-	Debug::Log("[FactoryDoor] trigger skill=%llu factory=%p time=%d\n",
-		static_cast<unsigned long long>(skillId), factory, runtime.Duration);
 }
 
 void SkillStatus::UpdateFactoryDoors()
@@ -2832,8 +2967,7 @@ void SkillStatus::OnCounterChanged(TechnoClass* unit, const std::string& mark,
 	{
 		return;
 	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+	SkillStatus* status = SkillStatus::From(unit);
 	if (status)
 	{
 		status->RefreshCostAffordability(true, true, false, false, mark, -1, "counter");
@@ -2848,28 +2982,33 @@ void SkillStatus::OnLogicUpdate(EventSystem* sender, Event e, void* args)
 	{
 		return;
 	}
-	if (SkillUiReport::LimboTimerWatchers.empty() || !TechnoClass::Array)
+	if (SkillUiReport::LimboTimerWatchers.empty())
 	{
 		return;
 	}
-	for (int i = 0; i < TechnoClass::Array->Count; ++i)
+	std::vector<DWORD> watchedIds(
+		SkillUiReport::LimboTimerWatchers.begin(),
+		SkillUiReport::LimboTimerWatchers.end());
+	for (DWORD id : watchedIds)
 	{
-		TechnoClass* unit = TechnoClass::Array->Items[i];
+		TechnoClass* unit = SkillUIManager::FindUnitById(id);
 		if (!unit || !unit->InLimbo)
 		{
+			SkillUiReport::LimboTimerWatchers.erase(id);
+			if (SkillStatus* status = SkillStatus::From(unit))
+			{
+				status->IsLimboWatched = false;
+			}
 			continue;
 		}
-		if (SkillUiReport::LimboTimerWatchers.find(unit->UniqueID)
-			== SkillUiReport::LimboTimerWatchers.end())
-		{
-			continue;
-		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
+		if (SkillStatus* status = SkillStatus::From(unit))
 		{
 			status->ProcessRuntimeRemaining();
 			status->RefreshLimboTimerWatcher();
+		}
+		else
+		{
+			SkillUiReport::LimboTimerWatchers.erase(id);
 		}
 	}
 }
@@ -2878,6 +3017,8 @@ void SkillStatus::ClearReportCaches()
 {
 	SkillUiReport::MoneyWatchers.clear();
 	SkillUiReport::LimboTimerWatchers.clear();
+	g_SkillStatusByTechno.clear();
+	g_ActiveActionStatus.clear();
 }
 
 void SkillStatus::OnObjectRemoved(TechnoClass* unit)
@@ -2892,6 +3033,8 @@ void SkillStatus::OnObjectRemoved(TechnoClass* unit)
 	}
 	SkillUiReport::MoneyWatchers.erase(unit->UniqueID);
 	SkillUiReport::LimboTimerWatchers.erase(unit->UniqueID);
+	g_ActiveActionStatus.erase(unit);
+	g_SkillStatusByTechno.erase(unit);
 }
 
 void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)
@@ -2900,9 +3043,8 @@ void SkillStatus::OnHealthChanged(TechnoClass* unit, int oldValue, int newValue)
 	{
 		return;
 	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	if (status)
+	SkillStatus* status = SkillStatus::From(unit);
+	if (status && status->Reported)
 	{
 		status->RefreshCostAffordability(true, false, true, false, std::string(), -1, "health");
 	}
@@ -2914,9 +3056,8 @@ void SkillStatus::OnAmmoChanged(TechnoClass* unit, int oldValue, int newValue)
 	{
 		return;
 	}
-	TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-	SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-	if (status)
+	SkillStatus* status = SkillStatus::From(unit);
+	if (status && status->Reported)
 	{
 		status->LastKnownAmmo = newValue;
 		status->RefreshCostAffordability(true, false, false, true, std::string(), -1, "ammo");
@@ -2993,6 +3134,11 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 		{
 			++this->AutoCastEnabledCount;
 		}
+		this->RefreshComponentActivity();
+		if (this->pTechno)
+		{
+			SkillUIManager::RegisterGlobalUnit(this->pTechno);
+		}
 		this->ReportUiChange(data->Id, SkillUiChangeKind::SkillGrant,
 			0, 1, "grant-skill", true);
 	}
@@ -3012,6 +3158,11 @@ bool SkillStatus::GrantCommandSet(const std::string& commandSet)
 		== this->GrantedCommandSets.end())
 	{
 		this->GrantedCommandSets.push_back(commandSet);
+		this->RefreshComponentActivity();
+		if (this->pTechno)
+		{
+			SkillUIManager::RegisterGlobalUnit(this->pTechno);
+		}
 		this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 			0, 1, "grant-command-set", true);
 		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
@@ -3028,6 +3179,7 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 		return false;
 	}
 	this->GrantedCommandSets.erase(it);
+	this->RefreshComponentActivity();
 	this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 		1, 0, "revoke-command-set", true);
 	SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
@@ -3066,6 +3218,7 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 	}
 	this->UpdateCostWatchers();
 	this->RefreshLimboTimerWatcher();
+	this->RefreshComponentActivity();
 	return existed;
 }
 
@@ -3085,6 +3238,11 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 	if (runtime.AutoCastEnabled)
 	{
 		++this->AutoCastEnabledCount;
+	}
+	this->RefreshComponentActivity();
+	if (this->pTechno)
+	{
+		SkillUIManager::RegisterGlobalUnit(this->pTechno);
 	}
 	this->ReportUiChange(skillId, SkillUiChangeKind::SkillGrant,
 		0, 1, "restore-skill", true);
@@ -5978,13 +6136,22 @@ void SkillStatus::LockChannel()
 
 	if (FootClass* foot = abstract_cast<FootClass*>(this->pTechno))
 	{
-		foot->StopMoving();
+		if (foot->Destination || (foot->Locomotor && foot->Locomotor->Is_Moving()))
+		{
+			foot->StopMoving();
+		}
 	}
 
-	this->Pending.IssuingCommand = true;
-	this->pTechno->Guard();
-	this->Pending.IssuingCommand = false;
-	this->pTechno->SetTarget(nullptr);
+	if (this->pTechno->CurrentMission != Mission::Guard)
+	{
+		this->Pending.IssuingCommand = true;
+		this->pTechno->Guard();
+		this->Pending.IssuingCommand = false;
+	}
+	if (this->pTechno->Target)
+	{
+		this->pTechno->SetTarget(nullptr);
+	}
 
 	CoordStruct targetPos = CellClass::Cell2Coord(this->Pending.Cell);
 	if (ObjectClass* obj = this->Pending.Target.As_Object())
@@ -6217,6 +6384,8 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 		}
 		this->ActionSHP = true;
 		this->ActionActive = true;
+		g_ActiveActionStatus[this->pTechno] = this;
+		this->RefreshComponentActivity();
 		this->ActionLoop = action.Loop;
 		this->ActionElapsed = 0;
 		this->ActionStartFrame = action.StartFrame;
@@ -6239,6 +6408,8 @@ void SkillStatus::StartActionAnim(const SkillActionAnimData& action, bool shpOnl
 
 			this->ActionSHP = false;
 			this->ActionActive = true;
+			g_ActiveActionStatus[this->pTechno] = this;
+			this->RefreshComponentActivity();
 			this->ActionOneShot = false;
 			this->ActionLoop = action.Loop;
 			this->ActionStartFrame = startFrame;
@@ -6592,8 +6763,7 @@ namespace
 		{
 			return false;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(command.Executor);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+		SkillStatus* status = SkillStatus::From(command.Executor);
 		if (!status)
 		{
 			return false;
@@ -6736,6 +6906,10 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 }
 void SkillStatus::StopActionAnim()
 {
+	if (this->_extData && this->pTechno)
+	{
+		g_ActiveActionStatus.erase(this->pTechno);
+	}
 	this->ActionLoop = false;
 	this->ActionOneShot = false;
 	this->ActionOneShotTimer = 0;
@@ -6750,7 +6924,7 @@ int SkillStatus::GetSHPBodyFrame(TechnoClass* unit) const
 		return -1;
 	}
 
-	UnitTypeClass* type = dynamic_cast<UnitTypeClass*>(unit->GetTechnoType());
+	UnitTypeClass* type = abstract_cast<UnitTypeClass*>(unit->GetTechnoType());
 	const int facings = this->ActionFacings > 0
 		? this->ActionFacings
 		: (type && type->Facings > 0 ? type->Facings : 8);

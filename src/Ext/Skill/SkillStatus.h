@@ -199,8 +199,13 @@ public:
 	virtual void OnRemove() override;
 
 	static void PlayFailFeedback(const SkillTypeData* data);
+	static SkillStatus* From(const TechnoClass* unit);
+	static int TryGetSHPBodyFrame(TechnoClass* unit);
+	static int TryGetInfantryActionFrame(InfantryClass* infantry);
 	bool HasSkill(uint64_t skillId) const;
 	bool HasAnySkill() const;
+	bool IsUiRelevantUnit() const;
+	void RefreshComponentActivity();
 	void ReportUiChange(uint64_t skillId, SkillUiChangeKind kind, int oldValue, int newValue, const char* source, bool structural = false);
 	void CheckCostReports(int availableMoney = -1);
 	void UpdateCostWatchers();
@@ -593,6 +598,7 @@ public:
 	mutable bool WorkCache = false;
 	int AutoCastEnabledCount = 0;
 	bool LastLimbo = false;
+	bool IsLimboWatched = false;
 	bool InfantryFacingLocked = false;
 	int InfantryLockedFacingRaw = 0;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
