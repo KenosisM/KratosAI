@@ -21,6 +21,8 @@ namespace OriginalSidebar
 		CommandButtonData* Data = nullptr;
 		SkillButton* Button = nullptr;
 		int TabIndex = 0;
+		mutable uint64_t LastInfoHash = 0;
+		mutable bool HasLastInfoHash = false;
 	};
 
 	struct TabState

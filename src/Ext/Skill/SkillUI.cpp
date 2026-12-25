@@ -234,26 +234,32 @@ namespace
 		std::vector<CoordStruct> Offsets{};
 	};
 
-	RangeCircleGeometryCache g_RangeCircleGeometry{};
+	std::array<RangeCircleGeometryCache, 4> g_RangeCircleGeometry{};
+	size_t g_RangeCircleGeometryNext = 0;
 
 	const std::vector<CoordStruct>& GetRangeCircleOffsets(int radius)
 	{
-		if (g_RangeCircleGeometry.Radius != radius
-			|| g_RangeCircleGeometry.Offsets.empty())
+		for (const auto& entry : g_RangeCircleGeometry)
 		{
-			g_RangeCircleGeometry.Radius = radius;
-			g_RangeCircleGeometry.Offsets.clear();
-			g_RangeCircleGeometry.Offsets.reserve(97);
-			const double twoPi = 2.0 * 3.14159265358979323846;
-			for (int i = 0; i <= 96; ++i)
+			if (entry.Radius == radius && !entry.Offsets.empty())
 			{
-				const double angle = twoPi * static_cast<double>(i) / 96;
-				g_RangeCircleGeometry.Offsets.push_back(CoordStruct{
-					static_cast<int>(std::cos(angle) * radius),
-					static_cast<int>(std::sin(angle) * radius), 0 });
+				return entry.Offsets;
 			}
 		}
-		return g_RangeCircleGeometry.Offsets;
+		RangeCircleGeometryCache& slot = g_RangeCircleGeometry[g_RangeCircleGeometryNext];
+		g_RangeCircleGeometryNext = (g_RangeCircleGeometryNext + 1) % g_RangeCircleGeometry.size();
+		slot.Radius = radius;
+		slot.Offsets.clear();
+		slot.Offsets.reserve(97);
+		const double twoPi = 2.0 * 3.14159265358979323846;
+		for (int i = 0; i <= 96; ++i)
+		{
+			const double angle = twoPi * static_cast<double>(i) / 96;
+			slot.Offsets.push_back(CoordStruct{
+				static_cast<int>(std::cos(angle) * radius),
+				static_cast<int>(std::sin(angle) * radius), 0 });
+		}
+		return slot.Offsets;
 	}
 
 	bool ClipOverlayLine(Point2D& start, Point2D& end, const RectangleStruct& rect)
@@ -2528,7 +2534,10 @@ namespace
 bool SkillBar::Draw(bool forced)
 {
 	(void)forced;
-	if (this->SidebarSurface)
+	// GScreenClass::Input sets LogicalSurface (DSurface::Temp) to HiddenSurface
+	// and calls Draw_Me(false) before TacticalMap overwrites CompositeSurface.
+	// Only draw during the actual GScreenClass::Render pass.
+	if (this->SidebarSurface || DSurface::Temp.get() != DSurface::Composite.get())
 	{
 		return false;
 	}
@@ -2669,6 +2678,7 @@ void SkillUIManager::InitClear()
 	ClearPanelPaletteCache();
 	ClearLiveUnitIndex();
 	g_RangeCircleGeometry = {};
+	g_RangeCircleGeometryNext = 0;
 	this->RetiredUnits.clear();
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
@@ -3932,6 +3942,7 @@ void SkillUIManager::UpdateUnitAnchoredPanels()
 	{
 		if (!panel.Set || panel.Global
 			|| panel.Set->Anchor != CommandAnchor::Unit
+			|| panel.Presentation != SkillPanelPresentation::Screen
 			|| !panel.Bar)
 		{
 			continue;
@@ -3947,8 +3958,21 @@ void SkillUIManager::UpdateUnitAnchoredPanels()
 		{
 			continue;
 		}
+		if (!panel.LayoutDirty
+			&& panel.LastAnchorScreen.X == screen.X
+			&& panel.LastAnchorScreen.Y == screen.Y
+			&& panel.LastAnchorView.X == view.X
+			&& panel.LastAnchorView.Y == view.Y
+			&& panel.LastAnchorView.Width == view.Width
+			&& panel.LastAnchorView.Height == view.Height)
+		{
+			continue;
+		}
+		panel.LastAnchorScreen = screen;
+		panel.LastAnchorView = view;
 		LayoutPanel(panel, screen.X + panel.Set->X,
 			screen.Y + panel.Set->Y, 0);
+		panel.LayoutDirty = false;
 
 		bool haveBounds = false;
 		int minX = 0;
@@ -4840,6 +4864,7 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 	(void)countOverride;
 	panel.LayoutX = x;
 	panel.LayoutY = y;
+	panel.LastAnchorScreen = { INT_MIN, INT_MIN };
 	if (!panel.Bar)
 	{
 		return;
@@ -6564,7 +6589,6 @@ void SkillUIManager::ApplySelectionFromEngine(const SkillUiEvent* payload)
 void SkillUIManager::Update()
 {
 	InvalidateFrameResolvedClick();
-	OriginalSidebar::ProcessPendingClick();
 #ifdef _DEBUG
 	++SkillPerf::UIRenderTicks;
 #endif
@@ -6575,13 +6599,6 @@ void SkillUIManager::Update()
 		this->EnsureGlobalCarrierIndex();
 	}
 	const bool globalRefresh = fullGlobalRefresh || !this->DirtyGlobalGroups.empty();
-	static bool lastShiftDown = false;
-	const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-	if (shiftDown != lastShiftDown)
-	{
-
-		lastShiftDown = shiftDown;
-	}
 
 	if (this->IsTargeting() && this->TargetingPool.empty())
 	{
@@ -6595,7 +6612,7 @@ void SkillUIManager::Update()
 			skill ? skill->CursorInRange : "Attack", MouseCursorType::Attack);
 		bool haveCell = false;
 		CellStruct cell{};
-		if (WWMouseClass* mouse = WWMouseClass::Instance)
+		if (WWMouseClass::Instance)
 		{
 			if (CellClass* targetCell =
 				MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
@@ -6624,19 +6641,6 @@ void SkillUIManager::Update()
 				MouseCursorType::AttackOutOfRange);
 		}
 
-		if (haveCell && skill)
-		{
-			const std::string& buildingType = ResolveProductionBuildingType(skill);
-			BuildingTypeClass* type = BuildingTypeClass::Find(buildingType.c_str());
-			HouseClass* owner = HouseClass::CurrentPlayer;
-			const bool canPlace = type && owner && type->CanCreateHere(cell, owner);
-			static bool lastCanPlace = true;
-			if (canPlace != lastCanPlace)
-			{
-
-				lastCanPlace = canPlace;
-			}
-		}
 		if (haveCell && skill && status
 			&& !status->PollDesignators(this->PlacementSkill, cell))
 		{
@@ -7500,18 +7504,6 @@ void SkillUIManager::ProcessTargetingInput()
 		return;
 	}
 
-	TechnoClass* representative = !this->TargetingPool.empty()
-		? this->TargetingPool.front().Resolve() : this->ActivePanelFocus();
-	TechnoExt::ExtData* repExt = representative
-		? TechnoExt::ExtMap.Find(representative) : nullptr;
-	SkillStatus* repStatus = repExt ? repExt->GetScript<SkillStatus>() : nullptr;
-	if (repStatus)
-	{
-		const uint64_t skillId = this->PlacementMode
-			? this->PlacementSkill : this->TargetingSkill;
-		repStatus->PollDesignators(skillId, ResolveClickCellFromMouse());
-	}
-
 	if (this->PlacementMode)
 	{
 		if (IsGameplayKeyboardAllowed()
@@ -8248,9 +8240,9 @@ void SkillUIManager::DrawPlacementPreview()
 		return;
 	}
 	TechnoClass* placementCaster = nullptr;
-	for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
+	for (const UnitKey& key : this->TargetingPool)
 	{
-		if (unit)
+		if (TechnoClass* unit = key.Resolve())
 		{
 			placementCaster = unit;
 			break;
@@ -8344,9 +8336,9 @@ void SkillUIManager::DrawPlacementPreview()
 		if (originMode != SkillPreviewOrigin::Cursor)
 		{
 			TechnoClass* representative = nullptr;
-			for (TechnoClass* unit : ResolveUnitKeys(this->TargetingPool))
+			for (const UnitKey& key : this->TargetingPool)
 			{
-				if (unit)
+				if (TechnoClass* unit = key.Resolve())
 				{
 					representative = unit;
 					break;
@@ -8387,18 +8379,29 @@ void SkillUIManager::DrawPlacementPreview()
 		static const SHPStruct* animImage = nullptr;
 		static int animFrame = 0;
 		static int animTimer = 0;
+		static int lastAnimLogicFrame = -1;
+		const int currentLogicFrame = static_cast<int>(Unsorted::CurrentFrame.get());
 		if (animImage != previewImage)
 		{
 			animImage = previewImage;
 			animFrame = 0;
 			animTimer = 0;
+			lastAnimLogicFrame = currentLogicFrame;
 		}
 		const bool directional = hasDirection && facings > 1;
 		const int animCount = directional ? animLength : (high - low + 1);
-		if (++animTimer >= animRate)
+		if (currentLogicFrame != lastAnimLogicFrame)
 		{
-			animTimer = 0;
-			animFrame = (animFrame + 1) % std::max(1, animCount);
+			const int delta = currentLogicFrame > lastAnimLogicFrame
+				? (currentLogicFrame - lastAnimLogicFrame) : 1;
+			lastAnimLogicFrame = currentLogicFrame;
+			animTimer += delta;
+			if (animTimer >= animRate)
+			{
+				const int steps = animTimer / animRate;
+				animTimer %= animRate;
+				animFrame = (animFrame + steps) % std::max(1, animCount);
+			}
 		}
 		const int animStep = animFrame % std::max(1, animCount);
 
@@ -8702,34 +8705,52 @@ void SkillUIManager::DrawRangeCircles()
 	}
 
 	const SkillTypeData* skill = nullptr;
-	std::vector<TechnoClass*> units{};
+	SkillButton* hoveredButton = nullptr;
 	if (this->Targeting)
 	{
 		skill = SkillTypeRegistry::Get(this->TargetingSkill);
-		units = ResolveUnitKeys(this->TargetingPool);
 	}
-	else if (SkillButton* currentButton = this->GetCurrentButton())
+	else
 	{
-		if (!currentButton->Button
-			|| currentButton->Button->Action != CommandAction::CastSkill)
+		hoveredButton = this->GetCurrentButton();
+		if (!hoveredButton || !hoveredButton->Button
+			|| hoveredButton->Button->Action != CommandAction::CastSkill)
 		{
 			return;
 		}
-		skill = SkillTypeRegistry::Get(currentButton->Button->SkillId);
-		for (TechnoClass* unit : this->ButtonUnits(currentButton))
-		{
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (unitStatus && unitStatus->HasSkill(currentButton->Button->SkillId))
-			{
-				units.push_back(unit);
-			}
-		}
+		skill = SkillTypeRegistry::Get(hoveredButton->Button->SkillId);
 	}
 
 	if (!skill || skill->Type == SkillType::Self || skill->GlobalRange)
 	{
 		return;
+	}
+	const bool wantRangeCircle = skill->RangeCircle && skill->Range > 0;
+	const bool wantPreviewRange = this->Targeting && skill->PreviewRange > 0;
+	if (!wantRangeCircle && !wantPreviewRange)
+	{
+		return;
+	}
+
+	std::vector<TechnoClass*> units{};
+	if (wantRangeCircle)
+	{
+		if (this->Targeting)
+		{
+			units = ResolveUnitKeys(this->TargetingPool);
+		}
+		else if (hoveredButton)
+		{
+			for (TechnoClass* unit : this->ButtonUnits(hoveredButton))
+			{
+				TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
+				SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+				if (unitStatus && unitStatus->HasSkill(hoveredButton->Button->SkillId))
+				{
+					units.push_back(unit);
+				}
+			}
+		}
 	}
 
 	TacticalClass* tactical = TacticalClass::Instance;
@@ -9110,7 +9131,6 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 {
 	if (args == EventArgsLate)
 	{
-		InvalidateFrameResolvedClick();
 		try
 		{
 			SkillUIManager::Instance.DrawCastQueueLines();

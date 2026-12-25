@@ -14,6 +14,11 @@
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillUI.h>
 #include <Ext/Common/CommonStatus.h>
+#include <Ext/Helper/Scripts.h>
+#include <Ext/EffectType/AttachEffectScript.h>
+#include <Ext/EffectType/Effect/InfoEffect.h>
+#include <Extension/TechnoExt.h>
+#include <Unsorted.h>
 #include <Utilities/Debug.h>
 
 namespace OriginalSidebar
@@ -23,6 +28,12 @@ namespace OriginalSidebar
 	{
 		std::array<TabState, 4> Tabs{};
 		bool SidebarDirty = true;
+		int LastAnimatedCheckLogicFrame = -1;
+		uint64_t LastSyncedTooltipButtonId = 0;
+		Point2D LastSyncedTooltipMousePos{ -1, -1 };
+		int LastSyncedTooltipLogicFrame = -1;
+		std::wstring LastSyncedTooltipText{};
+		bool TooltipOwnedOnSidebar = false;
 
 		struct CameoGeometry
 		{
@@ -109,6 +120,7 @@ namespace OriginalSidebar
 	void MarkDirty()
 	{
 		SidebarDirty = true;
+		LastAnimatedCheckLogicFrame = -1;
 	}
 
 	bool TabOverrideActive(int tab)
@@ -407,6 +419,12 @@ namespace OriginalSidebar
 		HasPendingClick = false;
 		PendingTab = -1;
 		SidebarDirty = true;
+		LastAnimatedCheckLogicFrame = -1;
+		LastSyncedTooltipButtonId = 0;
+		LastSyncedTooltipMousePos = { -1, -1 };
+		LastSyncedTooltipLogicFrame = -1;
+		LastSyncedTooltipText.clear();
+		TooltipOwnedOnSidebar = false;
 	}
 
 	void Invalidate()
@@ -486,12 +504,67 @@ namespace OriginalSidebar
 		return Tabs;
 	}
 
+	namespace
+	{
+		uint64_t HashSlotInfoSnapshot(const SkillPanel& panel, const CommandButtonData& btnData)
+		{
+			TechnoClass* infoUnit = SkillUIManager::Instance.PanelRepresentative(panel.Group);
+			if (!infoUnit || !infoUnit->IsAlive || infoUnit->InLimbo)
+			{
+				infoUnit = nullptr;
+				auto groupIt = SkillUIManager::Instance.Groups.find(panel.Group);
+				if (groupIt != SkillUIManager::Instance.Groups.end())
+				{
+					for (const UnitKey& key : groupIt->second.MemberOrder)
+					{
+						TechnoClass* candidate = key.Resolve();
+						if (candidate && candidate->IsAlive && !candidate->InLimbo)
+						{
+							infoUnit = candidate;
+							break;
+						}
+					}
+				}
+			}
+			if (!infoUnit)
+			{
+				return 0x9E3779B97F4A7C15ULL;
+			}
+			AttachEffect* aem = GetAEManager<TechnoExt>(infoUnit);
+			const InfoEffect::Snapshot snap = InfoEffect::Resolve(aem, btnData.Info);
+			uint64_t h = 14695981039346656037ULL;
+			auto mix = [&](uint64_t v)
+			{
+				h ^= v;
+				h *= 1099511628211ULL;
+			};
+			mix(snap.HasCounter ? 1ULL : 0ULL);
+			mix(static_cast<uint64_t>(static_cast<int>(snap.Counter)));
+			mix(snap.HasStack ? 1ULL : 0ULL);
+			mix(static_cast<uint64_t>(snap.Stack));
+			mix(snap.HasInitDelay ? 1ULL : 0ULL);
+			mix(static_cast<uint64_t>(snap.InitDelay));
+			mix(snap.HasClock ? 1ULL : 0ULL);
+			mix(static_cast<uint64_t>(snap.ClockRemain));
+			mix(static_cast<uint64_t>(snap.ClockDuration));
+			return h;
+		}
+	}
+
 	bool TabHasAnimatedVisibleSlots(int activeTab)
 	{
 		if (activeTab < 0 || activeTab >= 4)
 		{
 			return false;
 		}
+		const int currentFrame = static_cast<int>(Unsorted::CurrentFrame.get());
+		if (currentFrame == LastAnimatedCheckLogicFrame)
+		{
+			return false;
+		}
+		LastAnimatedCheckLogicFrame = currentFrame;
+
+		bool anyChanged = false;
 		for (const Slot& slot : Tabs[activeTab].Slots)
 		{
 			SkillButton* button = slot.Button;
@@ -500,6 +573,19 @@ namespace OriginalSidebar
 				continue;
 			}
 			if (button->Button->Info.Enable)
+			{
+				if (SkillPanel* panel = SkillUIManager::Instance.FindPanelById(slot.PanelId))
+				{
+					const uint64_t hash = HashSlotInfoSnapshot(*panel, *button->Button);
+					if (!slot.HasLastInfoHash || slot.LastInfoHash != hash)
+					{
+						slot.HasLastInfoHash = true;
+						slot.LastInfoHash = hash;
+						anyChanged = true;
+					}
+				}
+			}
+			if (anyChanged)
 			{
 				return true;
 			}
@@ -516,7 +602,7 @@ namespace OriginalSidebar
 				return true;
 			}
 		}
-		return false;
+		return anyChanged;
 	}
 
 	void DrawActiveTab(int activeTab)
@@ -562,20 +648,63 @@ void OriginalSidebar::SyncSkillTooltip()
 	}
 	static ToolTip tip{};
 	SkillButton* current = SkillUIManager::Instance.GetCurrentButton();
-	if (!current || !current->Button)
+	if (!toolTip->IsActive || !current || !current->Button || !current->SidebarSurface)
 	{
 		if (toolTip->CurrentToolTip == &tip)
 		{
 			toolTip->CurrentToolTip = nullptr;
 		}
+		if (TooltipOwnedOnSidebar)
+		{
+			TooltipOwnedOnSidebar = false;
+			LastSyncedTooltipButtonId = 0;
+			LastSyncedTooltipText.clear();
+			RequestNativeSidebarBackgroundRedraw();
+		}
 		return;
 	}
+
+	Point2D mousePos{ -1, -1 };
+	if (WWMouseClass::Instance)
+	{
+		WWMouseClass::Instance->GetCoords(&mousePos);
+	}
+	const int logicFrame = static_cast<int>(Unsorted::CurrentFrame.get());
+	const bool buttonChanged = current->ButtonId != LastSyncedTooltipButtonId;
+	const bool mouseMoved = mousePos.X != LastSyncedTooltipMousePos.X
+		|| mousePos.Y != LastSyncedTooltipMousePos.Y;
+
+	bool textChanged = false;
+	if (buttonChanged || logicFrame != LastSyncedTooltipLogicFrame)
+	{
+		LastSyncedTooltipLogicFrame = logicFrame;
+		const wchar_t* rawText = current->GetTooltipText();
+		const wchar_t* safeText = rawText ? rawText : L"";
+		if (LastSyncedTooltipText != safeText)
+		{
+			LastSyncedTooltipText = safeText;
+			textChanged = true;
+		}
+	}
+
 	tip.GadgetID = 500;
 	tip.Bounds = { current->X, current->Y, current->Width, current->Height };
 	tip.Text = nullptr;
 	tip.field_18 = false;
 	toolTip->CurrentToolTip = &tip;
-	toolTip->Process();
+
+	if (!TooltipOwnedOnSidebar || buttonChanged || mouseMoved || textChanged)
+	{
+		const bool hadSidebarTip = TooltipOwnedOnSidebar;
+		TooltipOwnedOnSidebar = true;
+		LastSyncedTooltipButtonId = current->ButtonId;
+		LastSyncedTooltipMousePos = mousePos;
+		toolTip->Process();
+		if (hadSidebarTip)
+		{
+			RequestNativeSidebarBackgroundRedraw();
+		}
+	}
 }
 
 DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)

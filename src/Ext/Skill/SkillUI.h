@@ -424,6 +424,8 @@ struct SkillPanel
 	bool LayoutDirty = false;
 	int LayoutX = 0;
 	int LayoutY = 0;
+	Point2D LastAnchorScreen{ INT_MIN, INT_MIN };
+	RectangleStruct LastAnchorView{};
 	int VisibleStartRow = 0;
 	int VisibleStartColumn = 0;
 };
