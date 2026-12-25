@@ -576,7 +576,7 @@ public:
 	void DrawPlacementPreview();
 	void ProcessTargetingInput();
 	bool IsTargeting() const;
-	void RecordTargetingClick(const Point2D& tacticalPoint);
+	void RecordResolvedTargetingClick(const CellStruct& cell, ObjectClass* object);
 	void CancelActiveTargetingFromRightClick();
 	bool ConsumeSuppressClick();
 	bool ConsumeSuppressRightRelease();

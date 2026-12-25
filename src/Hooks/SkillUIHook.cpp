@@ -161,6 +161,31 @@ DEFINE_HOOK(0x4AE51E, DisplayClass_GetToolTip_SkillUI, 0x6)
 
 	return 0;
 }
+// ScrollClass::Message_Handler (0x6930A0) -> WM_LBUTTONDOWN branch, immediately
+// after Resolve_Point (0x692300) succeeded. Skipping to 0x693408 prevents
+// ScrollClass::IsMouseDown ([esi+0x555A]) from being set to 1, so the matching
+// WM_LBUTTONUP will NOT call DisplayClass::Mouse_Left_Release (Active_Click move)
+// after EndTargeting() / EndPlacement() resets Targeting on button press.
+DEFINE_HOOK(0x69317D, ScrollClass_WM_LButtonDown_SkillUI, 0x8)
+{
+	enum { BreakSwitch = 0x693408 };
+
+	if (SkillUIManager::Instance.IsMouseOver())
+	{
+		return BreakSwitch;
+	}
+
+	if (SkillUIManager::Instance.IsTargeting())
+	{
+		const CellStruct cell = R->Stack<CellStruct>(0x8);
+		ObjectClass* const object = R->Stack<ObjectClass*>(0x2C);
+		SkillUIManager::Instance.RecordResolvedTargetingClick(cell, object);
+		return BreakSwitch;
+	}
+
+	return 0;
+}
+
 DEFINE_HOOK(0x4AAE90, DisplayClass_MouseLeftUp_SkillUI, 0x8)
 {
 	enum { SkipHoverCursor = 0x4AB796 };
@@ -177,28 +202,6 @@ DEFINE_HOOK(0x4AAE90, DisplayClass_MouseLeftUp_SkillUI, 0x8)
 			mouse->UpdateCursor(MouseCursorType::Default, false);
 		}
 		return SkipHoverCursor;
-	}
-
-	return 0;
-}
-
-DEFINE_HOOK(0x4AC310, DisplayClass_MouseLeftPress_SkillUI, 0x6)
-{
-	enum { SkipTentativeBand = 0x4AC36E };
-
-	if (SkillUIManager::Instance.IsMouseOver())
-	{
-		return SkipTentativeBand;
-	}
-
-	if (SkillUIManager::Instance.IsTargeting())
-	{
-		GET_STACK(const Point2D*, pPoint, 0x4);
-		if (pPoint)
-		{
-			SkillUIManager::Instance.RecordTargetingClick(*pPoint);
-		}
-		return SkipTentativeBand;
 	}
 
 	return 0;

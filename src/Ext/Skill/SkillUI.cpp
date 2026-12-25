@@ -7337,25 +7337,15 @@ bool SkillUIManager::IsTargeting() const
 	return this->Targeting || this->PlacementMode;
 }
 
-void SkillUIManager::RecordTargetingClick(const Point2D& tacticalPoint)
+void SkillUIManager::RecordResolvedTargetingClick(const CellStruct& cell, ObjectClass* object)
 {
 	if (!this->IsTargeting() || this->TargetingWaitRelease || this->IsMouseOver())
 	{
 		return;
 	}
-	Point2D src = tacticalPoint;
-	CellStruct cell{};
-	CoordStruct coord{};
-	ObjectClass* object = nullptr;
-	BYTE fog = 0;
-	BYTE shroud = 0;
-	if (DisplayClass::Instance
-		&& DisplayClass::Instance->ProcessClickCoords(&src, &cell, &coord, &object, &fog, &shroud))
-	{
-		this->TargetClickCell = cell;
-		this->TargetClickObject = object ? TargetClass(object) : TargetClass();
-		this->TargetClickCellValid = true;
-	}
+	this->TargetClickCell = cell;
+	this->TargetClickObject = object ? TargetClass(object) : TargetClass();
+	this->TargetClickCellValid = true;
 }
 
 void SkillUIManager::CancelActiveTargetingFromRightClick()
@@ -7457,10 +7447,14 @@ void SkillUIManager::ProcessTargetingInput()
 			}
 			else if (WWMouseClass::Instance)
 			{
-				if (CellClass* targetCell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
+				const ResolvedClick& click = GetFrameResolvedClick();
+				if (click.FromEngine)
 				{
-					cell = targetCell->MapCoords;
-					haveCell = true;
+					if (CellClass* targetCell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
+					{
+						cell = targetCell->MapCoords;
+						haveCell = true;
+					}
 				}
 			}
 			if (haveCell)
@@ -7525,16 +7519,13 @@ void SkillUIManager::ProcessTargetingInput()
 				if (!shiftHeld && !placementSkill->Repeat)
 				{
 					this->EndPlacement();
-					this->SuppressNextClick = true;
 				}
 				else
 				{
 					this->TargetingWaitRelease = true;
-					this->SuppressNextClick = true;
 				}
 				return;
 			}
-			this->SuppressNextClick = true;
 			return;
 		}
 		leftWasDown = lmbDown;
@@ -7584,11 +7575,14 @@ void SkillUIManager::ProcessTargetingInput()
 		else if (WWMouseClass::Instance)
 		{
 			const ResolvedClick& click = GetFrameResolvedClick();
-			clickedObject = click.Object;
-			if (CellClass* targetCell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
+			if (click.FromEngine)
 			{
-				cell = targetCell->MapCoords;
-				haveCell = true;
+				clickedObject = click.Object;
+				if (CellClass* targetCell = MapClass::Instance->TryGetCellAt(ResolveClickCellFromMouse()))
+				{
+					cell = targetCell->MapCoords;
+					haveCell = true;
+				}
 			}
 		}
 		if (!haveCell)
@@ -7838,8 +7832,6 @@ void SkillUIManager::ProcessTargetingInput()
 		const bool fireOnce = data && data->FireOnce;
 		const bool repeatMode = !fireOnce && (shiftHeld || (data && data->Repeat));
 		this->TargetingRepeat = repeatMode;
-		// Repeat targeting must not swallow the next target click.
-		this->SuppressNextClick = !repeatMode;
 		if (fireOnce || !repeatMode)
 		{
 			// Valid click is final: ignore Shift/Repeat and close targeting.
