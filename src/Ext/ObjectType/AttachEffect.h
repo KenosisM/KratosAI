@@ -99,6 +99,16 @@ public:
 	VectorResult MarginVectorOffset();
 
 	/**
+	 *@brief 确保当前逻辑帧已完成到期 AE 清理、Next 衔接与初始自带 AE 挂载（帧内幂等）
+	 */
+	void EnsureLifecycleUpdatedThisFrame();
+
+	/**
+	 *@brief 检查宿主身上当前是否存在任一存活的 Vector AE（含正在衔接的 Next Vector、TimeStep 跳帧期与 DisabledFrames 期）
+	 */
+	bool HasLiveVectorAE();
+
+	/**
 	 *@brief 读取所有生效的免疫Buff
 	 *
 	 * @return ImmuneData
@@ -247,6 +257,7 @@ public:
 		_attachOnceFlag = false;
 
 		_attachStateEffectFlag = false;
+		_lastLifecycleFrame = -1;
 
 		_location = CoordStruct::Empty; // 当前位置
 		_lastLocation = CoordStruct::Empty; // 上一次位置
@@ -417,6 +428,7 @@ private:
 	 *
 	 */
 	bool _attachStateEffectFlag = false;
+	int _lastLifecycleFrame = -1;
 
 	CoordStruct _location = CoordStruct::Empty; // 当前位置
 	CoordStruct _lastLocation = CoordStruct::Empty; // 上一次位置

@@ -247,46 +247,108 @@ CrateBuffData AttachEffect::CountAttachStatusMultiplier()
 
 VectorResult AttachEffect::MarginVectorOffset()
 {
+	// 先确保本帧到期 AE 清理、Next= 挂载与出生自带 AE 挂载已完成，
+	// 消除 BulletStatus/TechnoStatus 先于 AttachEffect::OnUpdate 执行导致的出生首帧与 Next= 切换帧 1 帧真空
+	EnsureLifecycleUpdatedThisFrame();
+
 	VectorResult result;
 	if (_children.empty())
 	{
 		return result;
 	}
-	ForeachChild([&result](Component* c) {
-		auto temp = dynamic_cast<AttachEffectScript*>(c);
-		if (temp && temp->AEData.Vector.Enable && temp->RefreshAliveOnce() && !temp->IsPaused())
-		{
-			if (auto* ve = temp->GetComponent<VectorEffect>())
+
+	// 若某 VectorEffect 在 GetVectorResult 内部自失活且未产出 Active（例如 RemoveOnUnderground），
+	// 允许同帧立即推进 CheckDurationAndDisable 衔接其 Next= Vector（设 4 层上限防异常自环）
+	std::vector<Component*> visited;
+	for (int pass = 0; pass < 4; ++pass)
+	{
+		bool selfDeactivatedNeedChain = false;
+		ForeachChild([&](Component* c) {
+			if (std::find(visited.begin(), visited.end(), c) != visited.end())
+				return;
+			auto temp = dynamic_cast<AttachEffectScript*>(c);
+			if (temp && temp->AEData.Vector.Enable && temp->RefreshAliveOnce() && !temp->IsPaused())
 			{
-				VectorResult tempResult = ve->GetVectorResult();
-				result.MoveDisp.X += tempResult.MoveDisp.X;
-				result.MoveDisp.Y += tempResult.MoveDisp.Y;
-				result.MoveDisp.Z += tempResult.MoveDisp.Z;
-				result.CanPassBuilding |= tempResult.CanPassBuilding;
-				result.Freeze |= tempResult.Freeze;
-				result.Force |= tempResult.Force;
-				result.AllowFallingDestroy |= tempResult.AllowFallingDestroy;
-				result.AllowCrawl |= tempResult.AllowCrawl;
-				result.AllowRotateUnit |= tempResult.AllowRotateUnit;
-				result.SubjectToCliffs |= tempResult.SubjectToCliffs;
-				result.Active |= tempResult.Active;
-				result.ZeroVelocity |= tempResult.ZeroVelocity;
-				if (tempResult.AllowFallingDestroy)
+				visited.push_back(c);
+				if (auto* ve = temp->GetComponent<VectorEffect>())
 				{
-					if (!result.HasFallingDestroyHeight || tempResult.FallingDestroyHeight > result.FallingDestroyHeight)
+					VectorResult tempResult = ve->GetVectorResult();
+					result.MoveDisp.X += tempResult.MoveDisp.X;
+					result.MoveDisp.Y += tempResult.MoveDisp.Y;
+					result.MoveDisp.Z += tempResult.MoveDisp.Z;
+					result.CanPassBuilding |= tempResult.CanPassBuilding;
+					result.Freeze |= tempResult.Freeze;
+					result.Force |= tempResult.Force;
+					result.AllowFallingDestroy |= tempResult.AllowFallingDestroy;
+					result.AllowCrawl |= tempResult.AllowCrawl;
+					result.AllowRotateUnit |= tempResult.AllowRotateUnit;
+					result.SubjectToCliffs |= tempResult.SubjectToCliffs;
+					result.Active |= tempResult.Active;
+					result.ZeroVelocity |= tempResult.ZeroVelocity;
+					if (tempResult.AllowFallingDestroy)
 					{
-						result.FallingDestroyHeight = tempResult.FallingDestroyHeight;
-						result.HasFallingDestroyHeight = true;
+						if (!result.HasFallingDestroyHeight || tempResult.FallingDestroyHeight > result.FallingDestroyHeight)
+						{
+							result.FallingDestroyHeight = tempResult.FallingDestroyHeight;
+							result.HasFallingDestroyHeight = true;
+						}
+					}
+					if (tempResult.Freeze && !tempResult.FrozenPos.IsEmpty())
+					{
+						result.FrozenPos = tempResult.FrozenPos;
+					}
+					if (!ve->IsActive() && !tempResult.Active && !temp->AEData.Next.empty())
+					{
+						temp->AliveCached = false;
+						temp->_aliveCheckedFrame = -1;
+						selfDeactivatedNeedChain = true;
 					}
 				}
-				if (tempResult.Freeze && !tempResult.FrozenPos.IsEmpty())
+			}
+		});
+
+		if (!selfDeactivatedNeedChain || _ownerIsDead)
+			break;
+		CheckDurationAndDisable();
+	}
+	return result;
+}
+
+bool AttachEffect::HasLiveVectorAE()
+{
+	EnsureLifecycleUpdatedThisFrame();
+	if (_children.empty() || _ownerIsDead)
+		return false;
+
+	// 若同帧后序组件（如 Stack.RemoveEffects）刚对某 AE 调用了 TimeToDie()，在此补做一次衔接，确保 Next= Vector 不断档
+	bool hasPendingDeathWithNext = false;
+	ForeachChild([&](Component* c) {
+		if (auto* ae = dynamic_cast<AttachEffectScript*>(c))
+		{
+			if (ae->_aliveCheckedFrame == -1 && !ae->AEData.Next.empty())
+				hasPendingDeathWithNext = true;
+		}
+	});
+	if (hasPendingDeathWithNext)
+		CheckDurationAndDisable();
+
+	bool hasLive = false;
+	ForeachChild([&](Component* c) {
+		if (hasLive)
+			return;
+		if (auto* ae = dynamic_cast<AttachEffectScript*>(c))
+		{
+			if (ae->AEData.Vector.Enable && ae->RefreshAliveOnce() && !ae->IsPaused())
+			{
+				if (auto* ve = ae->GetComponent<VectorEffect>())
 				{
-					result.FrozenPos = tempResult.FrozenPos;
+					if (ve->IsActive())
+						hasLive = true;
 				}
 			}
 		}
 	});
-	return result;
+	return hasLive;
 }
 
 ImmuneData AttachEffect::GetImmuneData()
@@ -1590,8 +1652,13 @@ void AttachEffect::OnLogicUpdate(EventSystem* sender, Event e, void* args)
 		});
 }
 
-void AttachEffect::OnUpdate()
+void AttachEffect::EnsureLifecycleUpdatedThisFrame()
 {
+	const int frame = Unsorted::CurrentFrame;
+	if (_lastLifecycleFrame == frame)
+		return;
+	_lastLifecycleFrame = frame;
+
 	// 移除失效的AE，附加Next的AE
 	CheckDurationAndDisable();
 
@@ -1626,6 +1693,11 @@ void AttachEffect::OnUpdate()
 
 		this->_attachOnceFlag = true;
 	}
+}
+
+void AttachEffect::OnUpdate()
+{
+	EnsureLifecycleUpdatedThisFrame();
 }
 
 void AttachEffect::OnWarpUpdate()

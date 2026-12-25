@@ -187,13 +187,9 @@ public:
 	// 正在被Vector强制位移
 	bool VectorForced = false;
 
-	// 弹体是否仍被 Vector 接管（复用 OnUpdate_Vector 每帧 MarginVectorOffset 的现成结果）
-	// Force=yes 的 Vector 必置 VectorForced；Force=no 的 Vector 以实际位移/冻结为准。
-	// 供 BulletClass_AI_PreDetonation_Vector hook 判断是否跳过引爆流程。
-	bool HasActiveVector()
-	{
-		return _vectorResult.Active || VectorForced || !_vectorResult.MoveDisp.IsEmpty() || _vectorResult.Freeze;
-	}
+	// 弹体是否仍被 Vector 接管（复用 OnUpdate_Vector 每帧 MarginVectorOffset 的现成结果，并兜底检查存活 Vector AE / Next 衔接）
+	// 供 BulletClass_AI_PreDetonation_Vector 等判断弹体身上存在 Vector 时跳过任何返回/目标死亡/近炸引发的系统销毁。
+	bool HasActiveVector();
 
 	// Vector 接管 + SubjectToCliffs=no（默认）：接管期无视悬崖/撞地（免疫地下引爆）；
 	// SubjectToCliffs=yes 显式配置 → 受悬崖影响照常爆炸。Vector 结束判据变假后恢复原逻辑。

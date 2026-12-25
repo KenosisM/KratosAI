@@ -1483,10 +1483,16 @@ VectorResult VectorEffect::ComputeVectorResult()
 	if (!_started)
 		return result;
 
-	// DisabledFrames：不产生位移，不强制锁位（Force=false），允许引擎/其他 AE 正常移动，不计入运动帧数
+	// DisabledFrames：不产生位移，不强制锁位（Force=false），允许引擎/其他 AE 正常移动，不计入运动帧数；
+	// 抛射体宿主在此期间仍视为挂有活跃 Vector（Active=true, Force=false），避免因无目标安全高度/返回近炸而中途自爆
 	if (_disabledElapsed < Data->DisabledFrames)
 	{
 		_disabledElapsed++;
+		if (pBullet && !_isVirtualCenter)
+		{
+			result.Active = true;
+			result.SubjectToCliffs = Data->SubjectToCliffs;
+		}
 		return result;
 	}
 

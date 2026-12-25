@@ -227,11 +227,28 @@ void BulletStatus::OnPut(CoordStruct* pLocation, DirType dir)
 void BulletStatus::InitState_BlackHole() {};
 void BulletStatus::InitState_ECM() {};
 
+bool BulletStatus::HasActiveVector()
+{
+	if (_vectorResult.Active || VectorForced || !_vectorResult.MoveDisp.IsEmpty() || _vectorResult.Freeze)
+		return true;
+	if (AttachEffect* aem = AEManager())
+		return aem->HasLiveVectorAE();
+	return false;
+}
+
 void BulletStatus::OnUpdate()
 {
 
 	// 自毁
 	OnUpdate_DestroySelf();
+
+	// 先推进黑洞与 Vector（内部已幂等同步到期 AE 与 Next= 衔接），
+	// 确保本帧潜地免疫、近炸豁免及 0x467E53 保活均消费本帧最新 Vector 状态
+	if (!IsDeadOrInvisible(pBullet, this) && (!life.IsDetonate || life.DetonateTimer.InProgress()))
+	{
+		OnUpdate_BlackHole();
+		OnUpdate_Vector();
+	}
 
 	CoordStruct location = pBullet->GetCoords();
 	// 潜地
@@ -252,9 +269,9 @@ void BulletStatus::OnUpdate()
 			pBullet->TargetCoords = targetPos;
 			life.Detonate();
 		}
-		if (!life.IsDetonate && IsArcing() && pBullet->GetHeight() <= 8)
+		if (!life.IsDetonate && !HasActiveVector() && IsArcing() && pBullet->GetHeight() <= 8)
 		{
-			// Arcing 近炸
+			// Arcing 近炸（挂有 Vector 接管期间不触发近炸自爆）
 			CoordStruct tempSourcePos = location;
 			tempSourcePos.Z = 0;
 			CoordStruct tempTargetPos = pBullet->TargetCoords;
@@ -291,8 +308,6 @@ void BulletStatus::OnUpdate()
 	// 其他逻辑
 	if (!IsDeadOrInvisible(pBullet, this) || life.DetonateTimer.InProgress())
 	{
-		OnUpdate_BlackHole();
-		OnUpdate_Vector();
 		OnUpdate_Paintball();
 		OnUpdate_RecalculateStatus();
 		OnUpdate_SelfLaunchOrPumpAction();
