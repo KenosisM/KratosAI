@@ -1,5 +1,6 @@
 #include "TechnoExt.h"
 
+#include <Extension/BulletExt.h>
 #include <Ext/ObjectType/AttachEffect.h>
 #include <Ext/Skill/SkillStatus.h>
 #include <Ext/TechnoType/AircraftPut.h>
@@ -16,6 +17,15 @@ void TechnoExt::AddGlobalScripts(std::list<std::string>& globalScripts, ExtData*
 
 void TechnoExt::ClearAllArray(EventSystem* sender, Event e, void* args)
 {
+	if ((e <=> Events::LoadGameEvent) == 0 && args && args != EventArgsEmpty)
+	{
+		auto* loadArgs = static_cast<LoadGameEventArgs*>(args);
+		if (!loadArgs->IsStart() && !loadArgs->IsStartInStream())
+		{
+			return;
+		}
+	}
+
 	BaseUnitArray.clear();
 	BaseStandArray.clear();
 
@@ -23,6 +33,7 @@ void TechnoExt::ClearAllArray(EventSystem* sender, Event e, void* args)
 	ImmuneStandArray.clear();
 
 	VirtualUnitArray.clear();
+	BulletExt::TargetHasDecoyBullets.clear();
 
 	// HumanConnonPreOcc 与上面几个表同类：key 都是 TechnoClass*，读档后旧 sim 的
 	// 预占没有意义，且 key 全部悬垂。一起清。

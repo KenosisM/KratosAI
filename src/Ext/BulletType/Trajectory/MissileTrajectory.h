@@ -59,7 +59,10 @@ public:
 	virtual bool Load(ExStreamReader& stream, bool registerForChange)
 	{
 		Component::Load(stream, registerForChange);
-		return this->Serialize(stream);
+		bool res = this->Serialize(stream);
+		// TargetHasDecoyBullets 为全局非序列化表，读档后首帧需重新检测并登记在场诱饵导弹
+		this->_targetHasDecoyFlag = false;
+		return res;
 	}
 	virtual bool Save(ExStreamWriter& stream) const
 	{

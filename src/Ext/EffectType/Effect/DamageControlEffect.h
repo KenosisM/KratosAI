@@ -44,6 +44,7 @@ public:
 	}
 
 	virtual void OnStart() override;
+	virtual void End(CoordStruct location) override;
 
 	virtual void OnUpdate() override;
 
@@ -126,10 +127,10 @@ public:
 	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
 	{
 		EffectScript::Load(stream, registerForChange);
-
-		// 读档恢复出来的段不会走 OnStart，这里补登记一次
+		bool res = this->Serialize(stream);
+		// 必须在 Serialize 反序列化 _isElite/_count/_attachFrame 之后再登记到结算管线
 		RegisterToState();
-		return this->Serialize(stream);
+		return res;
 	}
 	virtual bool Save(ExStreamWriter& stream) const override
 	{

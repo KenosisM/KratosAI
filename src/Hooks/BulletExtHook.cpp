@@ -39,12 +39,15 @@ DEFINE_HOOK(0x4664BA, BulletClass_CTOR, 0x5)
 
 DEFINE_HOOK(0x4665E9, BulletClass_DTOR, 0xA)
 {
-	GET(BulletClass*, pItem, ECX);
+	GET(BulletClass*, pItem, ESI);
 	if (BulletExt::ExtData* ext = BulletExt::ExtMap.Find(pItem))
 	{
 		ext->SetExtStatus(nullptr);
-		ext->_GameObject->Foreach([](Component* c)
-			{if (auto cc = dynamic_cast<IBulletScript*>(c)) { cc->OnUnInit(); } });
+		if (GameObject* go = ext->GetGameObjectIfAwaked())
+		{
+			go->Foreach([](Component* c)
+				{if (auto cc = dynamic_cast<IBulletScript*>(c)) { cc->OnUnInit(); } });
+		}
 	}
 	BulletExt::ExtMap.Remove(pItem);
 

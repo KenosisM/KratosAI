@@ -7,36 +7,34 @@
 class CrawlingFLHData : public INIConfig
 {
 public:
-	CoordStruct PrimaryFireFLH = CoordStruct::Empty;
+	bool HasPrimaryCrawling = false;
+	bool HasElitePrimaryCrawling = false;
+	bool HasSecondaryCrawling = false;
+	bool HasEliteSecondaryCrawling = false;
+
 	CoordStruct PrimaryCrawlingFLH = CoordStruct::Empty;
-	CoordStruct ElitePrimaryFireFLH = CoordStruct::Empty;
 	CoordStruct ElitePrimaryCrawlingFLH = CoordStruct::Empty;
-	CoordStruct SecondaryFireFLH = CoordStruct::Empty;
 	CoordStruct SecondaryCrawlingFLH = CoordStruct::Empty;
-	CoordStruct EliteSecondaryFireFLH = CoordStruct::Empty;
 	CoordStruct EliteSecondaryCrawlingFLH = CoordStruct::Empty;
 
 	virtual void Read(INIBufferReader* reader) override
 	{
-		PrimaryFireFLH = reader->Get<CoordStruct>("PrimaryFireFLH", CoordStruct::Empty);
-		ElitePrimaryFireFLH = reader->Get<CoordStruct>("ElitePrimaryFireFLH", PrimaryFireFLH);
+		HasPrimaryCrawling = reader->TryGet("PrimaryCrawlingFLH", PrimaryCrawlingFLH);
+		HasElitePrimaryCrawling = reader->TryGet("ElitePrimaryCrawlingFLH", ElitePrimaryCrawlingFLH);
+		if (!HasElitePrimaryCrawling && HasPrimaryCrawling)
+		{
+			ElitePrimaryCrawlingFLH = PrimaryCrawlingFLH;
+			HasElitePrimaryCrawling = true;
+		}
 
-		CoordStruct primaryCrawlingDefalut = PrimaryFireFLH;
-		primaryCrawlingDefalut.Z = 20;
-		PrimaryCrawlingFLH = reader->Get<CoordStruct>("PrimaryCrawlingFLH", primaryCrawlingDefalut);
-		CoordStruct elitePrimaryCrawlingDefalut = ElitePrimaryFireFLH;
-		elitePrimaryCrawlingDefalut.Z = 20;
-		ElitePrimaryCrawlingFLH = reader->Get<CoordStruct>("ElitePrimaryCrawlingFLH", elitePrimaryCrawlingDefalut);
+		HasSecondaryCrawling = reader->TryGet("SecondaryCrawlingFLH", SecondaryCrawlingFLH);
+		HasEliteSecondaryCrawling = reader->TryGet("EliteSecondaryCrawlingFLH", EliteSecondaryCrawlingFLH);
+		if (!HasEliteSecondaryCrawling && HasSecondaryCrawling)
+		{
+			EliteSecondaryCrawlingFLH = SecondaryCrawlingFLH;
+			HasEliteSecondaryCrawling = true;
+		}
 
-		SecondaryFireFLH = reader->Get<CoordStruct>("SecondaryFireFLH", CoordStruct::Empty);
-		EliteSecondaryFireFLH = reader->Get<CoordStruct>("EliteSecondaryFireFLH", SecondaryFireFLH);
-
-		CoordStruct secondaryCrawlingDefalut = SecondaryFireFLH;
-		secondaryCrawlingDefalut.Z = 20;
-		SecondaryCrawlingFLH = reader->Get<CoordStruct>("SecondaryCrawlingFLH", secondaryCrawlingDefalut);
-		CoordStruct eliteSecondaryCrawlingDefalut = EliteSecondaryFireFLH;
-		eliteSecondaryCrawlingDefalut.Z = 20;
-		EliteSecondaryCrawlingFLH = reader->Get<CoordStruct>("EliteSecondaryFireFLH", eliteSecondaryCrawlingDefalut);
+		Enable = HasPrimaryCrawling || HasElitePrimaryCrawling || HasSecondaryCrawling || HasEliteSecondaryCrawling;
 	}
-
 };

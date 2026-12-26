@@ -96,19 +96,30 @@ BulletClass* DecoyMissile::RandomDecoy()
 	return pDecoy;
 }
 
-BulletClass* DecoyMissile::CloseEnoughDecoy(CoordStruct pos, double min)
+namespace
+{
+	inline long long DistSq64(const CoordStruct& a, const CoordStruct& b)
+	{
+		long long dx = static_cast<long long>(a.X) - static_cast<long long>(b.X);
+		long long dy = static_cast<long long>(a.Y) - static_cast<long long>(b.Y);
+		long long dz = static_cast<long long>(a.Z) - static_cast<long long>(b.Z);
+		return dx * dx + dy * dy + dz * dz;
+	}
+}
+
+BulletClass* DecoyMissile::CloseEnoughDecoy(CoordStruct pos, long long maxDistSq)
 {
 	BulletClass* pDecoy = nullptr;
-	double distance = min;
+	long long bestDistSq = maxDistSq;
 	for (auto it = _decoys.begin(); it != _decoys.end(); it++)
 	{
 		BulletClass* pBullet = *it;
 		if (!IsDeadOrInvisible(pBullet))
 		{
-			double x = pos.DistanceFrom(pBullet->GetCoords());
-			if (x < distance)
+			long long dSq = DistSq64(pos, pBullet->GetCoords());
+			if (dSq < bestDistSq || (pDecoy && dSq == bestDistSq && pBullet->UniqueID < pDecoy->UniqueID))
 			{
-				distance = x;
+				bestDistSq = dSq;
 				pDecoy = pBullet;
 			}
 		}
@@ -236,13 +247,14 @@ void DecoyMissile::OnUpdate()
 				}
 			}
 			// 将来袭导弹目标设定到最近的诱饵上
+			long long maxDecoyRangeSq = static_cast<long long>(range * 2) * static_cast<long long>(range * 2);
 			for (BulletClass* pTarget : BulletExt::TargetHasDecoyBullets)
 			{
 				if (!IsDeadOrInvisible(pTarget) && pTarget->Target == pTechno)
 				{
 					CoordStruct pos = pTarget->GetCoords();
-					BulletClass* pDecoy = CloseEnoughDecoy(pos, location.DistanceFrom(pos));
-					if (pDecoy && pDecoy->GetCoords().DistanceFrom(pos) <= range * 2)
+					BulletClass* pDecoy = CloseEnoughDecoy(pos, DistSq64(location, pos));
+					if (pDecoy && range >= 0 && DistSq64(pDecoy->GetCoords(), pos) <= maxDecoyRangeSq)
 					{
 						pTarget->SetTarget(pDecoy);
 					}
@@ -252,19 +264,22 @@ void DecoyMissile::OnUpdate()
 		else
 		{
 			// 检查到有一发朝向自己发射的导弹时，启动热诱弹发射
+			long long rangeSq = static_cast<long long>(range) * static_cast<long long>(range);
+			long long maxDecoyRangeSq = static_cast<long long>(range * 2) * static_cast<long long>(range * 2);
 			for (BulletClass* pTarget : BulletExt::TargetHasDecoyBullets)
 			{
 				if (!IsDeadOrInvisible(pTarget) && pTarget->Target == pTechno)
 				{
 					CoordStruct pos = pTarget->GetCoords();
+					long long distToOwnerSq = DistSq64(location, pos);
 					// 有一颗导弹进入感应范围，开始抛洒
-					if (!_fire && location.DistanceFrom(pos) <= range)
+					if (!_fire && range >= 0 && distToOwnerSq <= rangeSq)
 					{
 						_fire = true;
 					}
 					// 将来袭导弹目标设定到最近的诱饵上
-					BulletClass* pDecoy = CloseEnoughDecoy(pos, location.DistanceFrom(pos));
-					if (pDecoy && pDecoy->GetCoords().DistanceFrom(pos) <= range * 2)
+					BulletClass* pDecoy = CloseEnoughDecoy(pos, distToOwnerSq);
+					if (pDecoy && range >= 0 && DistSq64(pDecoy->GetCoords(), pos) <= maxDecoyRangeSq)
 					{
 						pTarget->SetTarget(pDecoy);
 					}

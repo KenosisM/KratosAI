@@ -97,6 +97,12 @@ public:
 		Start();
 	}
 
+	virtual void ExtChanged() override
+	{
+		EffectScript::ExtChanged();
+		_state = nullptr;
+	}
+
 	virtual void Clean() override
 	{
 		EffectScript::Clean();

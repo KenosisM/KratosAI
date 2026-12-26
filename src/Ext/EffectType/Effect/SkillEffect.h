@@ -14,6 +14,10 @@ public:
 
 	virtual void Clean() override;
 	virtual void OnStart() override;
+	virtual void End(CoordStruct location) override;
+	virtual void OnPause() override;
+	virtual void OnRecover() override;
+	virtual void ExtChanged() override;
 
 	template <typename T>
 	bool Serialize(T& stream)
@@ -26,7 +30,12 @@ public:
 	virtual bool Load(ExStreamReader& stream, bool registerForChange) override
 	{
 		EffectScript::Load(stream, registerForChange);
-		return this->Serialize(stream);
+		bool res = this->Serialize(stream);
+		if (this->_started && !this->_pause)
+		{
+			this->_grantedOwner = this->pObject;
+		}
+		return res;
 	}
 	virtual bool Save(ExStreamWriter& stream) const override
 	{
@@ -35,5 +44,9 @@ public:
 	}
 
 private:
+	void ApplyPersistentGrants();
+	void RevokePersistentGrants();
+
 	int _count = 0;
+	ObjectClass* _grantedOwner = nullptr;
 };

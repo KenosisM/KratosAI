@@ -29,7 +29,8 @@ public:
 
 	virtual void ExtChanged() override;
 
-	virtual void OnUpdate() override;
+	bool TryGetCrawlingFLH(int weaponIdx, CoordStruct& outFLH);
+	static bool TryGetInfantryCrawlingFLH(TechnoClass* pTechno, int weaponIdx, CoordStruct& outFLH);
 
 #pragma region save/load
 	template <typename T>

@@ -106,6 +106,7 @@ void TechnoStatus::Awake()
 
 void TechnoStatus::Destroy()
 {
+	OnRemove_Stand();
 	// Stand & Vector target watch
 	EventSystems::General.RemoveHandler(Events::ObjectUnInitEvent, this, &TechnoStatus::OnTechnoDelete);
 	_registeredObjectUnInit = false;

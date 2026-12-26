@@ -91,6 +91,11 @@ void Component::EnsureAwaked()
 
 void Component::EnsureDestroy()
 {
+	DestroyComponentTree(true);
+}
+
+void Component::DestroyComponentTree(bool releaseSelf)
+{
     // 不再检查IsDisabling()，允许从Disabling状态进入销毁流程
 #ifdef DEBUG_COMPONENT
 	static std::set<Component*> destroyingSet;
@@ -138,8 +143,11 @@ void Component::EnsureDestroy()
 		Debug::Log("Error: EXCEPTION in Destroy() for %s\n", thisName.c_str());
 	}
 
-	// 释放自己到对象池
-	FreeComponent();
+	if (releaseSelf)
+	{
+		// 释放自己到对象池
+		FreeComponent();
+	}
 
 #ifdef DEBUG_COMPONENT
     destroyingSet.erase(this);

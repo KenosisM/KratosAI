@@ -225,11 +225,13 @@ public:
 
 	void OnGScreenRender(EventSystem* sender, Event e, void* args);
 
-	/// <summary>
-	/// 逻辑帧晚阶段（EventArgsLate）回调：执行替身定位（含火车车厢）与动画 offset。
-	/// 这两件事原来写在渲染回调里 ⇒ 失焦那端 0 次渲染就不更新 ⇒ 进校验值分叉。
-	/// </summary>
+	// 保留成员签名供预编译静态库 KratosPPLib.lib 旧 COMDAT 符号表解析（实际不再由实例注册）
 	void OnLogicUpdate(EventSystem* sender, Event e, void* args);
+
+	/// <summary>
+	/// 逻辑帧晚阶段（EventArgsLate）全局锁步回调：按引擎锁步数组与主从替身拓扑确定性驱动所有已唤醒实例的晚逻辑更新。
+	/// </summary>
+	static void OnLogicUpdateAll(EventSystem* sender, Event e, void* args);
 
 	virtual void ExtChanged() override
 	{
@@ -259,6 +261,7 @@ public:
 
 		_attachStateEffectFlag = false;
 		_lastLifecycleFrame = -1;
+		_lastLateLogicPass = 0;
 
 		_location = CoordStruct::Empty; // 当前位置
 		_lastLocation = CoordStruct::Empty; // 上一次位置
@@ -276,17 +279,11 @@ public:
 	virtual void Awake() override
 	{
 		EventSystems::Render.AddHandler(Events::GScreenRenderEvent, this, &AttachEffect::OnGScreenRender);
-		// 替身定位（含火车车厢）搬到这里：Events::LogicUpdateEvent + EventArgsLate =
-		// LogicClass_Update_Late(0x55B719)，即"所有对象 AI/移动之后、每逻辑帧恰好一次、
-		// 且在 SyncCheck_ComputeFrameHash(0x55DE40) 之前"。原来只在渲染回调里更新，
-		// 失焦（0 次渲染）那端不更新 ⇒ 当帧校验值立即分叉。
-		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, this, &AttachEffect::OnLogicUpdate);
 	}
 
 	virtual void Destroy() override
 	{
 		EventSystems::Render.RemoveHandler(Events::GScreenRenderEvent, this, &AttachEffect::OnGScreenRender);
-		EventSystems::Logic.RemoveHandler(Events::LogicUpdateEvent, this, &AttachEffect::OnLogicUpdate);
 		((TechnoExt::ExtData*)_extData)->SetExtStatus(nullptr);
 	}
 
@@ -338,7 +335,6 @@ public:
 	{
 		Component::Load(stream, registerForChange);
 		EventSystems::Render.AddHandler(Events::GScreenRenderEvent, this, &AttachEffect::OnGScreenRender);
-		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, this, &AttachEffect::OnLogicUpdate);
 		return this->Serialize(stream);
 	}
 	virtual bool Save(ExStreamWriter& stream) const override
@@ -430,6 +426,10 @@ private:
 	 */
 	bool _attachStateEffectFlag = false;
 	int _lastLifecycleFrame = -1;
+	uint64_t _lastLateLogicPass = 0;
+
+	void RunLateLogicUpdate();
+	static void RunLateLogicUpdateForTechno(TechnoClass* pTechno, uint64_t passId, int depth);
 
 	CoordStruct _location = CoordStruct::Empty; // 当前位置
 	CoordStruct _lastLocation = CoordStruct::Empty; // 上一次位置

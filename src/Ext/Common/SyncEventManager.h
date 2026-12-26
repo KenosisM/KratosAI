@@ -85,6 +85,9 @@ public:
 		SkillCast = 3,
 
 		SkillCommand = 4,
+
+		/// <summary>JumpjetCarryall 鼠标点选吊运/取消任务同步命令。</summary>
+		JumpjetCarryallClick = 5,
 	};
 
 	/// <summary>隧道内层信封头</summary>

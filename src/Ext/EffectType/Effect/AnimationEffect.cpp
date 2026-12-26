@@ -29,7 +29,14 @@ void AnimationEffect::Awake()
 void AnimationEffect::Destroy()
 {
 	EventSystems::General.RemoveHandler(Events::ObjectUnInitEvent, this, &AnimationEffect::OnAnimUnInit);
-	KillIdleAnim();
+	if (!Common::IsScenarioClear)
+	{
+		KillIdleAnim();
+	}
+	else
+	{
+		pIdleAnim = nullptr;
+	}
 }
 
 void AnimationEffect::OnAnimUnInit(EventSystem* sender, Event e, void* args)

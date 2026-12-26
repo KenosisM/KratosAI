@@ -255,6 +255,10 @@ public:
 	/// </summary>
 	void EnsureDestroy();
 	/// <summary>
+	/// 递归销毁组件子树；releaseSelf=false 用于值内嵌根对象（如 GOExtension::ExtData::m_GameObject），不归还对象池
+	/// </summary>
+	void DestroyComponentTree(bool releaseSelf);
+	/// <summary>
 	/// 关闭组件，标记为失效，组件会在执行完Foreach后被移除
 	/// </summary>
 	void Disable();

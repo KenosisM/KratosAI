@@ -11,6 +11,7 @@
 #include <Common/INI/INI.h>
 #include <Common/INI/INIConstant.h>
 #include <Ext/Common/PlacementManager.h>
+#include <Ext/ObjectType/AttachEffect.h>
 #include <Ext/Skill/SkillStatus.h>
 
 #include <Ext/Helper/MathEx.h>
@@ -36,7 +37,8 @@ public:
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, PlacementManager::Clear);
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, PaintballSyncManager::Clear);
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, PrintTextManager::Clear);
-		// 预占用网格跨局/读档清理（HumanConnonPreOcc）
+		// 预占用网格与全局对象追踪表跨局清理
+		EventSystems::General.AddHandler(Events::ScenarioStartEvent, TechnoExt::ClearAllArray);
 		EventSystems::General.AddHandler(Events::ScenarioStartEvent, TechnoExt::ClearPreOcc);
 		// 对象销毁时释放它的预占用，防止悬垂 key 与幽灵占格
 		EventSystems::General.AddHandler(Events::ObjectUnInitEvent, TechnoExt::OnObjectUnInit);
@@ -45,10 +47,12 @@ public:
 		// 必须排在 INI::ClearBuffer 之后（同一事件按注册顺序执行）：让 4 个规则缓存失效
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, ClearCommonStatusCache);
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, ExtTypeRegistryClear);
+		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, TechnoExt::ClearAllArray);
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, PlacementManager::Clear);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, FireSuperManager::Update);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, PlacementManager::Update);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, SkillStatus::OnLogicUpdate);
+		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, AttachEffect::OnLogicUpdateAll);
 	}
 };
 

@@ -61,8 +61,11 @@ DEFINE_HOOK(0x6F4500, TechnoClass_DTOR, 0x5)
 	if (TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pItem))
 	{
 		ext->SetExtStatus(nullptr);
-		ext->_GameObject->Foreach([](Component* c)
-			{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->OnUnInit(); } });
+		if (GameObject* go = ext->GetGameObjectIfAwaked())
+		{
+			go->Foreach([](Component* c)
+				{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->OnUnInit(); } });
+		}
 	}
 	TechnoExt::ExtMap.Remove(pItem);
 
@@ -465,8 +468,11 @@ DEFINE_HOOK(0x6F65D1, TechnoClass_DrawHealthBar_Building, 0x6)
 
 	if (auto pExt = TechnoExt::ExtMap.Find(pThis))
 	{
-		pExt->_GameObject->Foreach([&](Component* c)
-			{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->DrawHealthBar(barLength, pPos, pBound, true); } });
+		if (GameObject* go = pExt->GetGameObjectIfAwaked())
+		{
+			go->Foreach([&](Component* c)
+				{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->DrawHealthBar(barLength, pPos, pBound, true); } });
+		}
 	}
 	return 0;
 }
@@ -480,8 +486,11 @@ DEFINE_HOOK(0x6F683C, TechnoClass_DrawHealthBar_Other, 0x7)
 
 	if (auto pExt = TechnoExt::ExtMap.Find(pThis))
 	{
-		pExt->_GameObject->Foreach([&](Component* c)
-			{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->DrawHealthBar(barLength, pPos, pBound, false); } });
+		if (GameObject* go = pExt->GetGameObjectIfAwaked())
+		{
+			go->Foreach([&](Component* c)
+				{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->DrawHealthBar(barLength, pPos, pBound, false); } });
+		}
 	}
 	return 0;
 }
@@ -493,8 +502,11 @@ DEFINE_HOOK(0x5F45A0, TechnoClass_Select, 0x5)
 	if (auto pExt = TechnoExt::ExtMap.Find(pThis))
 	{
 		bool selectable = true;
-		pExt->_GameObject->Foreach([&](Component* c)
-			{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->OnSelect(selectable); } });
+		if (GameObject* go = pExt->GetGameObjectIfAwaked())
+		{
+			go->Foreach([&](Component* c)
+				{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->OnSelect(selectable); } });
+		}
 
 		if (!selectable)
 		{
@@ -523,11 +535,14 @@ DEFINE_HOOK(0x730E56, ObjectClass_GuardCommand, 0x6)
 		TechnoScriptCommandEvent::Raise(pTechno, TechnoScriptCommandEvent::Command::Guard);
 		if (auto pExt = TechnoExt::ExtMap.Find(pTechno))
 		{
-			pExt->_GameObject->Foreach([](Component* c)
-				{
-					// 替身不在选中集里（引擎不会给它发命令）⇒ 这条消息 engineAlreadySent = false
-					if (auto se = dynamic_cast<StandEffect*>(c)) { se->RaiseGuardCommand(); }
-				});
+			if (GameObject* go = pExt->GetGameObjectIfAwaked())
+			{
+				go->Foreach([](Component* c)
+					{
+						// 替身不在选中集里（引擎不会给它发命令）⇒ 这条消息 engineAlreadySent = false
+						if (auto se = dynamic_cast<StandEffect*>(c)) { se->RaiseGuardCommand(); }
+					});
+			}
 		}
 	}
 	return 0;
@@ -545,10 +560,13 @@ DEFINE_HOOK(0x730EEB, ObjectClass_StopCommand, 0x6)
 		TechnoScriptCommandEvent::Raise(pTechno, TechnoScriptCommandEvent::Command::Stop);
 		if (auto pExt = TechnoExt::ExtMap.Find(pTechno))
 		{
-			pExt->_GameObject->Foreach([](Component* c)
-				{
-					if (auto se = dynamic_cast<StandEffect*>(c)) { se->RaiseStopCommand(); }
-				});
+			if (GameObject* go = pExt->GetGameObjectIfAwaked())
+			{
+				go->Foreach([](Component* c)
+					{
+						if (auto se = dynamic_cast<StandEffect*>(c)) { se->RaiseStopCommand(); }
+					});
+			}
 		}
 	}
 	return 0;
@@ -588,9 +606,13 @@ DEFINE_HOOK(0x7012DF, TechnoClass_In_WeaponRange, 0x6)
 	AttachEffect* aeManager = nullptr;
 	if (TryGetAEManager<TechnoExt>(pTechno, aeManager))
 	{
+		auto truncWithEps = [](double v) -> int {
+			constexpr double eps = 1e-9;
+			return static_cast<int>(v >= 0.0 ? (v + eps) : (v - eps));
+		};
 		CrateBuffData data = aeManager->CountAttachStatusMultiplier();
-		range += (int)(data.RangeCell * Unsorted::LeptonsPerCell);
-		range = (int)(range * data.RangeMultiplier);
+		range += truncWithEps(data.RangeCell * Unsorted::LeptonsPerCell);
+		range = truncWithEps(range * data.RangeMultiplier);
 		if (range != pWeapon->Range)
 		{
 			R->EBX(range);
@@ -1028,7 +1050,10 @@ DEFINE_HOOK(0x6FF29E, TechnoClass_Fire_ROFMultiplier, 0x6)
 		if (pTechno->CurrentBurstIndex >= pWeapon->Burst && TryGetAEManager<TechnoExt>(pTechno, aem))
 		{
 			double rofMult = aem->CountAttachStatusMultiplier().ROFMultiplier;
-			R->EAX(rof * rofMult);
+			double scaled = rof * rofMult;
+			constexpr double eps = 1e-9;
+			int finalRof = static_cast<int>(scaled >= 0.0 ? (scaled + eps) : (scaled - eps));
+			R->EAX(finalRof);
 		}
 	}
 	return 0;

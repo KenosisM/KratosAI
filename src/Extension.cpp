@@ -4,6 +4,8 @@
 #include <Extension/AnimTypeExt.h>
 #include <Extension/BulletExt.h>
 #include <Extension/BulletTypeExt.h>
+#include <Extension/EBoltExt.h>
+#include <Extension/HouseExt.h>
 #include <Extension/SuperWeaponExt.h>
 #include <Extension/SuperWeaponTypeExt.h>
 #include <Extension/TechnoExt.h>
@@ -201,6 +203,10 @@ using ExtTypeRegistry = TypeRegistry<
 	AnimExt,
 	BulletExt,
 	BulletTypeExt,
+	EBoltExt,
+	HouseExt,
+	SuperWeaponExt,
+	SuperWeaponTypeExt,
 	TechnoExt,
 	TechnoTypeExt,
 	TerrainTypeExt,

@@ -1,4 +1,5 @@
 ﻿#include "../TechnoStatus.h"
+#include "../CrawlingFLH.h"
 
 #include <Ext/Helper/DrawEx.h>
 
@@ -204,7 +205,9 @@ void TechnoStatus::OnFire_TargetLaser(AbstractClass* pTarget, int weaponIdx)
 	{
 		if (!data->BreakTargetLaser)
 		{
-			StartTargetLaser(pTarget, pWeaponType, *data, pWeapon->FLH, !IsFLHOnBody(weaponIdx));
+			CoordStruct fireFLH = pWeapon->FLH;
+			CrawlingFLH::TryGetInfantryCrawlingFLH(pTechno, weaponIdx, fireFLH);
+			StartTargetLaser(pTarget, pWeaponType, *data, fireFLH, !IsFLHOnBody(weaponIdx));
 		}
 		else
 		{

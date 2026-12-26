@@ -59,6 +59,12 @@ void DamageControlEffect::UnregisterFromState()
 	}
 }
 
+void DamageControlEffect::End(CoordStruct location)
+{
+	(void)location;
+	UnregisterFromState();
+}
+
 void DamageControlEffect::OnPause()
 {
 	// AE 因血量等条件暂停效果器：本段暂时不参与结算，从结算管线里退出
@@ -73,8 +79,8 @@ void DamageControlEffect::OnRecover()
 
 void DamageControlEffect::ExtChanged()
 {
-	// InheritAE 会把整棵 AE 树搬到新单位（只换宿主、不走 Clean）：
-	// 先让基类重新识别宿主，再把自己登记到新单位的结算管线上
+	// 先从旧宿主的结算管线注销，再识别新宿主并登记到新宿主上
+	UnregisterFromState();
 	EffectScript::ExtChanged();
 	RegisterToState();
 }

@@ -13,6 +13,7 @@
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Scripts.h>
 
+#include <Ext/TechnoType/CrawlingFLH.h>
 #include <Ext/TechnoType/DisguiseData.h>
 #include <Ext/TechnoType/JumpjetCarryall.h>
 #include <Ext/TechnoType/SHPFVTurretData.h>
@@ -70,9 +71,17 @@ DEFINE_HOOK(0x6F3B5C, UnitClassClass_GetFLH_UnbindTurret, 0x6)
 	GET(TechnoClass*, pTechno, EBX);
 	if (pTechno)
 	{
+		GET_STACK(int, weaponIdx, 0xE0);
+		CoordStruct crawlingFLH = CoordStruct::Empty;
+		if (weaponIdx >= 0 && CrawlingFLH::TryGetInfantryCrawlingFLH(pTechno, weaponIdx, crawlingFLH))
+		{
+			GET_STACK(CoordStruct, baseCoords, 0xE4);
+			R->Stack(0x24, crawlingFLH.X + baseCoords.X);
+			R->EBP(crawlingFLH.Y + baseCoords.Y);
+			R->Stack(0x14, crawlingFLH.Z + baseCoords.Z);
+		}
 		if (TechnoStatus* status = GetStatus<TechnoExt, TechnoStatus>(pTechno))
 		{
-			GET_STACK(int, weaponIdx, 0xE0);
 			status->FLHIndex = weaponIdx;
 			if (pTechno->HasTurret() && status->IsFLHOnBody(weaponIdx))
 			{

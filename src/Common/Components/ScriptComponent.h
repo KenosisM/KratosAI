@@ -103,6 +103,18 @@ public:
 		return nullptr;
 	}
 
+	GameObject* GetGameObjectIfAwaked()
+	{
+		switch (DetectOwnerType())
+		{
+		case OwnerType::Techno:
+			return static_cast<TechnoExt::ExtData*>(_extData)->GetGameObjectIfAwaked();
+		case OwnerType::Bullet:
+			return static_cast<BulletExt::ExtData*>(_extData)->GetGameObjectIfAwaked();
+		}
+		return nullptr;
+	}
+
 	TechnoClass* GetTechno()
 	{
 		if (DetectOwnerType() == OwnerType::Techno)

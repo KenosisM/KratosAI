@@ -1,6 +1,7 @@
 ﻿#include "CrawlingFLH.h"
 
 #include <InfantryClass.h>
+#include <Ext/Helper/Scripts.h>
 
 CrawlingFLHData* CrawlingFLH::GetCrawlingFLHData()
 {
@@ -17,7 +18,7 @@ CrawlingFLHData* CrawlingFLH::GetCrawlingFLHData()
 void CrawlingFLH::Setup()
 {
 	_crawlingFLHData = nullptr;
-	if (!IsInfantry() || abstract_cast<InfantryClass*, true>(pTechno)->Type->Fearless)
+	if (!IsInfantry() || abstract_cast<InfantryClass*, true>(pTechno)->Type->Fearless || !GetCrawlingFLHData()->Enable)
 	{
 		Disable();
 	}
@@ -33,60 +34,52 @@ void CrawlingFLH::ExtChanged()
 	Setup();
 }
 
-void CrawlingFLH::OnUpdate()
+bool CrawlingFLH::TryGetCrawlingFLH(int weaponIdx, CoordStruct& outFLH)
 {
-	WeaponStruct* primary = pTechno->GetWeapon(0);
-	WeaponStruct* secondary = pTechno->GetWeapon(1);
+	if (weaponIdx != 0 && weaponIdx != 1)
+	{
+		return false;
+	}
+	InfantryClass* pInf = abstract_cast<InfantryClass*>(pTechno);
+	if (!pInf || !pInf->Crawling || pInf->Type->Fearless)
+	{
+		return false;
+	}
+	CrawlingFLHData* data = GetCrawlingFLHData();
+	if (!data || !data->Enable)
+	{
+		return false;
+	}
+	const bool isElite = pInf->Veterancy.IsElite();
+	if (weaponIdx == 0)
+	{
+		if (isElite ? data->HasElitePrimaryCrawling : data->HasPrimaryCrawling)
+		{
+			outFLH = isElite ? data->ElitePrimaryCrawlingFLH : data->PrimaryCrawlingFLH;
+			return true;
+		}
+	}
+	else if (weaponIdx == 1)
+	{
+		if (isElite ? data->HasEliteSecondaryCrawling : data->HasSecondaryCrawling)
+		{
+			outFLH = isElite ? data->EliteSecondaryCrawlingFLH : data->SecondaryCrawlingFLH;
+			return true;
+		}
+	}
+	return false;
+}
 
-	bool isElite = pTechno->Veterancy.IsElite();
-	if (abstract_cast<InfantryClass*, true>(pTechno)->Crawling)
+bool CrawlingFLH::TryGetInfantryCrawlingFLH(TechnoClass* pTechno, int weaponIdx, CoordStruct& outFLH)
+{
+	if (!pTechno || (weaponIdx != 0 && weaponIdx != 1) || pTechno->WhatAmI() != AbstractType::Infantry)
 	{
-		if (isElite)
-		{
-			if (primary)
-			{
-				primary->FLH = GetCrawlingFLHData()->ElitePrimaryCrawlingFLH;
-			}
-			if (secondary)
-			{
-				secondary->FLH = GetCrawlingFLHData()->EliteSecondaryCrawlingFLH;
-			}
-		}
-		else
-		{
-			if (primary)
-			{
-				primary->FLH = GetCrawlingFLHData()->PrimaryCrawlingFLH;
-			}
-			if (secondary)
-			{
-				secondary->FLH = GetCrawlingFLHData()->SecondaryCrawlingFLH;
-			}
-		}
+		return false;
 	}
-	else
+	CrawlingFLH* script = nullptr;
+	if (TryGetScript<TechnoExt, CrawlingFLH>(pTechno, script) && script->IsEnable())
 	{
-		if (isElite)
-		{
-			if (primary)
-			{
-				primary->FLH = GetCrawlingFLHData()->ElitePrimaryFireFLH;
-			}
-			if (secondary)
-			{
-				secondary->FLH = GetCrawlingFLHData()->EliteSecondaryFireFLH;
-			}
-		}
-		else
-		{
-			if (primary)
-			{
-				primary->FLH = GetCrawlingFLHData()->PrimaryFireFLH;
-			}
-			if (secondary)
-			{
-				secondary->FLH = GetCrawlingFLHData()->SecondaryFireFLH;
-			}
-		}
+		return script->TryGetCrawlingFLH(weaponIdx, outFLH);
 	}
+	return false;
 }

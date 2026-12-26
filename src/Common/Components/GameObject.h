@@ -32,8 +32,8 @@ public:
 		}
 #endif
 
-		// 调用父类的EnsureDestroy
-		Component::EnsureDestroy();
+		// 递归销毁所有子组件并执行自身 Destroy，但不将内嵌于 ExtData 的 GameObject 本身归还对象池或 std::free
+		Component::DestroyComponentTree(false);
 
 		LOG_COMPONENT("=== GameObject::EnsureDestroy END ===\n");
 	}

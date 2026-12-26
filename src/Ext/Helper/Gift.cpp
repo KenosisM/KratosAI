@@ -471,7 +471,10 @@ void ReleaseGifts(std::vector<std::string> gifts, GiftBoxEntity data, BoxStateCa
 			if (boxState.IsSelected && item.Status)
 			{
 				item.Status->DisableSelectVoice = true;
+				TagClass* savedTag = item.Gift->AttachedTag;
+				item.Gift->AttachedTag = nullptr;
 				item.Gift->Select();
+				item.Gift->AttachedTag = savedTag;
 				item.Status->DisableSelectVoice = false;
 			}
 		};

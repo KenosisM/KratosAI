@@ -200,8 +200,8 @@ void SpringyEffect::OnRecover()
 
 void SpringyEffect::ExtChanged()
 {
-	// InheritAE 会把整棵 AE 树搬到新单位（只换宿主、不走 Clean）：
-	// 先让基类重新识别宿主，再把自己登记到新单位的汇总表上
+	// 先从旧宿主的汇总表注销，再识别新宿主并登记到新宿主上
+	UnregisterFromState();
 	EffectScript::ExtChanged();
 	RegisterToState();
 }

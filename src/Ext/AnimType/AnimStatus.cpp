@@ -215,7 +215,7 @@ void AnimStatus::OnUpdate()
 
 		if (pAnim->IsBuildingAnim)
 		{
-			location = pAttachOwner->GetRenderCoords() + offset;
+			location = pAttachOwner->GetCoords() + offset;
 		}
 		else
 		{

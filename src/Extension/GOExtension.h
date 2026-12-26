@@ -112,6 +112,11 @@ public:
 		}
 		__declspec(property(get = GetGameObject)) GameObject* _GameObject;
 
+		GameObject* GetGameObjectIfAwaked()
+		{
+			return m_GameObject.IsAwaked() ? &m_GameObject : nullptr;
+		}
+
 		/// @brief Helper调用，通过Ext查找或附加GameObject下的脚本
 		/// @tparam TScript
 		/// @return

@@ -1,10 +1,53 @@
 ﻿#include "JumpjetCarryall.h"
 
 #include <JumpjetLocomotionClass.h>
+#include <TargetClass.h>
 
+#include <Ext/Common/SyncEventManager.h>
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Physics.h>
 #include <Ext/Helper/Scripts.h>
+#include <Ext/Helper/Status.h>
+
+namespace
+{
+#pragma pack(push, 1)
+	struct JumpjetCarryallClickPayload
+	{
+		TargetClass Carrier;
+		TargetClass Target;
+		uint8_t ActionVal;
+	};
+#pragma pack(pop)
+
+	static_assert(sizeof(JumpjetCarryallClickPayload) == 11, "JumpjetCarryallClickPayload wire size");
+	static_assert(sizeof(JumpjetCarryallClickPayload) <= SyncEventManager::LargePayloadMax, "must fit large tunnel");
+
+	void RespondJumpjetCarryallClick(SyncEventManager::Event* pEvent)
+	{
+		auto* data = SyncEventManager::GetPayload<JumpjetCarryallClickPayload>(pEvent);
+		HouseClass* pEventHouse = SyncEventManager::GetEventHouse(pEvent);
+		if (!data || !pEventHouse)
+		{
+			return;
+		}
+		TechnoClass* pCarrier = data->Carrier.As_Techno();
+		if (!pCarrier || IsDeadOrInvisible(pCarrier) || pCarrier->InLimbo || pCarrier->Owner != pEventHouse)
+		{
+			return;
+		}
+		if (JumpjetCarryall* jjCarryall = GetScript<TechnoExt, JumpjetCarryall>(pCarrier))
+		{
+			FootClass* pTargetFoot = abstract_cast<FootClass*>(data->Target.As_Techno());
+			jjCarryall->ExecuteSyncedClick(static_cast<Action>(data->ActionVal), pTargetFoot);
+		}
+	}
+
+	const SyncEventManager::Registrar _jumpjetCarryallClickReg(
+		SyncEventManager::MsgId::JumpjetCarryallClick,
+		sizeof(JumpjetCarryallClickPayload),
+		&RespondJumpjetCarryallClick);
+}
 
 TechnoStatus* JumpjetCarryall::GetTechnoStatus()
 {
@@ -129,16 +172,35 @@ bool JumpjetCarryall::CanLift(TechnoClass* pTarget)
 
 void JumpjetCarryall::ActionClick(Action action, FootClass* pTarget)
 {
+	if (!pTechno || !HouseClass::CurrentPlayer)
+	{
+		return;
+	}
+	if (action != Action::Tote && !InMission() && !_pTarget)
+	{
+		return;
+	}
+	JumpjetCarryallClickPayload payload{
+		TargetClass(pTechno),
+		pTarget ? TargetClass(pTarget) : TargetClass(),
+		static_cast<uint8_t>(action)
+	};
+	SyncEventManager::Raise(SyncEventManager::MsgId::JumpjetCarryallClick, HouseClass::CurrentPlayer, payload);
+}
+
+void JumpjetCarryall::ExecuteSyncedClick(Action action, FootClass* pTarget)
+{
 	if (action != Action::Tote)
 	{
 		CancelMission();
+		return;
 	}
 	if (_pTarget && pTarget != _pTarget)
 	{
-		CancelMission(action == Action::Tote);
+		CancelMission(true);
 	}
 	bool toPayload = false;
-	if (action == Action::Tote && _status == CarryStatus::READY && CanLift(pTarget, toPayload) && (!toPayload || !pPayload))
+	if (pTarget && _status == CarryStatus::READY && CanLift(pTarget, toPayload) && (!toPayload || !pPayload))
 	{
 		StartMission(pTarget, toPayload);
 	}
@@ -202,10 +264,11 @@ void JumpjetCarryall::Awake()
 void JumpjetCarryall::Destroy()
 {
 	EventSystems::General.RemoveHandler(Events::ObjectUnInitEvent, this, &JumpjetCarryall::OnTechnoDelete);
-	if (pPayload)
+	if (pPayload && !Common::IsScenarioClear)
 	{
 		pPayload->UnInit();
 	}
+	pPayload = nullptr;
 }
 
 void JumpjetCarryall::ExtChanged()

@@ -100,7 +100,7 @@ private:
 
 	BulletClass* RandomDecoy();
 
-	BulletClass* CloseEnoughDecoy(CoordStruct pos, double min);
+	BulletClass* CloseEnoughDecoy(CoordStruct pos, long long maxDistSq);
 
 	// 热诱弹
 	DecoyMissileData* _data{}; // 个体设置

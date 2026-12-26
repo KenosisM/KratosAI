@@ -358,6 +358,7 @@ public:
 		_Paintball = nullptr;
 		_Pump = nullptr;
 		_Scatter = nullptr;
+		_Springy = nullptr;
 		_Teleport = nullptr;
 		_Transform = nullptr;
 	}
@@ -795,6 +796,24 @@ public:
 		if (MyStandData.Enable || _savedVectorTarget != nullptr || _vectorCachedTarget != nullptr)
 		{
 			EnsureObjectUnInitRegistered();
+		}
+		if (pTechno && !pTechno->InLimbo)
+		{
+			if (AmIStand())
+			{
+				if (MyStandData.Immune)
+				{
+					TechnoExt::ImmuneStandArray[pTechno] = MyStandData;
+				}
+				else
+				{
+					TechnoExt::StandArray[pTechno] = MyStandData;
+				}
+			}
+			else if (VirtualUnit)
+			{
+				TechnoExt::VirtualUnitArray.push_back(pTechno);
+			}
 		}
 		if (!_airstrikes.empty())
 		{

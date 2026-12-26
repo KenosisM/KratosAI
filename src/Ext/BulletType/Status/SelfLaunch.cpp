@@ -27,7 +27,6 @@ void BulletStatus::OnUpdate_SelfLaunchOrPumpAction()
 					_selfLaunch = !AmIStand(pSource);
 					if (_selfLaunch && pSource->IsSelected && pSource->Owner && pSource->Owner->IsInPlayerControl)
 					{
-						pSource->WasSelected = true;
 						_shooterIsSelected = true;
 					}
 					if (_selfLaunch && weaponData->SelfLaunchDash)
@@ -94,7 +93,13 @@ bool BulletStatus::OnDetonate_SelfLaunch(CoordStruct* pCoords)
 			{
 				if (_shooterIsSelected)
 				{
+					TechnoStatus* srcStatus = GetStatus<TechnoExt, TechnoStatus>(pSource);
+					if (srcStatus) srcStatus->DisableSelectVoice = true;
+					TagClass* savedTag = pSource->AttachedTag;
+					pSource->AttachedTag = nullptr;
 					pSource->Select();
+					pSource->AttachedTag = savedTag;
+					if (srcStatus) srcStatus->DisableSelectVoice = false;
 				}
 			}
 		}
@@ -126,7 +131,13 @@ bool BulletStatus::OnDetonate_SelfLaunch(CoordStruct* pCoords)
 			// 恢复选择
 			if (_shooterIsSelected)
 			{
+				TechnoStatus* srcStatus = GetStatus<TechnoExt, TechnoStatus>(pSource);
+				if (srcStatus) srcStatus->DisableSelectVoice = true;
+				TagClass* savedTag = pSource->AttachedTag;
+				pSource->AttachedTag = nullptr;
 				pSource->Select();
+				pSource->AttachedTag = savedTag;
+				if (srcStatus) srcStatus->DisableSelectVoice = false;
 			}
 		}
 		if (FallingExceptAircraft(pSource, 0, false))

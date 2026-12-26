@@ -361,6 +361,8 @@ public:
 	{
 		if constexpr (HasOffset<T>)
 			ResetExtensionPointer(key);
+		else
+			this->Remove(key);
 
 		if (auto const val = new extension_type(key))
 		{
@@ -436,7 +438,20 @@ public:
 		if (this->Items.size())
 		{
 			Debug::Log("Cleared %u items from %s.\n", this->Items.size(), this->Name);
+			std::vector<extension_type_ptr> remaining;
+			remaining.reserve(this->Items.size());
+			for (auto const& item : this->Items)
+			{
+				if (auto* ptr = static_cast<extension_type_ptr>(item.second))
+				{
+					remaining.push_back(ptr);
+				}
+			}
 			this->Items.clear();
+			for (auto* ptr : remaining)
+			{
+				delete ptr;
+			}
 		}
 	}
 

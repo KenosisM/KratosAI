@@ -28,6 +28,7 @@ public:
 	bool CanLift(TechnoClass* pTarget);
 
 	void ActionClick(Action action, FootClass* pTarget);
+	void ExecuteSyncedClick(Action action, FootClass* pTarget);
 
 	void DropPayload();
 

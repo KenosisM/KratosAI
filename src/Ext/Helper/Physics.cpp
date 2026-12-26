@@ -560,7 +560,8 @@ CoordStruct FindLandingPoint(TechnoClass* pTechno, const CoordStruct& targetPos,
 				// 3. 无预占的格子优先（preOccPenalty 小，权重50/预占）
 				double s = angleScore * 100.0 + distToTarget * 10.0 + preOccPenalty;
 
-				if (s < bestScore)
+				constexpr double scoreTieEps = 1e-9;
+				if (s + scoreTieEps < bestScore)
 				{
 					bestScore = s;
 					pBest = pCell;

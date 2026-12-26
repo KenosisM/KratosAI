@@ -26,6 +26,7 @@ public:
 	EFFECT_SCRIPT(Stand);
 
 	void UpdateLocation(LocationMark LocationMark);
+	void SyncTiltAndRamp();
 
 	void OnTechnoDelete(EventSystem* sender, Event e, void* args);
 
@@ -73,8 +74,8 @@ public:
 
 	virtual void OnRocketExplosion() override;
 
-	void RaiseGuardCommand();
-	void RaiseStopCommand();
+	void RaiseGuardCommand(int depth = 0);
+	void RaiseStopCommand(int depth = 0);
 
 	TechnoClass* pStand = nullptr;
 

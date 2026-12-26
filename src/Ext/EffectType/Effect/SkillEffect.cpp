@@ -40,6 +40,47 @@ namespace
 	}
 }
 
+void SkillEffect::ApplyPersistentGrants()
+{
+	RevokePersistentGrants();
+	SkillStatus* status = GetStatus(pObject);
+	if (!status)
+	{
+		return;
+	}
+	for (const std::string& skill : Data->Grants)
+	{
+		SkillTypeData* data = ResolveSkill(skill);
+		if (data)
+		{
+			status->PushSkillEffectGrant(this->InstanceId, data->Id, false);
+		}
+	}
+	for (const std::string& commandSet : Data->CommandSetGrants)
+	{
+		status->PushCommandSetEffectGrant(this->InstanceId, commandSet);
+	}
+	for (const std::string& name : Data->Removes)
+	{
+		SkillTypeData* data = ResolveSkill(name);
+		if (data)
+		{
+			status->PushSkillEffectGrant(this->InstanceId, data->Id, true);
+		}
+	}
+	this->_grantedOwner = pObject;
+}
+
+void SkillEffect::RevokePersistentGrants()
+{
+	ObjectClass* owner = this->_grantedOwner ? this->_grantedOwner : pObject;
+	this->_grantedOwner = nullptr;
+	if (SkillStatus* status = GetStatus(owner))
+	{
+		status->RemoveSkillEffectOperations(this->InstanceId);
+	}
+}
+
 void SkillEffect::OnStart()
 {
 	SkillStatus* status = GetStatus(pObject);
@@ -48,7 +89,7 @@ void SkillEffect::OnStart()
 		return;
 	}
 
-	status->RemoveSkillEffectOperations(this->InstanceId);
+	RevokePersistentGrants();
 
 	for (const SkillValueOp& op : Data->Cooldowns)
 	{
@@ -74,18 +115,7 @@ void SkillEffect::OnStart()
 		status->SetSkillCharges(data->Id, ApplyValue(op.Mode, current, op.Value));
 	}
 
-	for (const std::string& skill : Data->Grants)
-	{
-		SkillTypeData* data = ResolveSkill(skill);
-		if (data)
-		{
-			status->PushSkillEffectGrant(this->InstanceId, data->Id, false);
-		}
-	}
-	for (const std::string& commandSet : Data->CommandSetGrants)
-	{
-		status->PushCommandSetEffectGrant(this->InstanceId, commandSet);
-	}
+	ApplyPersistentGrants();
 
 	auto applyTechs = [&](const std::vector<std::string>& techs,
 		const std::vector<int>& stacks, bool grant)
@@ -127,15 +157,6 @@ void SkillEffect::OnStart()
 		status->KillChanneling(filter);
 	}
 
-	for (const std::string& name : Data->Removes)
-	{
-		SkillTypeData* data = ResolveSkill(name);
-		if (data)
-		{
-			status->PushSkillEffectGrant(this->InstanceId, data->Id, true);
-		}
-	}
-
 	TechnoClass* victim = abstract_cast<TechnoClass*, true>(pObject);
 	TechnoClass* source = this->AE ? this->AE->pSource : nullptr;
 	SkillStatus* victimStatus = victim ? GetStatus(victim) : nullptr;
@@ -174,14 +195,40 @@ void SkillEffect::OnStart()
 	}
 }
 
+void SkillEffect::End(CoordStruct location)
+{
+	(void)location;
+	RevokePersistentGrants();
+}
+
+void SkillEffect::OnPause()
+{
+	RevokePersistentGrants();
+}
+
+void SkillEffect::OnRecover()
+{
+	if (_started && !_pause)
+	{
+		ApplyPersistentGrants();
+	}
+}
+
+void SkillEffect::ExtChanged()
+{
+	RevokePersistentGrants();
+	EffectScript::ExtChanged();
+	if (_started && !_pause)
+	{
+		ApplyPersistentGrants();
+	}
+}
+
 void SkillEffect::Clean()
 {
-	if (_started)
+	if (_started || _grantedOwner)
 	{
-		if (SkillStatus* status = GetStatus(pObject))
-		{
-			status->RemoveSkillEffectOperations(this->InstanceId);
-		}
+		RevokePersistentGrants();
 	}
 	this->_count = 0;
 	EffectScript::Clean();

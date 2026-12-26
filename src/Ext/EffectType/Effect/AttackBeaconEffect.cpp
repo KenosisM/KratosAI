@@ -74,7 +74,14 @@ void AttackBeaconEffect::OnUpdate()
 		bool noTypeLimit = data.Types.empty();
 		CoordStruct location = pObject->GetCoords();
 
-		std::map<std::string, std::map<std::pair<double, int>, TechnoClass*>> candidates;
+		auto distSq64 = [](const CoordStruct& a, const CoordStruct& b) -> long long {
+			long long dx = static_cast<long long>(a.X) - static_cast<long long>(b.X);
+			long long dy = static_cast<long long>(a.Y) - static_cast<long long>(b.Y);
+			long long dz = static_cast<long long>(a.Z) - static_cast<long long>(b.Z);
+			return dx * dx + dy * dy + dz * dz;
+		};
+
+		std::map<std::string, std::map<std::pair<long long, DWORD>, TechnoClass*>> candidates;
 		FindObject<TechnoClass>(TechnoClass::Array.get(), [&](TechnoClass* pTarget) {
 			std::string type = pTarget->GetTechnoType()->ID;
 			if ((noTypeLimit || data.Contains(type))
@@ -83,8 +90,8 @@ void AttackBeaconEffect::OnUpdate()
 				if ((data.Force || !pTarget->Target || pTarget->Target != pObject)
 					&& CanAttack(pTarget, pObject))
 				{
-					double dist = pTarget->GetCoords().DistanceFrom(location);
-					candidates[type][{dist, pTarget->UniqueID}] = pTarget;
+					long long distSq = distSq64(pTarget->GetCoords(), location);
+					candidates[type][{distSq, pTarget->UniqueID}] = pTarget;
 				}
 			}
 			return false;

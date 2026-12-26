@@ -1491,7 +1491,7 @@ void AttachEffect::OnGScreenRender(EventSystem* sender, Event e, void* args)
 			///		|__ AircraftGuard
 			///		|__ ...
 			///		|__ TechnoTrail
-			if (_gameObject)
+			if (GetGameObjectIfAwaked())
 			{
 				int ii = 0;
 				std::vector<Component::ComponentInfo> infos;
@@ -1576,14 +1576,9 @@ void AttachEffect::OnGScreenRender(EventSystem* sender, Event e, void* args)
 
 // 逻辑帧晚阶段（EventArgsLate = LogicClass_Update_Late 0x55B719：所有对象 AI/移动之后、
 // SyncCheck_ComputeFrameHash(0x55DE40) 之前，每逻辑帧恰好一次）。
-// 原来这两件事写在渲染回调里 ⇒ 失焦（0 次渲染）那端不更新、一帧多渲又会多写 ⇒ 进校验值的
-// 替身 X/Y 当帧分叉；而且 IsAlive 的副作用也会随渲染次数重复触发。
-void AttachEffect::OnLogicUpdate(EventSystem* sender, Event e, void* args)
+// 由 OnLogicUpdate 按锁步数组与替身父子拓扑确定性调度，不再依赖实例 Awake/Load 委托注册序。
+void AttachEffect::RunLateLogicUpdate()
 {
-	if (args != EventArgsLate)
-	{
-		return;
-	}
 	if (!pObject)
 	{
 		// 渲染分支本来就有这个保护；逻辑分支每帧必跑，更需要
@@ -1657,6 +1652,97 @@ void AttachEffect::OnLogicUpdate(EventSystem* sender, Event e, void* args)
 			}
 		}
 		});
+}
+
+void AttachEffect::RunLateLogicUpdateForTechno(TechnoClass* pTechno, uint64_t passId, int depth)
+{
+	if (!pTechno || depth > 64)
+	{
+		return;
+	}
+	TechnoExt::ExtData* pExt = TechnoExt::ExtMap.Find(pTechno);
+	if (!pExt || !pExt->GetGameObjectIfAwaked())
+	{
+		return;
+	}
+	AttachEffect* aem = pExt->GetScript<AttachEffect>();
+	if (!aem || !aem->IsAwaked() || !aem->IsEnable())
+	{
+		return;
+	}
+	if (aem->_lastLateLogicPass == passId)
+	{
+		return;
+	}
+	aem->_lastLateLogicPass = passId;
+
+	if (TechnoStatus* status = pExt->GetExtStatus<TechnoStatus>())
+	{
+		if (status->pMyMaster && !status->MyMasterIsAnim && status->pMyMaster != pTechno)
+		{
+			RunLateLogicUpdateForTechno(status->pMyMaster, passId, depth + 1);
+		}
+	}
+
+	aem->RunLateLogicUpdate();
+}
+
+void AttachEffect::OnLogicUpdate(EventSystem* sender, Event e, void* args)
+{
+	(void)sender;
+	(void)e;
+	(void)args;
+}
+
+void AttachEffect::OnLogicUpdateAll(EventSystem* sender, Event e, void* args)
+{
+	(void)sender;
+	(void)e;
+	if (args != EventArgsLate)
+	{
+		return;
+	}
+
+	static uint64_t s_lateLogicPassId = 0;
+	const uint64_t passId = ++s_lateLogicPassId;
+
+	if (DynamicVectorClass<BulletClass*>* bullets = BulletClass::Array.get())
+	{
+		const int bulletCount = bullets->Count;
+		for (int i = 0; i < bulletCount; ++i)
+		{
+			BulletClass* pBullet = bullets->GetItem(i);
+			if (!pBullet)
+			{
+				continue;
+			}
+			BulletExt::ExtData* pExt = BulletExt::ExtMap.Find(pBullet);
+			if (!pExt || !pExt->GetGameObjectIfAwaked())
+			{
+				continue;
+			}
+			AttachEffect* aem = pExt->GetScript<AttachEffect>();
+			if (!aem || !aem->IsAwaked() || !aem->IsEnable())
+			{
+				continue;
+			}
+			if (aem->_lastLateLogicPass == passId)
+			{
+				continue;
+			}
+			aem->_lastLateLogicPass = passId;
+			aem->RunLateLogicUpdate();
+		}
+	}
+
+	if (DynamicVectorClass<TechnoClass*>* technos = TechnoClass::Array.get())
+	{
+		const int technoCount = technos->Count;
+		for (int i = 0; i < technoCount; ++i)
+		{
+			RunLateLogicUpdateForTechno(technos->GetItem(i), passId, 0);
+		}
+	}
 }
 
 void AttachEffect::EnsureLifecycleUpdatedThisFrame()
