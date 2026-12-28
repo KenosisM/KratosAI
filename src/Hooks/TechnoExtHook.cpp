@@ -24,7 +24,7 @@
 #include <Ext/Helper/Weapon.h>
 
 #include <Ext/Common/CommonStatus.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 #include <Ext/Skill/SkillUI.h>
 #include <Ext/Common/ExpandAnimsManager.h>
 #include <Ext/EffectType/Effect/StandEffect.h>
@@ -374,7 +374,7 @@ DEFINE_HOOK(0x701DFF, TechnoClass_ReceiveDamageEnd, 0x7)
 			{ if (auto cc = dynamic_cast<ITechnoScript*>(c)) { cc->OnReceiveDamageEnd(pRealDamage, pWH, damageState, pAttacker, pAttackingHouse); } });
 
 		const int oldHealth = pThis->Health + *pRealDamage;
-		SkillStatus::OnHealthChanged(pThis, oldHealth, pThis->Health);
+		SkillApi::OnHealthChanged(pThis, oldHealth, pThis->Health);
 	}
 
 	return 0;
@@ -1489,7 +1489,7 @@ DEFINE_HOOK(0x6FA751, TechnoClass_Update_SelfHeal_Report, 0x5)
 {
 	GET(TechnoClass*, pThis, ESI);
 	const int oldHealth = pThis->Health;
-	SkillStatus::OnHealthChanged(pThis, oldHealth, oldHealth + 1);
+	SkillApi::OnHealthChanged(pThis, oldHealth, oldHealth + 1);
 	R->EAX(oldHealth);
 	R->ECX(pThis);
 	return 0x6FA756;
@@ -1503,7 +1503,7 @@ DEFINE_HOOK(0x6F4D59, TechnoClass_Repair_HealthStore, 0x6)
 	const int newHealth = oldHealth + repairStep;
 	pThis->Health = newHealth;
 	pThis->EstimatedHealth += repairStep;
-	SkillStatus::OnHealthChanged(pThis, oldHealth, newHealth);
+	SkillApi::OnHealthChanged(pThis, oldHealth, newHealth);
 	return 0x6F4D5F;
 }
 DEFINE_HOOK(0x4F995C, HouseClass_GiveMoney_Report, 0x6)
@@ -1513,7 +1513,7 @@ DEFINE_HOOK(0x4F995C, HouseClass_GiveMoney_Report, 0x6)
 	GET_STACK(int, amount, 0x4);
 	const int oldBalance = newBalance - amount;
 	pThis->Balance = newBalance;
-	SkillStatus::OnMoneyChanged(pThis, oldBalance, newBalance);
+	SkillApi::OnMoneyChanged(pThis, oldBalance, newBalance);
 	return 0x4F9962;
 }
 
@@ -1523,7 +1523,7 @@ DEFINE_HOOK(0x4F98BF, HouseClass_TakeMoney_ReportA, 0x6)
 	GET(int, newBalance, EAX);
 	const int oldBalance = pThis->Balance;
 	pThis->Balance = newBalance;
-	SkillStatus::OnMoneyChanged(pThis, oldBalance, newBalance);
+	SkillApi::OnMoneyChanged(pThis, oldBalance, newBalance);
 	return 0x4F98C5;
 }
 
@@ -1533,6 +1533,6 @@ DEFINE_HOOK(0x4F98D5, HouseClass_TakeMoney_ReportB, 0x6)
 	GET(int, newBalance, ECX);
 	const int oldBalance = pThis->Balance;
 	pThis->Balance = newBalance;
-	SkillStatus::OnMoneyChanged(pThis, oldBalance, newBalance);
+	SkillApi::OnMoneyChanged(pThis, oldBalance, newBalance);
 	return 0x4F98DB;
 }

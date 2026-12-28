@@ -1,7 +1,7 @@
 ﻿#include "TechnoStatus.h"
 
 #include <Ext/Common/CommonStatus.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 #include <Ext/Common/FireSuperManager.h>
 #include <Ext/Common/PrintTextManager.h>
 
@@ -309,7 +309,7 @@ void TechnoStatus::OnReceiveDamage(args_ReceiveDamage* args)
 						pTechno->Veterancy.Add(cost, whTypeData->ExpCost);
 						break;
 					}
-					SkillStatus::OnMemberVeterancyChanged(pTechno);
+					SkillApi::OnMemberVeterancyChanged(pTechno);
 				}
 			}
 		}

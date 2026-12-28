@@ -231,8 +231,13 @@
     <ClCompile Include="src\Utilities\SyncLogging.cpp" />
     <ClCompile Include="src\Ext\Skill\CommandUI.cpp" />
     <ClCompile Include="src\Ext\Skill\OriginalSidebar.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillBuildingCombat.cpp" />
     <ClCompile Include="src\Ext\Skill\SkillCastEvent.cpp" />
     <ClCompile Include="src\Ext\Skill\SkillStatus.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillStatusAutoCast.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillStatusCast.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillStatusContainer.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillStatusProduction.cpp" />
     <ClCompile Include="src\Ext\Skill\SkillTypeData.cpp" />
     <ClCompile Include="src\Ext\Skill\SkillUI.cpp" />
     <ClCompile Include="src\Hooks\SkillUIHook.cpp" />
@@ -508,9 +513,11 @@
     <ClInclude Include="src\Version.h" />
     <ClInclude Include="src\Ext\Skill\CommandUI.h" />
     <ClInclude Include="src\Ext\Skill\OriginalSidebar.h" />
+    <ClInclude Include="src\Ext\Skill\SkillApi.h" />
     <ClInclude Include="src\Ext\Skill\SkillCastEvent.h" />
     <ClInclude Include="src\Ext\Skill\SkillRuntime.h" />
     <ClInclude Include="src\Ext\Skill\SkillStatus.h" />
+    <ClInclude Include="src\Ext\Skill\SkillStatusInternal.h" />
     <ClInclude Include="src\Ext\Skill\SkillTypeData.h" />
     <ClInclude Include="src\Ext\Skill\SkillUI.h" />
   </ItemGroup>

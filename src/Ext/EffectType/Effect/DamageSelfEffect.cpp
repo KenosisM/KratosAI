@@ -10,7 +10,7 @@
 #include <Extension/WarheadTypeExt.h>
 
 #include <Ext/BulletType/BulletStatus.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 #include <Ext/TechnoType/TechnoStatus.h>
 
 void DamageSelfEffect::OnStart()
@@ -152,7 +152,7 @@ void DamageSelfEffect::OnUpdate()
 							pTechno->Health -= *args.Damage;
 							if (oldHealth != pTechno->Health)
 							{
-								SkillStatus::OnHealthChanged(
+								SkillApi::OnHealthChanged(
 									pTechno, oldHealth, pTechno->Health);
 							}
 						}

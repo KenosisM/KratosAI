@@ -266,9 +266,11 @@ public:
 	static FireError EvaluateBuildingOccupantSkillCanFire(
 		BuildingClass* building, AbstractClass* target, bool checkRange);
 	static Action EvaluateBuildingOccupantWhatActionObject(
-		BuildingClass* building, ObjectClass* object, bool disallowForce, Action currentAction);
+		BuildingClass* building, ObjectClass* object, bool disallowForce,
+		Action currentAction, bool forceFireKeyPressed = false);
 	static Action EvaluateBuildingOccupantWhatActionCell(
-		BuildingClass* building, const CellStruct& cell, bool disallowForce, Action currentAction);
+		BuildingClass* building, const CellStruct& cell, bool disallowForce,
+		Action currentAction, bool forceFireKeyPressed = false);
 	int GetEffectiveMaxCharges(const SkillTypeData* data, const SkillRuntime& runtime) const;
 	int GetEffectiveChargeCount(const SkillTypeData* data, const SkillRuntime& runtime) const;
 	void GetEffectiveClockState(const SkillTypeData* data, const SkillRuntime& runtime,

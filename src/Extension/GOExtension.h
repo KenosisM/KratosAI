@@ -149,6 +149,17 @@ public:
 		{
 			_status = pStatus;
 		}
+
+		template <typename TSkillStatus>
+		TSkillStatus* GetCachedSkillStatus() const
+		{
+			return static_cast<TSkillStatus*>(_skillStatus);
+		}
+
+		void SetCachedSkillStatus(Component* pSkillStatus)
+		{
+			_skillStatus = pSkillStatus;
+		}
 	private:
 		//----------------------
 		// GameObject
@@ -157,6 +168,7 @@ public:
 
 		// Status Component
 		Component* _status = nullptr;
+		Component* _skillStatus = nullptr;
 
 		//----------------------
 		// Scripts

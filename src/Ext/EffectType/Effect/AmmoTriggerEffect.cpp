@@ -5,7 +5,6 @@
 #include <Ext/Helper/FLH.h>
 #include <Ext/Helper/Scripts.h>
 #include <Ext/Helper/Status.h>
-#include <Ext/Skill/SkillStatus.h>
 
 bool AmmoTriggerEffect::CanActive(double num, Point2D range)
 {

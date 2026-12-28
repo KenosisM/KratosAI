@@ -23,7 +23,7 @@
 #include <Ext/TechnoType/TechnoStatus.h>
 #include <Ext/ObjectType/AttachEffect.h>
 #include <Ext/EffectType/Effect/CopyShared.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 
 
 #pragma endregion AnimClass
@@ -700,7 +700,7 @@ int SetTechnoAmmo(TechnoClass* pTechno, int targetAmmo)
 	SyncTechnoReloadTimer(pTechno, oldAmmo);
 	if (oldAmmo != clamped)
 	{
-		SkillStatus::OnAmmoChanged(pTechno, oldAmmo, clamped);
+		SkillApi::OnAmmoChanged(pTechno, oldAmmo, clamped);
 	}
 	return clamped;
 }

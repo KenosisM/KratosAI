@@ -5,7 +5,6 @@
 #include <Ext/Helper/Scripts.h>
 
 #include <Ext/ObjectType/AttachEffect.h>
-#include <Ext/Skill/SkillStatus.h>
 
 AutoFireAreaWeaponData* AutoFireAreaWeapon::GetAutoAreaData()
 {

@@ -21,7 +21,7 @@
 #include <Ext/EffectType/Effect/CrateBuffData.h>
 
 #include <Ext/Common/PlacementManager.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 
 
 
@@ -739,8 +739,8 @@ void InheritPassengers(TechnoClass* pSource, TechnoClass* pTarget, PassengerInhe
 
 	// The chains were edited directly (no CargoClass::Attach/Detach), so the
 	// passenger-sourced skill channels and passenger UI must be reconciled here.
-	SkillStatus::SyncContainerMembers(pSource);
-	SkillStatus::SyncContainerMembers(pTarget);
+	SkillApi::SyncContainerMembers(pSource);
+	SkillApi::SyncContainerMembers(pTarget);
 }
 
 AttachEffect* InheritAE(TechnoStatus* pBoxStatus, TechnoStatus*& pGiftStatus)

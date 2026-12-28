@@ -20,7 +20,7 @@
 #include <Ext/TechnoType/Spawn.h>
 #include <Ext/TechnoType/TechnoStatus.h>
 #include <Ext/TechnoType/TurretAngle.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 
 #pragma region Unit Deploy
 DEFINE_HOOK(0x6FF8F1, TechnoClass_DeployFire, 0x6)
@@ -598,7 +598,7 @@ DEFINE_HOOK(0x73C7AC, UnitClass_DrawSHP_SkillBodyFrame, 0x6)
 	GET(UnitClass*, pUnit, EBP);
 	GET(int, frame, EBX);
 
-	const int custom = SkillStatus::TryGetSHPBodyFrame(pUnit);
+	const int custom = SkillApi::TryGetSHPBodyFrame(pUnit);
 	if (custom >= 0)
 	{
 		frame = custom;

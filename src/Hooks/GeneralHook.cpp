@@ -12,7 +12,7 @@
 #include <Common/INI/INIConstant.h>
 #include <Ext/Common/PlacementManager.h>
 #include <Ext/ObjectType/AttachEffect.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 
 #include <Ext/Helper/MathEx.h>
 
@@ -51,7 +51,7 @@ public:
 		EventSystems::General.AddHandler(Events::ScenarioClearClassesEvent, PlacementManager::Clear);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, FireSuperManager::Update);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, PlacementManager::Update);
-		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, SkillStatus::OnLogicUpdate);
+		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, SkillApi::OnLogicUpdate);
 		EventSystems::Logic.AddHandler(Events::LogicUpdateEvent, AttachEffect::OnLogicUpdateAll);
 	}
 };

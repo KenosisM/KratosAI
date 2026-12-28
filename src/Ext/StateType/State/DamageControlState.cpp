@@ -3,7 +3,7 @@
 #include <algorithm>
 
 #include <Ext/EffectType/Effect/DamageControlEffect.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 #include <Ext/Helper/MathEx.h>
 #include <Ext/Helper/Scripts.h>
 
@@ -281,7 +281,7 @@ void DamageControlState::OnReceiveDamage(args_ReceiveDamage* args)
 				pTechno->Health = 1;
 				if (oldHealth != pTechno->Health)
 				{
-					SkillStatus::OnHealthChanged(
+					SkillApi::OnHealthChanged(
 						pTechno, oldHealth, pTechno->Health);
 				}
 			}
@@ -303,7 +303,7 @@ void DamageControlState::OnReceiveDamage(args_ReceiveDamage* args)
 			{
 				const int oldHealth = pTechno->Health;
 				pTechno->Health += -damage;
-				SkillStatus::OnHealthChanged(
+				SkillApi::OnHealthChanged(
 					pTechno, oldHealth, pTechno->Health);
 			}
 			*args->Damage = 0;

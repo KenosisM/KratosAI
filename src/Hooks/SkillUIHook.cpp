@@ -4,6 +4,7 @@
 #include <EventClass.h>
 #include <FootClass.h>
 #include <InfantryClass.h>
+#include <InputManagerClass.h>
 #include <MouseClass.h>
 #include <cstddef>
 #include <Helpers/Macro.h>
@@ -593,8 +594,10 @@ DEFINE_HOOK(0x44752C, BuildingClass_WhatActionObject_OccupantSkill, 0x6)
 	GET_STACK(bool, disallowForce, 0x24);
 	if (pBuilding && pObject && pBuilding->Occupants.Count > 0)
 	{
+		const bool forceFireKey = (InputManagerClass::Instance && InputManagerClass::Instance->IsForceFireKeyPressed())
+			|| ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
 		const Action next = SkillStatus::EvaluateBuildingOccupantWhatActionObject(
-			pBuilding, pObject, disallowForce, currentAction);
+			pBuilding, pObject, disallowForce, currentAction, forceFireKey);
 		if (next != currentAction)
 		{
 			R->EBX(static_cast<DWORD>(next));
@@ -612,8 +615,10 @@ DEFINE_HOOK(0x44776D, BuildingClass_WhatActionCell_OccupantSkill, 0x5)
 	GET_STACK(bool, disallowForce, 0x24);
 	if (pBuilding && pCell && pBuilding->Occupants.Count > 0)
 	{
+		const bool forceFireKey = (InputManagerClass::Instance && InputManagerClass::Instance->IsForceFireKeyPressed())
+			|| ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
 		const Action next = SkillStatus::EvaluateBuildingOccupantWhatActionCell(
-			pBuilding, *pCell, disallowForce, currentAction);
+			pBuilding, *pCell, disallowForce, currentAction, forceFireKey);
 		if (next != currentAction)
 		{
 			R->EBX(static_cast<DWORD>(next));

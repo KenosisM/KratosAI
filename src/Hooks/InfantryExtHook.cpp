@@ -13,7 +13,7 @@
 #include <Extension/WarheadTypeExt.h>
 
 #include <Ext/TechnoType/TechnoStatus.h>
-#include <Ext/Skill/SkillStatus.h>
+#include <Ext/Skill/SkillApi.h>
 
 DEFINE_HOOK(0x5194EF, InfantryClass_DrawIt_InAir_Shadow_Skip, 0x5)
 {
@@ -68,7 +68,7 @@ DEFINE_HOOK_AGAIN(0x518F82, InfantryClass_GetCurrentFrame_SkillAction, 0x6)
 DEFINE_HOOK(0x518F29, InfantryClass_GetCurrentFrame_SkillAction, 0x5)
 {
 	GET(InfantryClass*, pInf, EBP);
-	const int custom = SkillStatus::TryGetInfantryActionFrame(pInf);
+	const int custom = SkillApi::TryGetInfantryActionFrame(pInf);
 
 	if (custom >= 0)
 	{

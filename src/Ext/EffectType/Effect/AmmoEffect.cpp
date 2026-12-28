@@ -1,5 +1,4 @@
 #include "AmmoEffect.h"
-#include <Ext/Skill/SkillStatus.h>
 
 #include <Ext/Helper/Finder.h>
 #include <Ext/Helper/FLH.h>
