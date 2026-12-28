@@ -25,7 +25,7 @@
 
 #include <Ext/Common/CommonStatus.h>
 #include <Ext/Skill/SkillApi.h>
-#include <Ext/Skill/SkillUI.h>
+#include <Ext/Skill/SkillUiBus.h>
 #include <Ext/Common/ExpandAnimsManager.h>
 #include <Ext/EffectType/Effect/StandEffect.h>
 #include <Ext/ObjectType/AttachEffect.h>
@@ -56,7 +56,7 @@ DEFINE_HOOK(0x6F3260, TechnoClass_CTOR, 0x5)
 DEFINE_HOOK(0x6F4500, TechnoClass_DTOR, 0x5)
 {
 	GET(TechnoClass*, pItem, ECX);
-	SkillUIManager::UnindexLiveUnit(pItem);
+	SkillUiBus::UnindexLiveUnit(pItem);
 	// 从ExtMap中删除
 	if (TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(pItem))
 	{
@@ -104,7 +104,7 @@ DEFINE_HOOK(0x70C264, TechnoClass_Save_Suffix, 0x5)
 DEFINE_HOOK(0x6F42ED, TechnoClass_Init, 0xA)
 {
 	GET(TechnoClass*, pThis, ESI);
-	SkillUIManager::IndexLiveUnit(pThis);
+	SkillUiBus::IndexLiveUnit(pThis);
 
 	if (auto pExt = TechnoExt::ExtMap.Find(pThis))
 	{
@@ -1479,7 +1479,7 @@ DEFINE_HOOK(0x6FA145, TechnoClass_Update_RankChanged, 0x6)
 	pThis->CurrentRanking = static_cast<Rank>(newRank);
 	if (oldRank != static_cast<int>(Rank::Invalid) && oldRank != newRank)
 	{
-		SkillUIManager::NotifyUnitAvailabilityChanged(pThis,
+		SkillUiBus::PublishUnitAvailabilityChanged(pThis,
 			SkillAvailabilityChangeReason::Veterancy);
 	}
 	return 0x6FA14B;

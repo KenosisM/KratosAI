@@ -155,7 +155,7 @@ void SkillStatus::SyncContainerMembers(TechnoClass* container)
 		status->SyncOccupantSkillInstances(building);
 	}
 	status->SyncPassengerSkillInstances();
-	SkillUIManager::NotifyContainerMembersChanged(container);
+	SkillUiBus::PublishContainerMembersChanged(container);
 }
 
 // Event-driven (no polling): called when a member's veterancy changes while it is
@@ -545,7 +545,7 @@ bool SkillStatus::EjectContainerMember(TechnoClass* container, TechnoClass* memb
 		}
 		reinterpret_cast<void(__thiscall*)(BuildingClass*)>(0x458200)(building);
 		building->UpdatePlacement(PlacementType::Redraw);
-		SkillUIManager::NotifyContainerMembersChanged(building);
+		SkillUiBus::PublishContainerMembersChanged(building);
 		return true;
 	}
 
@@ -587,7 +587,7 @@ bool SkillStatus::EjectContainerMember(TechnoClass* container, TechnoClass* memb
 		passenger->ForceMission(Mission::Guard);
 		passenger->QueueMission(Mission::Guard, false);
 		SkillStatus::SyncContainerMembers(container);
-		SkillUIManager::NotifyContainerMembersChanged(container);
+		SkillUiBus::PublishContainerMembersChanged(container);
 		return true;
 	}
 
@@ -697,6 +697,6 @@ bool SkillStatus::EjectContainerMember(TechnoClass* container, TechnoClass* memb
 	passenger->QueueMission(Mission::Move, false);
 	passenger->SetDestination(chosenMoveCell ? chosenMoveCell : chosenNearCell, true);
 	SkillStatus::SyncContainerMembers(container);
-	SkillUIManager::NotifyContainerMembersChanged(container);
+	SkillUiBus::PublishContainerMembersChanged(container);
 	return true;
 }

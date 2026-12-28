@@ -39,15 +39,15 @@ void SkillStatus::EnsureBusinessInitialized()
 	}
 	this->BusinessInitialized = true;
 	InitTechnoAmmoAndReload(this->pTechno);
-	SkillUIManager::IndexLiveUnit(this->pTechno);
+	SkillUiBus::IndexLiveUnit(this->pTechno);
 	this->RebuildRuntimes();
 	if (this->pTechno && this->IsUiRelevantUnit())
 	{
-		SkillUIManager::RegisterGlobalUnit(this->pTechno);
+		SkillUiBus::RegisterRelevantUnit(this->pTechno);
 	}
 	if (this->pTechno && this->pTechno->Owner)
 	{
-		SkillUIManager::NotifyHouseInventoryChanged(this->pTechno->Owner);
+		SkillUiBus::PublishHouseInventoryChanged(this->pTechno->Owner);
 	}
 	this->RefreshComponentActivity();
 }
@@ -358,10 +358,7 @@ void SkillStatus::OnUpdate()
 		{
 			const bool oldLimbo = this->LastLimbo;
 			this->LastLimbo = limbo;
-			SkillUIManager::EnqueueSkillUiEvent(
-				SkillUiEventType::UnitLimboChanged, this->pTechno,
-				nullptr, nullptr, oldLimbo ? 1 : 0, limbo ? 1 : 0);
-			SkillUIManager::NotifySelectionChanged();
+			SkillUiBus::PublishUnitLimboChanged(this->pTechno, oldLimbo, limbo, true);
 		}
 	}
 	if (this->pTechno && this->Reported)
@@ -908,7 +905,7 @@ void SkillStatus::ProcessNext()
 				if (this->pTechno->IsOwnedByCurrentPlayer)
 				{
 					std::vector<TechnoClass*> casters{ this->pTechno };
-					SkillUIManager::RequestPlayerTargeting(
+					SkillUiBus::RequestPlayerTargeting(
 						queued.SkillId, next->AllowGround ? 3 : 2, casters);
 				}
 			}
@@ -948,13 +945,11 @@ void SkillStatus::OnPut(CoordStruct* pCoords, DirType faceDir)
 	{
 		this->LastLimbo = false;
 		this->RefreshLimboTimerWatcher();
-		SkillUIManager::IndexLiveUnit(this->pTechno);
+		SkillUiBus::IndexLiveUnit(this->pTechno);
 		if (this->IsUiRelevantUnit())
 		{
-			SkillUIManager::RegisterGlobalUnit(this->pTechno);
-			SkillUIManager::EnqueueSkillUiEvent(
-				SkillUiEventType::UnitLimboChanged, this->pTechno,
-				nullptr, nullptr, wasLimbo ? 1 : 0, 0);
+			SkillUiBus::RegisterRelevantUnit(this->pTechno);
+			SkillUiBus::PublishUnitLimboChanged(this->pTechno, wasLimbo, false, false);
 		}
 	}
 	TechnoScript::OnPut(pCoords, faceDir);
@@ -970,9 +965,7 @@ void SkillStatus::OnRemove()
 		this->RefreshLimboTimerWatcher();
 		if (this->IsUiRelevantUnit())
 		{
-			SkillUIManager::EnqueueSkillUiEvent(
-				SkillUiEventType::UnitLimboChanged, this->pTechno,
-				nullptr, nullptr, wasLimbo ? 1 : 0, 1);
+			SkillUiBus::PublishUnitLimboChanged(this->pTechno, wasLimbo, true, false);
 		}
 	}
 	TechnoScript::OnRemove();
@@ -1024,7 +1017,7 @@ void SkillStatus::Clean()
 	this->Productions.clear();
 	this->ProductionQueues.clear();
 	this->Pending = {};
-	this->PendingReadyProduction = 0;
+	this->ReadyTicket.Reset();
 
 	this->CastQueue.clear();
 	this->CastQueueCursors.clear();
@@ -1166,7 +1159,8 @@ void SkillStatus::CollectSavedSkillSections(std::vector<std::string>& outSection
 		addId(skillId);
 	}
 	addId(this->Pending.SkillId);
-	addId(this->PendingReadyProduction);
+	addId(this->ReadyTicket.OwnerProductionId);
+	addId(this->ReadyTicket.BoundNextSkillId);
 	for (const QueuedCast& queued : this->CastQueue)
 	{
 		addId(queued.SkillId);
@@ -1210,7 +1204,7 @@ void SkillStatus::RebindAfterLoad()
 		{
 			g_ActiveActionStatus.erase(this->pTechno);
 		}
-		SkillUIManager::IndexLiveUnit(this->pTechno);
+		SkillUiBus::IndexLiveUnit(this->pTechno);
 		if (TechnoTypeExt::TypeData* typeData =
 			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(this->pTechno->GetTechnoType()))
 		{
@@ -1269,28 +1263,8 @@ void SkillStatus::ReportUiChange(uint64_t skillId, SkillUiChangeKind kind,
 	int oldValue, int newValue, const char* source, bool structural)
 {
 	this->InvalidateWorkCache();
-	const bool subscribed =
-		SkillUIManager::ShouldReport(this->pTechno, skillId);
-	const bool selected =
-		std::find(SkillUIManager::Instance.SelectedUnits.begin(),
-			SkillUIManager::Instance.SelectedUnits.end(), UnitKey(this->pTechno))
-			!= SkillUIManager::Instance.SelectedUnits.end();
-	if (!subscribed && !selected)
-	{
-		// No local panel and no global subscription: nothing to report.
-		// Structural events may still need to rebuild the global carrier index.
-		if (structural)
-		{
-			SkillUIManager::Instance.RefreshGlobalForUnit(this->pTechno);
-		}
-		return;
-	}
-	if (structural)
-	{
-		SkillUIManager::Instance.RefreshGlobalForUnit(this->pTechno);
-	}
-	SkillUIManager::EnqueueReport(this->pTechno, skillId,
-		oldValue, newValue, structural, source, kind);
+	SkillUiBus::ReportSkillChange(
+		this->pTechno, skillId, kind, oldValue, newValue, source, structural);
 }
 
 void SkillStatus::RefreshCostAffordability(bool checkMoney, bool checkCounter,
@@ -1298,7 +1272,7 @@ void SkillStatus::RefreshCostAffordability(bool checkMoney, bool checkCounter,
 	int availableMoney, const char* source)
 {
 	if (!this->pTechno
-		|| !SkillUIManager::IsUnitReported(this->pTechno))
+		|| !SkillUiBus::IsUnitObserved(this->pTechno))
 	{
 		return;
 	}
@@ -1308,7 +1282,7 @@ void SkillStatus::RefreshCostAffordability(bool checkMoney, bool checkCounter,
 	}
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
-		if (!SkillUIManager::ShouldReport(this->pTechno, skillId))
+		if (!SkillUiBus::IsSkillObserved(this->pTechno, skillId))
 		{
 			continue;
 		}
@@ -1397,7 +1371,7 @@ void SkillStatus::OnLogicUpdate(EventSystem* sender, Event e, void* args)
 		SkillUiReport::LimboTimerWatchers.end());
 	for (DWORD id : watchedIds)
 	{
-		TechnoClass* unit = SkillUIManager::FindUnitById(id);
+		TechnoClass* unit = SkillUiBus::FindUnitById(id);
 		if (!unit || !unit->InLimbo)
 		{
 			SkillUiReport::LimboTimerWatchers.erase(id);
@@ -1434,7 +1408,7 @@ void SkillStatus::OnObjectRemoved(TechnoClass* unit)
 	}
 	if (unit->Owner)
 	{
-		SkillUIManager::NotifyHouseInventoryChanged(unit->Owner);
+		SkillUiBus::PublishHouseInventoryChanged(unit->Owner);
 	}
 	SkillUiReport::MoneyWatchers.erase(unit->UniqueID);
 	SkillUiReport::LimboTimerWatchers.erase(unit->UniqueID);
@@ -1498,12 +1472,12 @@ void SkillStatus::OnMoneyChanged(HouseClass* house, int oldValue, int newValue)
 void SkillStatus::UpdateCostWatchers()
 {
 	bool needsMoney = false;
-	this->Reported = SkillUIManager::IsUnitReported(this->pTechno);
+	this->Reported = SkillUiBus::IsUnitObserved(this->pTechno);
 	if (this->Reported)
 	{
 		for (const auto& [skillId, runtime] : this->Runtimes)
 		{
-			if (!SkillUIManager::ShouldReport(this->pTechno, skillId))
+			if (!SkillUiBus::IsSkillObserved(this->pTechno, skillId))
 			{
 				continue;
 			}
@@ -1546,7 +1520,7 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 		this->RefreshComponentActivity();
 		if (this->pTechno)
 		{
-			SkillUIManager::RegisterGlobalUnit(this->pTechno);
+			SkillUiBus::RegisterRelevantUnit(this->pTechno);
 		}
 		this->ReportUiChange(data->Id, SkillUiChangeKind::SkillGrant,
 			0, 1, "grant-skill", true);
@@ -1571,11 +1545,11 @@ bool SkillStatus::GrantCommandSet(const std::string& commandSet)
 		this->RefreshComponentActivity();
 		if (this->pTechno)
 		{
-			SkillUIManager::RegisterGlobalUnit(this->pTechno);
+			SkillUiBus::RegisterRelevantUnit(this->pTechno);
 		}
 		this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 			0, 1, "grant-command-set", true);
-		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
+		SkillUiBus::PublishUnitAvailabilityChanged(this->pTechno,
 			SkillAvailabilityChangeReason::CommandSet);
 	}
 	return true;
@@ -1592,7 +1566,7 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 	this->RefreshComponentActivity();
 	this->ReportUiChange(0, SkillUiChangeKind::RequirementChange,
 		1, 0, "revoke-command-set", true);
-	SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
+	SkillUiBus::PublishUnitAvailabilityChanged(this->pTechno,
 		SkillAvailabilityChangeReason::CommandSet);
 	return true;
 }
@@ -1654,7 +1628,7 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 	this->RefreshComponentActivity();
 	if (this->pTechno)
 	{
-		SkillUIManager::RegisterGlobalUnit(this->pTechno);
+		SkillUiBus::RegisterRelevantUnit(this->pTechno);
 	}
 	this->ReportUiChange(skillId, SkillUiChangeKind::SkillGrant,
 		0, 1, "restore-skill", true);
@@ -1728,7 +1702,7 @@ bool SkillStatus::AddSkillInstance(const std::string& skill,
 		this->RefreshComponentActivity();
 		if (this->pTechno)
 		{
-			SkillUIManager::RegisterGlobalUnit(this->pTechno);
+			SkillUiBus::RegisterRelevantUnit(this->pTechno);
 		}
 		this->ReportUiChange(data->Id, SkillUiChangeKind::SkillGrant,
 			0, 1, "add-skill-instance", true);

@@ -19,17 +19,9 @@
 #include <Common/EventSystems/EventSystem.h>
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillTypeData.h>
+#include <Ext/Skill/SkillUiBus.h>
 
-enum class SkillUiChangeKind : uint8_t;
-enum class SkillAvailabilityChangeReason : uint8_t
-{
-	AttachEffect,
-	Veterancy,
-	CommandSet
-};
 struct SkillPanel;
-
-void SkillOwnerHook_Install(TechnoClass* unit);
 
 class SkillStatus;
 class TechnoTypeClass;

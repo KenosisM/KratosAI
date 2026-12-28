@@ -1,7 +1,7 @@
 #include "AttachEffectScript.h"
 
 #include <Ext/Helper/Status.h>
-#include <Ext/Skill/SkillUI.h>
+#include <Ext/Skill/SkillUiBus.h>
 #include <Ext/Common/PrintTextManager.h>
 
 #include "EffectScript.h"
@@ -392,7 +392,7 @@ void AttachEffectScript::Deactivate()
 	AliveCached = false;
 	if (wasActive)
 	{
-		SkillUIManager::NotifyUnitAvailabilityChanged(this->pTechno,
+		SkillUiBus::PublishUnitAvailabilityChanged(this->pTechno,
 			SkillAvailabilityChangeReason::AttachEffect);
 	}
 }

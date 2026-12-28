@@ -393,36 +393,42 @@ void SkillStatus::ApplySpawnType(const SkillTypeData* data, const std::string& s
 	{
 		// Building delivery is queued; Ready ownership transfers only after
 		// PlacementManager confirms the building was actually placed.
-		if (consumeReady && !this->Pending.ReadyConsumed)
+		if (consumeReady)
 		{
-			this->Pending.ReadyConsumed = true;
-			const uint64_t nextSkillId = data->Id;
-			const uint64_t readyOwner = this->PendingReadyProduction;
-			this->PendingReadyProduction = 0;
-			if (!PlacementManager::SetCallbacks(
-				static_cast<BuildingClass*>(spawned),
-				[this, readyOwner, nextSkillId](BuildingClass*)
-				{
-					this->MarkReadyOwnerConsumed(readyOwner, nextSkillId);
-				},
-				[](BuildingClass* failed)
-				{
-					if (failed && failed->InLimbo)
-					{
-						failed->UnInit();
-					}
-				}, this->pTechno))
+			uint64_t readyOwner = 0;
+			if (this->ReadyTicket.TryConsumeOnce(
+				data->Id, this->HasReadyNext(data->Id), readyOwner))
 			{
-				// No queue entry: do not consume Ready without a placement.
+				const uint64_t nextSkillId = data->Id;
+				if (!PlacementManager::SetCallbacks(
+					static_cast<BuildingClass*>(spawned),
+					[this, readyOwner, nextSkillId](BuildingClass*)
+					{
+						this->MarkReadyOwnerConsumed(readyOwner, nextSkillId);
+					},
+					[](BuildingClass* failed)
+					{
+						if (failed && failed->InLimbo)
+						{
+							failed->UnInit();
+						}
+					}, this->pTechno))
+				{
+					// No queue entry: do not consume Ready without a placement.
+				}
 			}
 		}
 		return;
 	}
 
-	if (consumeReady && !this->Pending.ReadyConsumed)
+	if (consumeReady)
 	{
-		this->Pending.ReadyConsumed = true;
-		this->MarkReadyNextConsumed(data->Id);
+		uint64_t readyOwner = 0;
+		if (this->ReadyTicket.TryConsumeOnce(
+			data->Id, this->HasReadyNext(data->Id), readyOwner))
+		{
+			this->MarkReadyOwnerConsumed(readyOwner, data->Id);
+		}
 	}
 
 
@@ -1077,13 +1083,10 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			return;
 		}
 
-		if (!this->Pending.Aiming)
+		if (this->Pending.Phase != PendingCastPhase::Aiming)
 		{
 			const int preserveSlot = (this->Pending.Active && this->Pending.SkillId == skillId)
 				? this->Pending.Ctx.Slot : this->Ctx.Slot;
-			const bool preserveConsumed = this->Pending.Active
-				&& this->Pending.SkillId == skillId
-				&& this->Pending.ReadyConsumed;
 			if (this->Pending.Active)
 			{
 				this->CancelPendingCast(true, this->Pending.SkillId == skillId);
@@ -1091,14 +1094,12 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
 				0, 1, "execute-aim");
 			this->Pending = {};
-			this->Pending.Active = true;
-			this->Pending.Aiming = true;
+			this->Pending.Phase = PendingCastPhase::Aiming;
 			this->Pending.SkillId = skillId;
 			this->Pending.Kind = targetKind;
 			this->Pending.Cell = cell;
 			this->Pending.Target = target;
 			this->Pending.AutoCast = autoCast;
-			this->Pending.ReadyConsumed = preserveConsumed;
 			this->Pending.Ctx = { this->Ctx.Channel, preserveSlot, forceFire };
 			if (!autoCast)
 			{
@@ -1111,7 +1112,6 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (!this->CanCast(skillId))
 	{
-
 		return;
 	}
 
@@ -1121,14 +1121,14 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	}
 	if (!this->Pending.Active)
 	{
-		this->Pending.ReadyConsumed = false;
+		this->ReadyTicket.Consumed = false;
 	}
 	const bool announcePending = !this->Pending.Active;
 
 	if (data->Windup.Duration > 0)
 	{
 		this->ApplyTeleport(data, data->Windup, cell);
-		this->BeginStage(data, data->Windup, this->Pending.Windup,
+		this->BeginStage(PendingCastPhase::Windup, data, data->Windup, this->Pending.Windup,
 			targetKind, cell, target, autoCast, false);
 
 		if (FootClass* foot = abstract_cast<FootClass*>(this->pTechno))
@@ -1150,12 +1150,20 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (!this->CanSpawnAt(data, cell))
 	{
+		if (!this->Pending.Active)
+		{
+			this->ReadyTicket.Reset();
+		}
 		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
 
 	if (this->IsReadyNextBlocked(data->Id))
 	{
+		if (!this->Pending.Active)
+		{
+			this->ReadyTicket.Reset();
+		}
 		SkillStatus::PlayFailFeedback(data);
 		return;
 	}
@@ -1163,6 +1171,10 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 	if (!this->Pay(data))
 	{
+		if (!this->Pending.Active)
+		{
+			this->ReadyTicket.Reset();
+		}
 		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
@@ -1176,8 +1188,7 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	this->StartChannel(data, targetKind, cell, target, autoCast);
 	if (!this->Pending.Active)
 	{
-		this->Pending.ReadyConsumed = false;
-		this->PendingReadyProduction = 0;
+		this->ReadyTicket.Reset();
 		if (announcePending)
 		{
 			this->ReportUiChange(skillId, SkillUiChangeKind::PendingEnd,
@@ -1269,7 +1280,6 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
 			0, 1, "request-approach");
 		this->Pending = {};
-		this->Pending.Active = true;
 		this->Pending.SkillId = skillId;
 		this->Pending.Kind = targetKind;
 		this->Pending.Cell = cell;
@@ -1280,28 +1290,23 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		// MinRange takes priority over any approach mode: back off first.
 		if (this->IsTooCloseForSkill(data, cell, data->MinRange))
 		{
-			if (data->UseRecordedPointForRange)
-			{
-				SkillStatus::PlayFailFeedback(data);
-				return;
-			}
-			this->Pending.Retreating = true;
+			this->Pending.Phase = PendingCastPhase::Retreating;
 			this->MoveAwayFromTarget(cell, data->MinRange + 1);
 			return;
 		}
 
 		if (data->ApproachTarget && targetKind == 2)
 		{
+			this->Pending.Phase = PendingCastPhase::EngineApproach;
 			AbstractClass* approachTarget = target.As_Object();
 			if (!approachTarget || !this->StartEngineApproach(approachTarget))
 			{
 				this->CancelPendingCast();
-
 			}
 			return;
 		}
 
-		this->Pending.RangeApproach = true;
+		this->Pending.Phase = PendingCastPhase::RangeApproach;
 		AbstractClass* moveDest = nullptr;
 		if (targetKind == 2)
 		{
@@ -1661,7 +1666,6 @@ bool SkillStatus::ForceCastAttackTarget(uint64_t sourceSkillId)
 	// External skill: no ownership/pending check. Build a fresh pending and
 	// aim it at the engine attack target of the AE victim.
 	this->Pending = {};
-	this->Pending.Active = true;
 	this->Pending.SkillId = sourceSkillId;
 	this->Pending.Kind = 2;
 	this->Pending.Cell = cell;
@@ -1682,20 +1686,18 @@ bool SkillStatus::IsAutoCastEnabled(uint64_t skillId)
 
 bool SkillStatus::HasPendingCast() const
 {
-	return this->Pending.Active;
+	return this->Pending.IsActive();
 }
 
 void SkillStatus::CancelPendingCast(bool report, bool keepReadyContext)
 {
 	this->StopActionAnim();
 	const uint64_t pendingSkill = this->Pending.SkillId;
-	const bool pendingActive = this->Pending.Active;
-	const bool keepConsumed = keepReadyContext && this->Pending.ReadyConsumed;
+	const bool pendingActive = this->Pending.IsActive();
 	this->Pending = {};
-	this->Pending.ReadyConsumed = keepConsumed;
 	if (!keepReadyContext)
 	{
-		this->PendingReadyProduction = 0;
+		this->ReadyTicket.Reset();
 		for (auto& [skillId, prod] : this->Productions)
 		{
 			prod.PendingPlace = false;
@@ -1712,14 +1714,8 @@ void SkillStatus::CancelPendingCast(bool report, bool keepReadyContext)
 
 bool SkillStatus::IsChanneling(uint64_t skillId) const
 {
-	if (!this->Pending.Active
-		|| (skillId != 0 && this->Pending.SkillId != skillId))
-	{
-		return false;
-	}
-	const SkillTypeData* data = SkillTypeRegistry::Get(this->Pending.SkillId);
-	return this->Pending.Channel.Timer > 0
-		|| (data && data->Channel.Infinite);
+	return this->Pending.Phase == PendingCastPhase::Channel
+		&& (skillId == 0 || this->Pending.SkillId == skillId);
 }
 
 bool SkillStatus::KillChanneling(const SkillChannelingFilter& filter)
@@ -1843,7 +1839,7 @@ void SkillStatus::OnOwnerChanged(HouseClass* oldOwner, HouseClass* newOwner)
 	{
 		this->CancelPendingCast(true, false);
 	}
-	this->PendingReadyProduction = 0;
+	this->ReadyTicket.Reset();
 	this->ClearRecordedClickPoint();
 	this->CastQueue.clear();
 	this->CastQueueCursors.clear();
@@ -2418,7 +2414,7 @@ void SkillStatus::ClearInfantryFacingLock()
 	this->InfantryLockedFacingRaw = 0;
 }
 
-void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& stage,
+void SkillStatus::BeginStage(PendingCastPhase phase, const SkillTypeData* data, const SkillStageData& stage,
 	SkillStageRuntime& runtime, uint8_t targetKind, CellStruct cell,
 	TargetClass target, bool autoCast, bool hooksBeforePending)
 {
@@ -2429,8 +2425,10 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 	this->LockInfantryFacing(targetKind, target, cell);
 	this->ApplyStageTarget(data, stage, targetKind, target, cell);
 	this->ApplyCommandLink(data, stage, targetKind, cell, target);
-	const bool preserveReadyConsumed = this->Pending.ReadyConsumed
-		&& this->Pending.SkillId == data->Id;
+	if (this->Pending.Active && this->Pending.SkillId != data->Id)
+	{
+		this->ReadyTicket.Reset();
+	}
 	const SkillCastContext preservedCtx{
 		this->Ctx.Channel,
 		(this->Pending.Active && this->Pending.SkillId == data->Id)
@@ -2441,13 +2439,12 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
 	}
 	this->Pending = {};
-	this->Pending.Active = true;
+	this->Pending.Phase = phase;
 	this->Pending.SkillId = data->Id;
 	this->Pending.Kind = targetKind;
 	this->Pending.Cell = cell;
 	this->Pending.Target = target;
 	this->Pending.AutoCast = autoCast;
-	this->Pending.ReadyConsumed = preserveReadyConsumed;
 	this->Pending.Ctx = preservedCtx;
 	if (!hooksBeforePending)
 	{
@@ -2484,11 +2481,14 @@ void SkillStatus::FinishStage(const SkillTypeData* data, const SkillStageData& s
 		stage.KillOccupying, stage.SpawnOnTerrains);
 	const bool hasImmediateSpawn = std::any_of(stage.Spawns.begin(), stage.Spawns.end(),
 		[](const SkillSpawnData& s) { return s.Interval <= 0 && !s.Type.empty(); });
-	if (spawnConsume && !hasImmediateSpawn && !this->Pending.ReadyConsumed
-		&& (this->PendingReadyProduction != 0 || this->HasReadyNext(data->Id)))
+	if (spawnConsume && !hasImmediateSpawn)
 	{
-		this->Pending.ReadyConsumed = true;
-		this->MarkReadyNextConsumed(data->Id);
+		uint64_t readyOwner = 0;
+		if (this->ReadyTicket.TryConsumeOnce(
+			data->Id, this->HasReadyNext(data->Id), readyOwner))
+		{
+			this->MarkReadyOwnerConsumed(readyOwner, data->Id);
+		}
 	}
 	this->ApplyRemoveEffectsEnd(stage);
 	this->ApplyGrantTechs(stage);
@@ -2666,14 +2666,13 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 		this->FinishStage(data, data->Cast, cell, target, true, true);
 		if (!this->Pending.Active)
 		{
-			this->Pending.ReadyConsumed = false;
-			this->PendingReadyProduction = 0;
+			this->ReadyTicket.Reset();
 		}
 		this->QueueNext(data, targetKind, cell, target);
 		return;
 	}
 
-	this->BeginStage(data, data->Cast, this->Pending.Cast,
+	this->BeginStage(PendingCastPhase::Cast, data, data->Cast, this->Pending.Cast,
 		targetKind, cell, target, autoCast, true);
 	this->StartStageAnim(data->Cast, false);
 }
@@ -2697,7 +2696,7 @@ void SkillStatus::StartChannel(const SkillTypeData* data, uint8_t targetKind,
 		this->StartCast(data, targetKind, cell, target, autoCast);
 		return;
 	}
-	this->BeginStage(data, data->Channel, this->Pending.Channel,
+	this->BeginStage(PendingCastPhase::Channel, data, data->Channel, this->Pending.Channel,
 		targetKind, cell, target, autoCast, true);
 	this->StartStageAnim(data->Channel, false);
 }
@@ -2806,7 +2805,7 @@ bool SkillStatus::StartEngineApproach(AbstractClass* target)
 
 	AbstractClass* oldTarget = this->pTechno->Target;
 	this->pTechno->Target = target;
-	this->Pending.EngineApproach = true;
+	this->Pending.Phase = PendingCastPhase::EngineApproach;
 	this->Pending.IssuingCommand = true;
 	// Normal attack call sites pass 0 to ApproachTarget.
 	approachTarget(this->pTechno, false);
@@ -2875,7 +2874,7 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRa
 	}
 
 	this->Pending.MoveCell = bestCell;
-	this->Pending.Retreating = true;
+	this->Pending.Phase = PendingCastPhase::Retreating;
 	if (CellClass* pTargetCell = MapClass::Instance->TryGetCellAt(bestCell))
 	{
 		this->IssueSimMoveTo(pTargetCell);
@@ -2884,7 +2883,7 @@ void SkillStatus::MoveAwayFromTarget(const CellStruct& targetCell, int desiredRa
 }
 void SkillStatus::ProcessPendingCast()
 {
-	if (!this->Pending.Active || !this->pTechno)
+	if (!this->Pending.IsActive() || !this->pTechno)
 	{
 		return;
 	}
@@ -2912,12 +2911,14 @@ void SkillStatus::ProcessPendingCast()
 		this->Pending.Cell = CellClass::Coord2Cell(target->GetCoords());
 	}
 
-	if (this->Pending.Cast.Timer > 0)
+	switch (this->Pending.Phase)
 	{
+	case PendingCastPhase::None:
+		return;
+
+	case PendingCastPhase::Cast:
 		--this->Pending.Cast.Timer;
-
 		this->TickStageRuntime(data, data->Cast, this->Pending.Cast, this->Pending.Target, this->Pending.Cell, true);
-
 		if (this->Pending.Cast.Timer <= 0)
 		{
 			this->FinishStage(data, data->Cast, this->Pending.Cell,
@@ -2927,17 +2928,15 @@ void SkillStatus::ProcessPendingCast()
 			this->CancelPendingCast();
 		}
 		return;
-	}
-	const bool infiniteChannel = data->Channel.Infinite;
-	if (infiniteChannel || this->Pending.Channel.Timer > 0)
+
+	case PendingCastPhase::Channel:
 	{
+		const bool infiniteChannel = data->Channel.Infinite;
 		if (!infiniteChannel)
 		{
 			--this->Pending.Channel.Timer;
 		}
-
 		this->TickStageRuntime(data, data->Channel, this->Pending.Channel, this->Pending.Target, this->Pending.Cell, false);
-
 		if (!infiniteChannel && this->Pending.Channel.Timer <= 0)
 		{
 			const PendingCastData pending = this->Pending;
@@ -2945,39 +2944,39 @@ void SkillStatus::ProcessPendingCast()
 				pending.Target, false, false);
 			this->CancelPendingCast(true, true);
 			this->StartCast(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
-			if (this->Pending.Cast.Timer <= 0)
+			if (!this->Pending.IsActive())
 			{
-				this->PendingReadyProduction = 0;
-				this->Pending.ReadyConsumed = false;
+				this->ReadyTicket.Reset();
 			}
 		}
 		return;
 	}
-	if (this->Pending.Windup.Timer > 0)
+
+	case PendingCastPhase::Windup:
 	{
 		this->TickStageRuntime(data, data->Windup, this->Pending.Windup, this->Pending.Target, this->Pending.Cell, false);
-
 		if (--this->Pending.Windup.Timer > 0)
 		{
 			return;
 		}
-
 		const PendingCastData pending = this->Pending;
 		this->FinishStage(data, data->Windup, pending.Cell,
 			pending.Target, false, true);
 		this->CancelPendingCast(true, true);
 		if (!this->CanCast(pending.SkillId) || !this->Pay(data))
 		{
-			this->PendingReadyProduction = 0;
-			this->Pending.ReadyConsumed = false;
+			this->ReadyTicket.Reset();
 			return;
 		}
 		this->StartChannel(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
-
+		if (!this->Pending.IsActive())
+		{
+			this->ReadyTicket.Reset();
+		}
 		return;
 	}
 
-	if (this->Pending.RangeApproach)
+	case PendingCastPhase::RangeApproach:
 	{
 		if (!this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
 		{
@@ -3012,10 +3011,14 @@ void SkillStatus::ProcessPendingCast()
 		const PendingCastData pending = this->Pending;
 		this->CancelPendingCast(true, true);
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+		if (!this->Pending.IsActive())
+		{
+			this->ReadyTicket.Reset();
+		}
 		return;
 	}
 
-	if (this->Pending.EngineApproach)
+	case PendingCastPhase::EngineApproach:
 	{
 		if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
 		{
@@ -3036,10 +3039,13 @@ void SkillStatus::ProcessPendingCast()
 
 		if (data->OpportunityFire)
 		{
-			// Battle-Fortress style: fire while still approaching.
 			const PendingCastData pending = this->Pending;
 			this->CancelPendingCast(true, true);
 			this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+			if (!this->Pending.IsActive())
+			{
+				this->ReadyTicket.Reset();
+			}
 			return;
 		}
 
@@ -3060,35 +3066,24 @@ void SkillStatus::ProcessPendingCast()
 			this->pTechno->Guard();
 		}
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+		if (!this->Pending.IsActive())
+		{
+			this->ReadyTicket.Reset();
+		}
 		return;
 	}
 
-	if (this->Pending.Retreating && !this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
-	{
-		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
-		if (foot && (foot->CurrentMission == Mission::Move || foot->Destination))
-		{
-			return;
-		}
-		this->Pending.Retreating = false;
-	}
-
-	if (this->Pending.Aiming)
+	case PendingCastPhase::Aiming:
 	{
 		if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
 		{
-			this->Pending.Aiming = false;
-			FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
-			if (!this->Pending.Retreating || !foot || (foot->CurrentMission != Mission::Move && !foot->Destination))
-			{
-				this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange + 1);
-			}
+			this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange + 1);
 			return;
 		}
 
 		if (!this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
 		{
-			this->Pending.Aiming = false;
+			this->Pending.Phase = PendingCastPhase::RangeMove;
 			this->MoveToRange(this->Pending.Cell, data->Range);
 			return;
 		}
@@ -3102,42 +3097,62 @@ void SkillStatus::ProcessPendingCast()
 		const PendingCastData pending = this->Pending;
 		this->CancelPendingCast(true, true);
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+		if (!this->Pending.IsActive())
+		{
+			this->ReadyTicket.Reset();
+		}
 		return;
 	}
 
-	if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
+	case PendingCastPhase::Retreating:
 	{
 		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
-		if (!this->Pending.Retreating || !foot || (foot->CurrentMission != Mission::Move && !foot->Destination))
+		if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
+		{
+			if (!foot || (foot->CurrentMission != Mission::Move && !foot->Destination))
+			{
+				this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange + 1);
+			}
+			return;
+		}
+		if (foot && (foot->CurrentMission == Mission::Move || foot->Destination))
+		{
+			return;
+		}
+		this->Pending.Phase = PendingCastPhase::RangeMove;
+		[[fallthrough]];
+	}
+
+	case PendingCastPhase::RangeMove:
+	{
+		if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
 		{
 			this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange + 1);
+			return;
 		}
-		return;
-	}
 
-	if (this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
-	{
-		const PendingCastData pending = this->Pending;
-		if (!pending.AutoCast)
+		if (this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
 		{
-			this->pTechno->Guard();
+			const PendingCastData pending = this->Pending;
+			if (!pending.AutoCast)
+			{
+				this->pTechno->Guard();
+			}
+			this->CancelPendingCast(true, true);
+			this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+			if (!this->Pending.IsActive())
+			{
+				this->ReadyTicket.Reset();
+			}
+			return;
 		}
-		this->CancelPendingCast(true, true);
-		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+
+		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
+		if (!foot || foot->CurrentMission == Mission::Stop || foot->CurrentMission == Mission::Guard)
+		{
+			this->MoveToRange(this->Pending.Cell, data->Range);
+		}
 		return;
 	}
-
-	FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
-	if (!foot)
-	{
-		this->Pending.Retreating = false;
-		this->MoveToRange(this->Pending.Cell, data->Range);
-		return;
-	}
-
-	if (foot->CurrentMission == Mission::Stop || foot->CurrentMission == Mission::Guard)
-	{
-		this->Pending.Retreating = false;
-		this->MoveToRange(this->Pending.Cell, data->Range);
 	}
 }

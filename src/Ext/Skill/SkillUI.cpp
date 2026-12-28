@@ -1,5 +1,6 @@
 #include <GameClasses.h>
 #include "SkillUI.h"
+#include "SkillValidate.h"
 #include "OriginalSidebar.h"
 #include <Ext/Common/CommonStatus.h>
 
@@ -3004,8 +3005,7 @@ void SkillUIManager::InitIO()
 	this->Spacing = ClampInt(this->Spacing, 0, 32);
 	this->FocusKey = ClampInt(this->FocusKey, 1, 255);
 
-
-
+	SkillValidate::ValidateLoadedRules(this->DefaultPassengerSets);
 }
 
 void SkillUIManager::RemoveUnit(TechnoClass* unit)
@@ -9904,5 +9904,103 @@ void SkillUIManager::OnGScreenRender(EventSystem* sender, Event e, void* args)
 	{
 		Debug::Log("[SkillUI] update unknown exception\n");
 		SkillUIManager::Instance.Hide();
+	}
+}
+
+namespace SkillUiBus
+{
+	void IndexLiveUnit(TechnoClass* unit)
+	{
+		SkillUIManager::IndexLiveUnit(unit);
+	}
+
+	void UnindexLiveUnit(TechnoClass* unit)
+	{
+		SkillUIManager::UnindexLiveUnit(unit);
+	}
+
+	TechnoClass* FindUnitById(DWORD uniqueId)
+	{
+		return SkillUIManager::FindUnitById(uniqueId);
+	}
+
+	void RegisterRelevantUnit(TechnoClass* unit)
+	{
+		SkillUIManager::RegisterGlobalUnit(unit);
+	}
+
+	bool IsUnitObserved(TechnoClass* unit)
+	{
+		return SkillUIManager::IsUnitReported(unit);
+	}
+
+	bool IsSkillObserved(TechnoClass* unit, uint64_t skillId)
+	{
+		return SkillUIManager::ShouldReport(unit, skillId);
+	}
+
+	void ReportSkillChange(TechnoClass* unit, uint64_t skillId,
+		SkillUiChangeKind kind, int oldValue, int newValue,
+		const char* source, bool structural)
+	{
+		if (!unit)
+		{
+			return;
+		}
+		const bool subscribed = SkillUIManager::ShouldReport(unit, skillId);
+		const bool selected = SkillUIManager::Instance.IsUnitSelected(unit);
+		if (!subscribed && !selected)
+		{
+			if (structural)
+			{
+				SkillUIManager::Instance.RefreshGlobalForUnit(unit);
+			}
+			return;
+		}
+		if (structural)
+		{
+			SkillUIManager::Instance.RefreshGlobalForUnit(unit);
+		}
+		SkillUIManager::EnqueueReport(
+			unit, skillId, oldValue, newValue, structural, source, kind);
+	}
+
+	void PublishUnitLimboChanged(TechnoClass* unit, bool wasLimbo, bool isLimbo,
+		bool notifySelection)
+	{
+		SkillUIManager::EnqueueSkillUiEvent(
+			SkillUiEventType::UnitLimboChanged, unit,
+			nullptr, nullptr, wasLimbo ? 1 : 0, isLimbo ? 1 : 0);
+		if (notifySelection)
+		{
+			SkillUIManager::NotifySelectionChanged();
+		}
+	}
+
+	void PublishUnitAvailabilityChanged(TechnoClass* unit,
+		SkillAvailabilityChangeReason reason)
+	{
+		SkillUIManager::NotifyUnitAvailabilityChanged(unit, reason);
+	}
+
+	void PublishHouseInventoryChanged(HouseClass* house)
+	{
+		SkillUIManager::NotifyHouseInventoryChanged(house);
+	}
+
+	void PublishHouseTechChanged(HouseClass* house)
+	{
+		SkillUIManager::NotifyHouseTechChanged(house);
+	}
+
+	void PublishContainerMembersChanged(TechnoClass* container)
+	{
+		SkillUIManager::NotifyContainerMembersChanged(container);
+	}
+
+	void RequestPlayerTargeting(uint64_t skillId, uint8_t targetKind,
+		const std::vector<TechnoClass*>& casters)
+	{
+		SkillUIManager::RequestPlayerTargeting(skillId, targetKind, casters);
 	}
 }

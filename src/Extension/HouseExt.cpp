@@ -1,5 +1,5 @@
 #include "HouseExt.h"
-#include <Ext/Skill/SkillUI.h>
+#include <Ext/Skill/SkillUiBus.h>
 #include <Ext/Helper/StringEx.h>
 
 namespace
@@ -65,7 +65,7 @@ void HouseTech::Grant(const std::string& tech, int amount)
 	if (!key.empty() && amount > 0)
 	{
 		this->TechStacks[key] += amount;
-		SkillUIManager::NotifyHouseTechChanged(this->Owner);
+		SkillUiBus::PublishHouseTechChanged(this->Owner);
 	}
 }
 
@@ -89,7 +89,7 @@ void HouseTech::Revoke(const std::string& tech, int amount)
 		{
 			this->TechStacks.erase(it);
 		}
-		SkillUIManager::NotifyHouseTechChanged(this->Owner);
+		SkillUiBus::PublishHouseTechChanged(this->Owner);
 	}
 }
 

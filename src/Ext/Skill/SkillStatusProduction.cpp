@@ -849,7 +849,7 @@ uint64_t SkillStatus::TakeReadyNextSkill(uint64_t productionSkillId)
 
 void SkillStatus::SetPendingReadyProduction(uint64_t productionSkillId)
 {
-	this->PendingReadyProduction = productionSkillId;
+	this->ReadyTicket.BindOwner(productionSkillId);
 }
 
 void SkillStatus::MarkReadyOwnerConsumed(uint64_t ownerProductionId, uint64_t nextSkillId)
@@ -897,8 +897,8 @@ void SkillStatus::MarkReadyOwnerConsumed(uint64_t ownerProductionId, uint64_t ne
 
 void SkillStatus::MarkReadyNextConsumed(uint64_t nextSkillId)
 {
-	const uint64_t owner = this->PendingReadyProduction;
-	this->PendingReadyProduction = 0;
+	const uint64_t owner = this->ReadyTicket.OwnerProductionId;
+	this->ReadyTicket.OwnerProductionId = 0;
 	this->MarkReadyOwnerConsumed(owner, nextSkillId);
 }
 bool SkillStatus::PlaceProductionAt(uint64_t skillId, const CellStruct& cell)

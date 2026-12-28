@@ -3,7 +3,7 @@
 #include <GameClasses.h>
 #include "SkillApi.h"
 #include "SkillStatus.h"
-#include <Ext/Skill/SkillUI.h>
+#include "SkillUiBus.h"
 #include <Ext/Skill/CommandUI.h>
 #include <Ext/Common/PlacementManager.h>
 #include <Ext/Common/CommonStatus.h>
@@ -63,12 +63,12 @@ namespace SkillStatusDetail
 
 	inline TechnoClass* FindTechnoById(DWORD id)
 	{
-		return SkillUIManager::FindUnitById(id);
+		return SkillUiBus::FindUnitById(id);
 	}
 
 	inline BuildingClass* FindBuildingById(DWORD id)
 	{
-		return abstract_cast<BuildingClass*>(SkillUIManager::FindUnitById(id));
+		return abstract_cast<BuildingClass*>(SkillUiBus::FindUnitById(id));
 	}
 
 	inline bool IsFacingAligned(const DirStruct& current, const DirStruct& desired, int tolerance = 0x100)

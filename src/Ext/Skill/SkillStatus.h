@@ -11,6 +11,7 @@
 
 #include <Ext/Skill/SkillRuntime.h>
 #include <Ext/Skill/SkillTypeData.h>
+#include <Ext/Skill/SkillUiBus.h>
 
 namespace SkillPerf
 {
@@ -24,32 +25,6 @@ namespace SkillPerf
 	extern uint64_t UIUpdateUs;
 	extern uint64_t DrawUs;
 }
-
-enum class SkillUiChangeKind : uint8_t
-{
-	CooldownStart,
-	CooldownExpire,
-	CooldownChange,
-	ChargeGain,
-	ChargeSpend,
-	ChargeChange,
-	AutoCastToggle,
-	ProductionStart,
-	ProductionSuspend,
-	ProductionResume,
-	ProductionProgress,
-	ProductionReady,
-	ProductionCancel,
-	ProductionPlace,
-	QueueChange,
-	PendingStart,
-	PendingEnd,
-	SkillGrant,
-	SkillRevoke,
-	RequirementChange,
-	CostChange,
-	CostGrant,
-};
 
 struct SkillUiChangeReport
 {
@@ -576,41 +551,37 @@ public:
 
 	struct PendingCastData
 	{
-		bool Active = false;
+		PendingCastPhase Phase = PendingCastPhase::None;
 		bool IssuingCommand = false;
 		uint64_t SkillId = 0;
 		uint8_t Kind = 0;
 		CellStruct Cell{};
 		TargetClass Target{};
 		CellStruct MoveCell{};
-		bool Aiming = false;
 		bool AutoCast = false;
-		bool Retreating = false;
-		bool EngineApproach = false;
-		bool RangeApproach = false;
-		bool ReadyConsumed = false;
 		SkillCastContext Ctx{};
 		SkillStageRuntime Windup{};
 		SkillStageRuntime Cast{};
 		SkillStageRuntime Channel{};
 
+		bool IsActive() const noexcept
+		{
+			return this->Phase != PendingCastPhase::None;
+		}
+		__declspec(property(get = IsActive)) bool Active;
+
 		template <typename T>
 		bool Serialize(T& stream)
 		{
 			return stream
-				.Process(this->Active)
+				.Process(this->Phase)
 				.Process(this->IssuingCommand)
 				.Process(this->SkillId)
 				.Process(this->Kind)
 				.Process(this->Cell)
 				.Process(this->Target)
 				.Process(this->MoveCell)
-				.Process(this->Aiming)
 				.Process(this->AutoCast)
-				.Process(this->Retreating)
-				.Process(this->EngineApproach)
-				.Process(this->RangeApproach)
-				.Process(this->ReadyConsumed)
 				.Process(this->Ctx)
 				.Process(this->Windup)
 				.Process(this->Cast)
@@ -669,7 +640,7 @@ public:
 	PendingCastData Pending{};
 	RecordedClickPoint RecordedPoint{};
 	RecordedClickPoint ActiveRecordedPoint{};
-	uint64_t PendingReadyProduction = 0;
+	SkillReadyTicket ReadyTicket{};
 	std::deque<QueuedCast> CastQueue{};
 	std::map<uint64_t, int> CastQueueCursors{};
 	uint64_t CastAdmissionSerial = 0;
@@ -693,7 +664,7 @@ public:
 			.Process(this->ActiveRecordedPoint)
 			.Process(this->InfantryFacingLocked)
 			.Process(this->InfantryLockedFacingRaw)
-			.Process(this->PendingReadyProduction)
+			.Process(this->ReadyTicket)
 			.Process(this->CastQueue)
 			.Process(this->CastQueueCursors)
 			.Process(this->FactoryPendingSpawns)
@@ -857,7 +828,7 @@ private:
 		uint8_t targetKind, CellStruct cell, TargetClass target);
 	void StartCast(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast);
 	void StartChannel(const SkillTypeData* data, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast);
-	void BeginStage(const SkillTypeData* data, const SkillStageData& stage,
+	void BeginStage(PendingCastPhase phase, const SkillTypeData* data, const SkillStageData& stage,
 		SkillStageRuntime& runtime, uint8_t targetKind, CellStruct cell,
 		TargetClass target, bool autoCast, bool hooksBeforePending);
 	void StartStageAnim(const SkillStageData& stage, bool force);
