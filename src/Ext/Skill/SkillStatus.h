@@ -237,13 +237,25 @@ public:
 	bool RemoveSkillInstancesBySourceUnit(DWORD sourceUnitId);
 	void RemoveSkillInstancesByChannelSource(SkillChannelSource source);
 	void SyncOccupantSkillInstances(BuildingClass* building);
-	void OnPassengerSkillAttach(FootClass* passenger);
-	void OnPassengerSkillDetach(FootClass* passenger);
+	void SyncPassengerSkillInstances();
+	void SyncContainerChannels(SkillChannelSource source,
+		const std::vector<std::pair<TechnoClass*, int>>& members);
+	// Rebuilds container-sourced channels from the real passenger/occupant lists
+	// (used by code paths that edit the lists without Attach/Detach hooks).
+	static void SyncContainerMembers(TechnoClass* container);
+	// Event entry: a transported/garrisoned member's veterancy changed, so its
+	// container must re-pick Passenger/Occupy Skills vs EliteSkills.
+	static void OnMemberVeterancyChanged(TechnoClass* member);
+	static void MarkContainerMembersDirty(TechnoClass* container);
+	void ReconcileContainerMembers();
+	// Set by container hooks; cleared by ReconcileContainerMembers on the next update.
+	bool MembersDirty = false;
 	static void OnContainerPassengerAttached(TechnoClass* container, FootClass* passenger);
 	static void OnContainerPassengerDetached(TechnoClass* container, FootClass* passenger);
 	static void OnContainerOccupantEntering(BuildingClass* building, InfantryClass* occupant);
 	static bool EjectContainerMember(TechnoClass* container, TechnoClass* member, bool isOccupant);
-	static bool OccupantSuppressesNativeFire(const InfantryClass* occupant);
+	static bool OccupantSuppressesNativeFire(const BuildingClass* building,
+		const InfantryClass* occupant);
 	static bool BuildingHasAnyNativeFireOccupant(const BuildingClass* building);
 	bool HasAnyOccupantSkillChannel() const;
 	static bool BuildingHasAnyOccupantSkill(const BuildingClass* building);
@@ -575,8 +587,7 @@ public:
 		bool EngineApproach = false;
 		bool RangeApproach = false;
 		bool ReadyConsumed = false;
-		bool ForceFire = false;
-		int CastSlot = 0;
+		SkillCastContext Ctx{};
 		SkillStageRuntime Windup{};
 		SkillStageRuntime Cast{};
 		SkillStageRuntime Channel{};
@@ -598,8 +609,7 @@ public:
 				.Process(this->EngineApproach)
 				.Process(this->RangeApproach)
 				.Process(this->ReadyConsumed)
-				.Process(this->ForceFire)
-				.Process(this->CastSlot)
+				.Process(this->Ctx)
 				.Process(this->Windup)
 				.Process(this->Cast)
 				.Process(this->Channel)
@@ -667,6 +677,8 @@ public:
 	bool Serialize(T& stream)
 	{
 		return stream
+			.Process(this->RuntimesInitialized)
+			.Process(this->BusinessInitialized)
 			.Process(this->Runtimes)
 			.Process(this->GrantedCommandSets)
 			.Process(this->SkillEffectStacks)
@@ -752,13 +764,11 @@ private:
 	std::map<std::string, std::vector<CommandSetEffectStackEntry>> CommandSetEffectStacks{};
 	uint64_t NextEffectStackSequence = 1;
 
-	int ForcedCastChannel = -1;
-	int ActiveCastSlot = 0;
-	bool ActiveForceFire = false;
+	SkillCastContext Ctx{};
 
 	bool IsManualForceFireActive() const
 	{
-		return this->ActiveForceFire || (this->Pending.Active && this->Pending.ForceFire);
+		return this->Ctx.ForceFire || (this->Pending.Active && this->Pending.Ctx.ForceFire);
 	}
 
 	void RecomputeSkillEffectStack(uint64_t skillId);

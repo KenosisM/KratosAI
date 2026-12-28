@@ -55,21 +55,65 @@ struct SkillRuntimeChannel
 	}
 };
 
-// Runtime state for one unit x one skill (supports 1 primary + N extra channels).
-struct SkillRuntime
+// Everything that identifies *how* one cast is executed. Carried inside Pending
+// across stages (windup/aim/approach) and applied through CastContextScope, so no
+// call site has to hand-roll save/restore of ambient members.
+struct SkillCastContext
+{
+	int Channel = -1;       // channel to pay with (-1 = first ready channel)
+	int Slot = 0;           // FLH/muzzle slot of that channel
+	bool ForceFire = false; // manual force-fire (ignores target allegiance)
+
+	template <typename T>
+	bool Serialize(T& stream)
+	{
+		return stream
+			.Process(this->Channel)
+			.Process(this->Slot)
+			.Process(this->ForceFire)
+			.Success();
+	}
+
+	bool Load(ExStreamReader& stream)
+	{
+		return this->Serialize(stream);
+	}
+
+	bool Save(ExStreamWriter& stream) const
+	{
+		return const_cast<SkillCastContext*>(this)->Serialize(stream);
+	}
+};
+
+struct SkillCastContextScope
+{
+	SkillCastContext& Ref;
+	SkillCastContext Prev;
+
+	SkillCastContextScope(SkillCastContext& ref, const SkillCastContext& next)
+		: Ref(ref), Prev(ref)
+	{
+		this->Ref = next;
+	}
+
+	~SkillCastContextScope()
+	{
+		this->Ref = this->Prev;
+	}
+
+	SkillCastContextScope(const SkillCastContextScope&) = delete;
+	SkillCastContextScope& operator=(const SkillCastContextScope&) = delete;
+};
+
+// Runtime state for one unit x one skill. Channel 0 is the SkillRuntime itself (it
+// derives from SkillRuntimeChannel); channels 1..N live in ExtraChannels. Always
+// address a channel through Ch(index) so channel 0 is never a special case.
+struct SkillRuntime : SkillRuntimeChannel
 {
 	uint64_t SkillId = 0;   // stable FNV-1a of the canonical section name
 	SkillTypeData* Data = nullptr; // cached, not serialized
 	int Order = 0;          // order in the unit's Skills= list, for UI only
-	int Cooldown = 0;       // primary channel remaining cooldown frames
-	int ChargeCount = 0;    // primary channel current charges
-	int RechargeTimer = 0;  // primary channel frames until next charge
 	bool AutoCastEnabled = false;
-	int AutoCastTimer = 0;  // primary channel autocast timer
-	SkillChannelSource PrimarySource = SkillChannelSource::Base;
-	DWORD PrimarySourceUnitId = 0;
-	std::string PrimarySourceEffectId{};
-	int PrimarySlotHint = 0;
 	std::vector<SkillRuntimeChannel> ExtraChannels{};
 	int LastAvailability = -1; // cached UI availability, not serialized
 	int LastCostAffordable = -1; // cached cost affordability, not serialized
@@ -79,21 +123,31 @@ struct SkillRuntime
 		return 1 + static_cast<int>(this->ExtraChannels.size());
 	}
 
+	SkillRuntimeChannel& Ch(int index)
+	{
+		return index <= 0
+			? static_cast<SkillRuntimeChannel&>(*this)
+			: this->ExtraChannels[static_cast<size_t>(index - 1)];
+	}
+
+	const SkillRuntimeChannel& Ch(int index) const
+	{
+		return index <= 0
+			? static_cast<const SkillRuntimeChannel&>(*this)
+			: this->ExtraChannels[static_cast<size_t>(index - 1)];
+	}
+
 	template <typename T>
 	bool Serialize(T& stream)
 	{
+		if (!SkillRuntimeChannel::Serialize(stream))
+		{
+			return false;
+		}
 		return stream
 			.Process(this->SkillId)
 			.Process(this->Order)
-			.Process(this->Cooldown)
-			.Process(this->ChargeCount)
-			.Process(this->RechargeTimer)
 			.Process(this->AutoCastEnabled)
-			.Process(this->AutoCastTimer)
-			.Process(this->PrimarySource)
-			.Process(this->PrimarySourceUnitId)
-			.Process(this->PrimarySourceEffectId)
-			.Process(this->PrimarySlotHint)
 			.Process(this->ExtraChannels)
 			.Success();
 	}

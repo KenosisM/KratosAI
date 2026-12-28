@@ -73,6 +73,7 @@ static CellStruct ResolveClickCellFromMouse();
 SkillUIManager SkillUIManager::Instance{};
 namespace
 {
+	ConvertClass* LookupPanelPalette(const std::string& name);
 	constexpr int GadgetVtableSlots = 33;
 
 	struct SkillPreviewResourceCache
@@ -2197,7 +2198,26 @@ bool SkillButton::Draw(bool forced)
 		return false;
 	}
 	RectangleStruct rect{ drawX, drawY, this->Width, this->Height };
-	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
+	if (!this->Button->Background.empty() && !this->Button->BackgroundSHPLoaded)
+	{
+		this->Button->BackgroundSHPLoaded = true;
+		this->Button->BackgroundSHP = FileSystem::LoadSHPFile(this->Button->Background.c_str());
+	}
+	if (this->Button->DrawBackground)
+	{
+		surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
+	}
+	if (this->Button->BackgroundSHP)
+	{
+		Point2D location{ drawX, drawY };
+		RectangleStruct bounds = surface->GetRect();
+		ConvertClass* bgPalette = this->Button->BackgroundPalette.empty()
+			? FileSystem::CAMEO_PAL : LookupPanelPalette(this->Button->BackgroundPalette);
+		surface->DrawSHP(bgPalette, this->Button->BackgroundSHP,
+			this->Button->BackgroundFrame, &location, &bounds,
+			BlitterFlags::bf_400, 0, 0, ZGradient::Ground, 1000,
+			0, nullptr, 0, 0, 0);
+	}
 	if (this->Button->IconSHP)
 	{
 		Point2D location{ drawX, drawY };

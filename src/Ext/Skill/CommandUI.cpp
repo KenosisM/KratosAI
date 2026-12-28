@@ -427,6 +427,16 @@ CommandButtonData* CommandSetRegistry::GetButton(const std::string& id)
 	data.Icon = GeneralUtils::EnsureExtension(ReadString(reader, "Icon", ""), ".shp");
 	data.IconFrame = ReadInt(reader, "IconFrame", 0);
 	data.IconPCX = GeneralUtils::EnsureExtension(ReadString(reader, "IconPCX", ""), ".pcx");
+	data.Background = GeneralUtils::EnsureExtension(ReadString(reader, "Background", ""), ".shp");
+	data.BackgroundFrame = std::max(0, ReadInt(reader, "BackgroundFrame", 0));
+	data.BackgroundPalette = GeneralUtils::EnsureExtension(ReadString(reader, "BackgroundPalette", ""), ".pal");
+	{
+		bool drawBg = true;
+		if (reader->TryGet("UI.DrawBackground", drawBg))
+		{
+			data.DrawBackground = drawBg;
+		}
+	}
 	data.UIName = ReadString(reader, "UIName", "");
 	data.Text = ReadString(reader, "Text", "");
 	data.Description = ReadString(reader, "Description", "");

@@ -412,6 +412,23 @@ namespace
 				reinterpret_cast<uintptr_t>(cargo) - offsetof(TechnoClass, Passengers))
 			: nullptr;
 	}
+
+	inline bool IsPassengerOf(PassengersClass* cargo, FootClass* candidate)
+	{
+		if (!cargo || !candidate)
+		{
+			return false;
+		}
+		for (const FootClass* p = cargo->FirstPassenger; p;
+			p = abstract_cast<FootClass*>(p->NextObject))
+		{
+			if (p == candidate)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 }
 
 // CargoClass::Attach (0x4733A0, prologue `push esi; mov esi, [esp+8]` = 5 bytes)
@@ -448,7 +465,7 @@ DEFINE_HOOK(0x4734B0, PassengersClass_DetachSpecific_SkillUI, 0x5)
 {
 	GET(PassengersClass*, pCargo, ECX);
 	GET_STACK(FootClass*, pPassenger, 0x4);
-	if (pPassenger)
+	if (pPassenger && IsPassengerOf(pCargo, pPassenger))
 	{
 		if (TechnoClass* transport = TransportFromPassengers(pCargo))
 		{
@@ -547,12 +564,12 @@ DEFINE_HOOK(0x452752, BuildingClass_GetOccupyWeapon_SkillUI, 0x6)
 	GET(BuildingClass*, pBuilding, ESI);
 	GET(int, occIdx, EAX);
 	if (pBuilding && occIdx >= 0 && occIdx < pBuilding->Occupants.Count
-		&& SkillStatus::OccupantSuppressesNativeFire(pBuilding->Occupants.Items[occIdx]))
+		&& SkillStatus::OccupantSuppressesNativeFire(pBuilding, pBuilding->Occupants.Items[occIdx]))
 	{
 		for (int step = 1; step < pBuilding->Occupants.Count; ++step)
 		{
 			const int nextIdx = (occIdx + step) % pBuilding->Occupants.Count;
-			if (!SkillStatus::OccupantSuppressesNativeFire(pBuilding->Occupants.Items[nextIdx]))
+			if (!SkillStatus::OccupantSuppressesNativeFire(pBuilding, pBuilding->Occupants.Items[nextIdx]))
 			{
 				pBuilding->FiringOccupantIndex = nextIdx;
 				R->EAX(nextIdx);

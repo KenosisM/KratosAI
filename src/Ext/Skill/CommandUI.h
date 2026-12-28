@@ -71,6 +71,15 @@ struct CommandButtonData
 	BSurface* IconSurface = nullptr;
 	bool IconLoaded = false;
 
+	// Per-button background (drawn under the icon). DrawBackground=no also skips
+	// the default dark button fill.
+	std::string Background{};
+	int BackgroundFrame = 0;
+	std::string BackgroundPalette{};
+	SHPStruct* BackgroundSHP = nullptr;
+	bool BackgroundSHPLoaded = false;
+	bool DrawBackground = true;
+
 	std::string UIName{};
 	const wchar_t* UIText = nullptr;
 	bool UITextLoaded = false;
