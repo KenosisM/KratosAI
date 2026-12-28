@@ -39,6 +39,7 @@ namespace SkillUiReport
 #include <HouseClass.h>
 #include <BuildingClass.h>
 #include <BuildingTypeClass.h>
+#include <InputManagerClass.h>
 #include <AnimTypeClass.h>
 #include <FileSystem.h>
 #include <Surface.h>
@@ -92,14 +93,109 @@ namespace
 		}
 		return false;
 	}
-	bool RuntimeHasTimerWork(const SkillRuntime& runtime, const SkillTypeData* data)
+	bool ChannelHasTimerWork(int cooldown, int chargeCount, int rechargeTimer,
+		const SkillTypeData* data)
 	{
-		if (runtime.Cooldown > 0 || runtime.RechargeTimer > 0)
+		if (cooldown > 0 || rechargeTimer > 0)
 		{
 			return true;
 		}
 		return data && data->MaxCharges > 0 && data->ChargeTime > 0
-			&& runtime.ChargeCount < data->MaxCharges;
+			&& chargeCount < data->MaxCharges;
+	}
+
+	bool RuntimeHasTimerWork(const SkillRuntime& runtime, const SkillTypeData* data)
+	{
+		if (ChannelHasTimerWork(runtime.Cooldown, runtime.ChargeCount,
+			runtime.RechargeTimer, data))
+		{
+			return true;
+		}
+		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
+		{
+			if (ChannelHasTimerWork(extra.Cooldown, extra.ChargeCount,
+				extra.RechargeTimer, data))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static_assert(offsetof(BuildingTypeClass, MuzzleFlash) == 0x1588,
+		"BuildingTypeClass::MuzzleFlash offset must match gamemd.exe (0x1588)");
+
+	int GetChannelSlotHint(const SkillRuntime& runtime, int channelIndex, const TechnoClass* owner = nullptr)
+	{
+		SkillChannelSource src = runtime.PrimarySource;
+		DWORD srcUnitId = runtime.PrimarySourceUnitId;
+		int hint = runtime.PrimarySlotHint >= 0 ? runtime.PrimarySlotHint : 0;
+		if (channelIndex > 0)
+		{
+			const size_t extraIdx = static_cast<size_t>(channelIndex - 1);
+			if (extraIdx < runtime.ExtraChannels.size())
+			{
+				const SkillRuntimeChannel& ch = runtime.ExtraChannels[extraIdx];
+				src = ch.Source;
+				srcUnitId = ch.SourceUnitId;
+				hint = ch.SlotHint >= 0 ? ch.SlotHint : channelIndex;
+			}
+			else
+			{
+				hint = channelIndex;
+			}
+		}
+
+		if (owner && srcUnitId != 0 && src == SkillChannelSource::Occupant)
+		{
+			if (const BuildingClass* bld = abstract_cast<const BuildingClass*>(owner))
+			{
+				for (int i = 0; i < bld->Occupants.Count; ++i)
+				{
+					if (const InfantryClass* occ = bld->Occupants.Items[i];
+						occ && occ->UniqueID == srcUnitId)
+					{
+						return i;
+					}
+				}
+			}
+		}
+		return hint;
+	}
+
+	SkillChannelSource GetChannelSource(const SkillRuntime& runtime, int channelIndex)
+	{
+		if (channelIndex <= 0)
+		{
+			return runtime.PrimarySource;
+		}
+		const size_t extraIdx = static_cast<size_t>(channelIndex - 1);
+		return extraIdx < runtime.ExtraChannels.size()
+			? runtime.ExtraChannels[extraIdx].Source
+			: SkillChannelSource::Base;
+	}
+
+	Point2D ConvertPixelOffsetToLepton(const Point2D& pixel)
+	{
+		Point2D result{ 0, 0 };
+		if (TacticalClass* tactical = TacticalClass::Instance)
+		{
+			using PixelToLeptonFn = Point2D*(__thiscall*)(
+				TacticalClass*, Point2D*, const Point2D*);
+			reinterpret_cast<PixelToLeptonFn>(0x6D2070)(tactical, &result, &pixel);
+		}
+		return result;
+	}
+
+	int GetBuildingOccupyRangeBonusCells(const BuildingClass* building)
+	{
+		if (!building || !building->Type)
+		{
+			return 0;
+		}
+		const int w = building->Type->GetFoundationWidth();
+		const int h = building->Type->GetFoundationHeight(false);
+		return std::max(0, std::min(w, h) / 2);
 	}
 
 	constexpr int64_t FixedScale = 1000;
@@ -194,23 +290,28 @@ namespace
 	}
 }
 
-void SkillStatus::EnsureAmmoInitialized()
+void SkillStatus::EnsureBusinessInitialized()
 {
-	if (!this->pTechno)
+	if (this->BusinessInitialized)
 	{
 		return;
 	}
-	TechnoTypeClass* type = this->pTechno->GetTechnoType();
-	if (!type || type->Ammo <= 0 || this->pTechno->Ammo >= 0)
+	this->BusinessInitialized = true;
+	if (this->pTechno)
 	{
-		return;
+		InitTechnoAmmoAndReload(this->pTechno);
+		SkillUIManager::IndexLiveUnit(this->pTechno);
 	}
-	int initial = type->InitialAmmo;
-	if (initial < 0)
+	this->RebuildRuntimes();
+	if (this->pTechno && this->IsUiRelevantUnit())
 	{
-		initial = type->Ammo;
+		SkillUIManager::RegisterGlobalUnit(this->pTechno);
 	}
-	this->pTechno->Ammo = initial;
+	if (this->pTechno && this->pTechno->Owner)
+	{
+		SkillUIManager::NotifyHouseInventoryChanged(this->pTechno->Owner);
+	}
+	this->RefreshComponentActivity();
 }
 
 #include <unordered_map>
@@ -301,24 +402,74 @@ void SkillStatus::Awake()
 	if (this->pTechno)
 	{
 		g_SkillStatusByTechno[this->pTechno] = this;
-		SkillUIManager::IndexLiveUnit(this->pTechno);
 	}
-	this->EnsureAmmoInitialized();
 	this->LastLimbo = this->pTechno ? this->pTechno->InLimbo : false;
-	RebuildRuntimes();
-	if (this->pTechno && this->IsUiRelevantUnit())
-	{
-		SkillUIManager::RegisterGlobalUnit(this->pTechno);
-	}
-	if (this->pTechno && this->pTechno->Owner)
-	{
-		SkillUIManager::NotifyHouseInventoryChanged(this->pTechno->Owner);
-	}
-	this->RefreshComponentActivity();
 }
 
 void SkillStatus::ProcessRuntimeRemaining(bool advanceAutoCastTimers)
 {
+	auto tickChannel = [&](uint64_t skillId, const SkillTypeData* data,
+		bool multiInstanceNoMaxCharges, bool autoCastEnabled,
+		int& cooldown, int& chargeCount, int& rechargeTimer, int& autoCastTimer)
+	{
+		if (cooldown > 0)
+		{
+			--cooldown;
+			if (cooldown == 0)
+			{
+				this->ReportUiChange(skillId,
+					multiInstanceNoMaxCharges
+						? SkillUiChangeKind::ChargeGain
+						: SkillUiChangeKind::CooldownExpire,
+					1, 0, "remaining");
+			}
+		}
+
+		if (data->MaxCharges > 0)
+		{
+			if (chargeCount >= data->MaxCharges)
+			{
+				rechargeTimer = 0;
+			}
+			else if (data->ChargeTime > 0)
+			{
+				if (rechargeTimer > 0)
+				{
+					--rechargeTimer;
+				}
+				if (rechargeTimer <= 0)
+				{
+					const int oldValue = chargeCount;
+					++chargeCount;
+					rechargeTimer = chargeCount < data->MaxCharges
+						? data->ChargeTime : 0;
+					this->ReportUiChange(skillId, SkillUiChangeKind::ChargeGain,
+						oldValue, chargeCount, "remaining");
+				}
+			}
+			else
+			{
+				rechargeTimer = 0;
+			}
+		}
+
+		if (advanceAutoCastTimers)
+		{
+#ifdef _DEBUG
+			if (cooldown > 0 || autoCastEnabled
+				|| (data->MaxCharges > 0 && data->ChargeTime > 0
+					&& chargeCount < data->MaxCharges))
+			{
+				++SkillPerf::StatusUpdateTicks;
+			}
+#endif
+			if (autoCastEnabled && autoCastTimer > 0)
+			{
+				--autoCastTimer;
+			}
+		}
+	};
+
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
 		SkillTypeData* data = runtime.Data ? runtime.Data : SkillTypeRegistry::Get(skillId);
@@ -326,59 +477,17 @@ void SkillStatus::ProcessRuntimeRemaining(bool advanceAutoCastTimers)
 		{
 			continue;
 		}
+		const bool multiInstanceNoMaxCharges = !runtime.ExtraChannels.empty()
+			&& data->MaxCharges <= 0 && !IsProductionSkill(data);
 
-		if (runtime.Cooldown > 0)
+		tickChannel(skillId, data, multiInstanceNoMaxCharges, runtime.AutoCastEnabled,
+			runtime.Cooldown, runtime.ChargeCount, runtime.RechargeTimer,
+			runtime.AutoCastTimer);
+		for (SkillRuntimeChannel& extra : runtime.ExtraChannels)
 		{
-			--runtime.Cooldown;
-			if (runtime.Cooldown == 0)
-			{
-				this->ReportUiChange(skillId, SkillUiChangeKind::CooldownExpire,
-					1, 0, "remaining");
-			}
-		}
-
-		if (data->MaxCharges > 0)
-		{
-			if (runtime.ChargeCount >= data->MaxCharges)
-			{
-				runtime.RechargeTimer = 0;
-			}
-			else if (data->ChargeTime > 0)
-			{
-				if (runtime.RechargeTimer > 0)
-				{
-					--runtime.RechargeTimer;
-				}
-				if (runtime.RechargeTimer <= 0)
-				{
-					const int oldValue = runtime.ChargeCount;
-					++runtime.ChargeCount;
-					runtime.RechargeTimer = runtime.ChargeCount < data->MaxCharges
-						? data->ChargeTime : 0;
-					this->ReportUiChange(skillId, SkillUiChangeKind::ChargeGain,
-						oldValue, runtime.ChargeCount, "remaining");
-				}
-			}
-			else
-			{
-				runtime.RechargeTimer = 0;
-			}
-		}
-
-		if (advanceAutoCastTimers)
-		{
-#ifdef _DEBUG
-			if (runtime.Cooldown > 0 || runtime.AutoCastEnabled
-				|| (data->MaxCharges > 0 && data->ChargeTime > 0
-					&& runtime.ChargeCount < data->MaxCharges))
-			{
-				++SkillPerf::StatusUpdateTicks;
-			}
-#endif
-			if (runtime.AutoCastEnabled && runtime.AutoCastTimer > 0)
-			{
-				--runtime.AutoCastTimer;
-			}
+			tickChannel(skillId, data, multiInstanceNoMaxCharges, runtime.AutoCastEnabled,
+				extra.Cooldown, extra.ChargeCount, extra.RechargeTimer,
+				extra.AutoCastTimer);
 		}
 	}
 }
@@ -435,9 +544,11 @@ void SkillStatus::InvalidateWorkCache() const
 
 bool SkillStatus::ScanPendingWork() const
 {
+	TechnoClass* ownerTechno = const_cast<SkillStatus*>(this)->pTechno;
 	if (this->ActionActive || this->ActionOneShot
 		|| this->Pending.Active
-		|| !this->CastQueue.empty() || this->AutoCastEnabledCount > 0)
+		|| !this->CastQueue.empty() || this->AutoCastEnabledCount > 0
+		|| (ownerTechno && ownerTechno->Target != nullptr && this->HasAnyOccupantSkillChannel()))
 	{
 		return true;
 	}
@@ -487,6 +598,7 @@ void SkillStatus::OnUnInit()
 
 void SkillStatus::OnUpdate()
 {
+	this->EnsureBusinessInitialized();
 #ifdef _DEBUG
 	++SkillPerf::StatusUpdateCalls;
 #endif
@@ -632,6 +744,188 @@ SkillRuntime* SkillStatus::EnsureRuntime(const SkillTypeData* data)
 		++this->AutoCastEnabledCount;
 	}
 	return &inserted.first->second;
+}
+
+SkillRuntimeChannel SkillStatus::MakeExtraChannel(const SkillTypeData* data,
+	SkillChannelSource source, DWORD sourceUnitId,
+	const std::string& sourceEffectId, int slotHint, int staggerIndex) const
+{
+	SkillRuntimeChannel channel{};
+	channel.Source = source;
+	channel.SourceUnitId = sourceUnitId;
+	channel.SourceEffectId = sourceEffectId;
+	channel.SlotHint = slotHint;
+	if (!data)
+	{
+		return channel;
+	}
+	channel.Cooldown = std::max(0, data->InitialCooldown);
+	TechnoClass* techno = const_cast<SkillStatus*>(this)->pTechno;
+	if (data->AutoCastInterval > 1)
+	{
+		const DWORD baseSeed = sourceUnitId != 0
+			? sourceUnitId
+			: (techno ? techno->UniqueID : 0u);
+		channel.AutoCastTimer = static_cast<int>(
+			(baseSeed + static_cast<DWORD>(std::max(0, staggerIndex)) * 5u)
+			% static_cast<DWORD>(data->AutoCastInterval));
+	}
+	if (data->MaxCharges > 0)
+	{
+		channel.ChargeCount = std::clamp(data->InitialCharges, 0, data->MaxCharges);
+		channel.RechargeTimer = channel.ChargeCount < data->MaxCharges
+			? data->ChargeTime : 0;
+	}
+	return channel;
+}
+
+int SkillStatus::GetEffectiveMaxCharges(const SkillTypeData* data,
+	const SkillRuntime& runtime) const
+{
+	if (!data || IsProductionSkill(data))
+	{
+		return data ? std::max(0, data->MaxCharges) : 0;
+	}
+	const int instances = runtime.InstanceCount();
+	if (data->MaxCharges > 0)
+	{
+		return instances * data->MaxCharges;
+	}
+	return instances > 1 ? instances : 0;
+}
+
+int SkillStatus::GetEffectiveChargeCount(const SkillTypeData* data,
+	const SkillRuntime& runtime) const
+{
+	if (!data)
+	{
+		return 0;
+	}
+	if (data->MaxCharges > 0)
+	{
+		int total = std::max(0, runtime.ChargeCount);
+		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
+		{
+			total += std::max(0, extra.ChargeCount);
+		}
+		return total;
+	}
+	if (!runtime.ExtraChannels.empty() && !IsProductionSkill(data))
+	{
+		int ready = runtime.Cooldown <= 0 ? 1 : 0;
+		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
+		{
+			if (extra.Cooldown <= 0)
+			{
+				++ready;
+			}
+		}
+		return ready;
+	}
+	return runtime.ChargeCount;
+}
+
+void SkillStatus::GetEffectiveClockState(const SkillTypeData* data,
+	const SkillRuntime& runtime, int& outBlockingCooldown,
+	int& outRechargeRemain, int& outRechargeDuration) const
+{
+	outBlockingCooldown = 0;
+	outRechargeRemain = 0;
+	outRechargeDuration = 0;
+	if (!data || IsProductionSkill(data))
+	{
+		outBlockingCooldown = runtime.Cooldown;
+		return;
+	}
+
+	if (data->MaxCharges > 0)
+	{
+		outRechargeDuration = std::max(1, data->ChargeTime);
+		int soonestRecharge = 0;
+		auto inspectChargeChannel = [&](int cooldown, int charges, int recharge)
+		{
+			if (charges < data->MaxCharges && recharge > 0)
+			{
+				soonestRecharge = (soonestRecharge <= 0)
+					? recharge : std::min(soonestRecharge, recharge);
+			}
+			(void)cooldown;
+		};
+		inspectChargeChannel(runtime.Cooldown, runtime.ChargeCount, runtime.RechargeTimer);
+		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
+		{
+			inspectChargeChannel(extra.Cooldown, extra.ChargeCount, extra.RechargeTimer);
+		}
+		outRechargeRemain = soonestRecharge;
+
+		if (this->FindReadyChannelIndex(data, runtime) < 0)
+		{
+			int minBlock = 0;
+			auto inspectBlock = [&](int cooldown, int charges)
+			{
+				if (charges > 0 && cooldown > 0)
+				{
+					minBlock = (minBlock <= 0) ? cooldown : std::min(minBlock, cooldown);
+				}
+			};
+			inspectBlock(runtime.Cooldown, runtime.ChargeCount);
+			for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
+			{
+				inspectBlock(extra.Cooldown, extra.ChargeCount);
+			}
+			outBlockingCooldown = minBlock;
+		}
+		return;
+	}
+
+	if (!runtime.ExtraChannels.empty())
+	{
+		outRechargeDuration = std::max(1, data->Cooldown);
+		int soonestCooldown = 0;
+		if (runtime.Cooldown > 0)
+		{
+			soonestCooldown = runtime.Cooldown;
+		}
+		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
+		{
+			if (extra.Cooldown > 0)
+			{
+				soonestCooldown = (soonestCooldown <= 0)
+					? extra.Cooldown : std::min(soonestCooldown, extra.Cooldown);
+			}
+		}
+		outRechargeRemain = soonestCooldown;
+		outBlockingCooldown = 0;
+		return;
+	}
+
+	outBlockingCooldown = runtime.Cooldown;
+}
+
+int SkillStatus::FindReadyChannelIndex(const SkillTypeData* data,
+	const SkillRuntime& runtime) const
+{
+	if (!data)
+	{
+		return -1;
+	}
+	auto isReady = [&](int cooldown, int charges)
+	{
+		return cooldown <= 0 && (data->MaxCharges <= 0 || charges > 0);
+	};
+	if (isReady(runtime.Cooldown, runtime.ChargeCount))
+	{
+		return 0;
+	}
+	for (size_t i = 0; i < runtime.ExtraChannels.size(); ++i)
+	{
+		const SkillRuntimeChannel& extra = runtime.ExtraChannels[i];
+		if (isReady(extra.Cooldown, extra.ChargeCount))
+		{
+			return static_cast<int>(i + 1);
+		}
+	}
+	return -1;
 }
 
 int SkillStatus::ReservedCharges(uint64_t skillId) const
@@ -916,25 +1210,50 @@ void SkillStatus::ProcessNext()
 
 void SkillStatus::ProcessAutoCast()
 {
-	if (!this->pTechno || this->Pending.Active || this->AutoCastEnabledCount <= 0)
+	if (!this->pTechno)
 	{
 		return;
 	}
 
-	const CellStruct myCell = CellClass::Coord2Cell(this->pTechno->GetCoords());
-	const CoordStruct myPos = this->pTechno->GetCoords();
+	BuildingClass* const asBuilding = abstract_cast<BuildingClass*>(this->pTechno);
+	const bool hasManualBuildingAttack = asBuilding
+		&& asBuilding->Occupants.Count > 0
+		&& asBuilding->Target != nullptr
+		&& asBuilding->CurrentMission == Mission::Attack
+		&& this->HasAnyOccupantSkillChannel();
+	if (this->AutoCastEnabledCount <= 0 && !hasManualBuildingAttack)
+	{
+		return;
+	}
+
+	const CoordStruct myPos = asBuilding
+		? asBuilding->GetCenterCoords() : this->pTechno->GetCoords();
+	const CellStruct myCell = CellClass::Coord2Cell(myPos);
+	TechnoClass* const focusedTarget = abstract_cast<TechnoClass*>(this->pTechno->Target);
 
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
 		SkillTypeData* data = runtime.Data
 			? runtime.Data : SkillTypeRegistry::Get(skillId);
-		if (!data || !runtime.AutoCastEnabled)
+		if (!data)
+		{
+			continue;
+		}
+		const bool runtimeHasOccupantChannel = asBuilding && (
+			runtime.PrimarySource == SkillChannelSource::Occupant
+			|| std::any_of(runtime.ExtraChannels.begin(), runtime.ExtraChannels.end(),
+				[](const SkillRuntimeChannel& ch) { return ch.Source == SkillChannelSource::Occupant; }));
+		if (!runtime.AutoCastEnabled && !(hasManualBuildingAttack && runtimeHasOccupantChannel))
 		{
 			continue;
 		}
 
 		if (IsProductionSkill(data))
 		{
+			if (this->Pending.Active)
+			{
+				continue;
+			}
 			if (runtime.AutoCastTimer <= 0)
 			{
 				runtime.AutoCastTimer = std::max(1, data->AutoCastInterval);
@@ -950,179 +1269,291 @@ void SkillStatus::ProcessAutoCast()
 			continue;
 		}
 
-		if (runtime.AutoCastTimer > 0)
+		const bool isInstantNonBlocking =
+			data->Windup.Duration <= 0
+			&& !data->Channel.Infinite && data->Channel.Duration <= 0
+			&& data->Cast.Duration <= 0
+			&& (data->Type == SkillType::Self
+				|| (asBuilding && !this->pTechno->HasTurret())
+				|| data->GetAimSettings().Weapon.OmniFire);
+
+		const int channelCount = runtime.InstanceCount();
+		if (this->Pending.Active && (!isInstantNonBlocking || channelCount <= 1))
+		{
+			if (!asBuilding || !isInstantNonBlocking)
+			{
+				continue;
+			}
+		}
+
+		const SkillAvailability availability = this->EvaluateAvailabilityRaw(data);
+		if (availability != SkillAvailability::Available
+			|| !this->CheckPreconditions(data))
 		{
 			continue;
 		}
 
-		runtime.AutoCastTimer = std::max(1, data->AutoCastInterval);
-		if (!this->CanCast(skillId))
+		for (int chIdx = 0; chIdx < channelCount; ++chIdx)
 		{
-			continue;
-		}
-
-		if (data->Type == SkillType::Self)
-		{
-			this->RequestCast(skillId, 0, myCell, TargetClass(), true);
-			if (this->Pending.Active)
+			const bool isOccupantChannel = asBuilding
+				&& GetChannelSource(runtime, chIdx) == SkillChannelSource::Occupant;
+			const bool manualAttackForChannel = hasManualBuildingAttack && isOccupantChannel;
+			if (!runtime.AutoCastEnabled && !manualAttackForChannel)
 			{
-				return;
-			}
-			continue;
-		}
-
-		if (!data->HasBuildingEffect() && !data->AllowAir && !data->AllowGroundTarget)
-		{
-			continue;
-		}
-
-		if (data->GlobalRange)
-		{
-			continue;
-		}
-
-		const bool aiAutoCast = data->AutoCastForAI
-			&& this->pTechno && this->pTechno->Owner
-			&& !this->pTechno->Owner->IsControlledByHuman();
-		const int range = aiAutoCast ? data->Range
-			: (data->AutoCastRange != 0 ? data->AutoCastRange : data->Range);
-		if (range == 0)
-		{
-			continue;
-		}
-
-		TechnoClass* bestTarget = nullptr;
-		long long bestDistance = 0;
-		const bool unlimitedRange = range < 0;
-		const long long maxRange = static_cast<long long>(range) * 256;
-		const long long minRange = static_cast<long long>(data->MinRange) * 256;
-		const bool autoCastMarks = data->AutoCastTargetFilter.HasMarks();
-		const bool targetMarks = data->Type == SkillType::Target
-			&& data->TargetFilter.HasMarks();
-		const bool shareMarks = autoCastMarks && targetMarks;
-		std::vector<std::string> marksBuffer{};
-		auto considerTarget = [&](TechnoClass* target)
-		{
-			if (!target || target == this->pTechno || !target->IsAlive || target->InLimbo)
-			{
-				return;
+				continue;
 			}
 
-		if (data->HasBuildingEffect())
-		{
-			if (!abstract_cast<BuildingClass*>(target))
-			{
-				return;
-			}
-		}
-		else
-		{
-			const bool airborne = target->IsInAir();
-			if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
-			{
-				return;
-			}
-		}
+			int& chTimer = (chIdx == 0)
+				? runtime.AutoCastTimer
+				: runtime.ExtraChannels[static_cast<size_t>(chIdx - 1)].AutoCastTimer;
+			const int chCooldown = (chIdx == 0)
+				? runtime.Cooldown
+				: runtime.ExtraChannels[static_cast<size_t>(chIdx - 1)].Cooldown;
+			const int chCharges = (chIdx == 0)
+				? runtime.ChargeCount
+				: runtime.ExtraChannels[static_cast<size_t>(chIdx - 1)].ChargeCount;
 
-		if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
-			|| !data->AutoCastTargetFilter.CanAffectType(target))
-		{
-			return;
-		}
-		const CoordStruct targetPos = target->GetCoords();
-		const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
-		const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
-		const long long distance = dx * dx + dy * dy;
-		if (!unlimitedRange && distance > maxRange * maxRange)
-		{
-			return;
-		}
-		if (data->MinRange > 0 && distance < minRange * minRange)
-		{
-			return;
-		}
-		if (bestTarget && distance >= bestDistance)
-		{
-			return;
-		}
-		if (autoCastMarks)
-		{
-			marksBuffer.clear();
-			if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+			if (!manualAttackForChannel)
 			{
-				targetAE->GetMarks(marksBuffer);
-			}
-			if (!data->AutoCastTargetFilter.OnMark(marksBuffer))
-			{
-				return;
-			}
-		}
-		if (data->Type == SkillType::Target
-			&& !this->IsValidTargetWithMarks(skillId, target,
-				shareMarks ? &marksBuffer : nullptr))
-		{
-			return;
-		}
-
-			if (!bestTarget || distance < bestDistance)
-			{
-				bestTarget = target;
-				bestDistance = distance;
-			}
-		};
-
-		if (unlimitedRange)
-		{
-			auto scanArray = [&](auto* array)
-			{
-				if (!array)
-				{
-					return;
-				}
-				for (int i = 0; i < array->Count; ++i)
-				{
-					considerTarget(array->GetItem(i));
-				}
-			};
-			scanArray(TechnoClass::Array.get());
-		}
-		else
-		{
-			for (CellSpreadEnumerator it(static_cast<size_t>(range)); it; ++it)
-			{
-				CellStruct cell = myCell;
-				cell.X = static_cast<short>(myCell.X + (*it).X);
-				cell.Y = static_cast<short>(myCell.Y + (*it).Y);
-				CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
-				if (!pCell)
+				if (chTimer > 0)
 				{
 					continue;
 				}
-
-				for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
-				{
-					considerTarget(abstract_cast<TechnoClass*>(object));
-				}
+				chTimer = std::max(1, data->AutoCastInterval);
 			}
-		}
 
-		if (bestTarget)
-		{
-			const CellStruct targetCell = CellClass::Coord2Cell(bestTarget->GetCoords());
-			this->RequestCast(skillId, 2, targetCell, TargetClass(bestTarget), true);
-			if (this->Pending.Active)
+			if (chCooldown > 0 || (data->MaxCharges > 0 && chCharges <= 0)
+				|| !this->CanPay(data))
+			{
+				continue;
+			}
+
+			if (this->Pending.Active && !isInstantNonBlocking)
 			{
 				return;
 			}
-			continue;
+
+			// Direct manual attack command on garrisoned building (`MISSION_ATTACK` + `TarCom`):
+			// supports enemy units, Ctrl force-fire on allies/neutrals/trees, and Ctrl ground cells!
+			if (manualAttackForChannel && data->Type == SkillType::Target
+				&& CanOccupantSkillEngageTarget(asBuilding, data, asBuilding->Target, true, true))
+			{
+				AbstractClass* manualTarget = asBuilding->Target;
+				const CoordStruct manualCoords = manualTarget->GetCoords();
+				const CellStruct manualCell = CellClass::Coord2Cell(manualCoords);
+				const uint8_t manualKind = abstract_cast<ObjectClass*>(manualTarget) ? 2 : 1;
+				const int prevForced = this->ForcedCastChannel;
+				const int prevSlot = this->ActiveCastSlot;
+				const bool prevForceFire = this->ActiveForceFire;
+				this->ForcedCastChannel = chIdx;
+				this->ActiveCastSlot = GetChannelSlotHint(runtime, chIdx, this->pTechno);
+				this->ActiveForceFire = true;
+				this->ExecuteCast(skillId, manualKind, manualCell, TargetClass(manualTarget), true);
+				this->ActiveForceFire = prevForceFire;
+				this->ForcedCastChannel = prevForced;
+				this->ActiveCastSlot = prevSlot;
+				chTimer = std::max(1, data->AutoCastInterval);
+				if (this->Pending.Active && !isInstantNonBlocking)
+				{
+					return;
+				}
+				continue;
+			}
+			if (!runtime.AutoCastEnabled)
+			{
+				continue;
+			}
+
+			if (data->Type == SkillType::Self)
+			{
+				const int prevForced = this->ForcedCastChannel;
+				const int prevSlot = this->ActiveCastSlot;
+				this->ForcedCastChannel = chIdx;
+				this->ActiveCastSlot = GetChannelSlotHint(runtime, chIdx, this->pTechno);
+				this->ExecuteCast(skillId, 0, myCell, TargetClass(), true);
+				this->ForcedCastChannel = prevForced;
+				this->ActiveCastSlot = prevSlot;
+				if (this->Pending.Active && !isInstantNonBlocking)
+				{
+					return;
+				}
+				continue;
+			}
+
+			if (!data->HasBuildingEffect() && !data->AllowAir && !data->AllowGroundTarget)
+			{
+				break;
+			}
+
+			if (data->GlobalRange)
+			{
+				break;
+			}
+
+			const bool aiAutoCast = data->AutoCastForAI
+				&& this->pTechno && this->pTechno->Owner
+				&& !this->pTechno->Owner->IsControlledByHuman();
+			int range = aiAutoCast ? data->Range
+				: (data->AutoCastRange != 0 ? data->AutoCastRange : data->Range);
+			if (range == 0)
+			{
+				break;
+			}
+			if (range > 0 && asBuilding
+				&& GetChannelSource(runtime, chIdx) == SkillChannelSource::Occupant)
+			{
+				range += GetBuildingOccupyRangeBonusCells(asBuilding);
+			}
+
+			TechnoClass* bestTarget = nullptr;
+			long long bestDistance = 0;
+			const bool unlimitedRange = range < 0;
+			const long long maxRange = static_cast<long long>(range) * 256;
+			const long long minRange = static_cast<long long>(data->MinRange) * 256;
+			const bool autoCastMarks = data->AutoCastTargetFilter.HasMarks();
+			const bool targetMarks = data->Type == SkillType::Target
+				&& data->TargetFilter.HasMarks();
+			const bool shareMarks = autoCastMarks && targetMarks;
+			std::vector<std::string> marksBuffer{};
+			auto considerTarget = [&](TechnoClass* target)
+			{
+				if (!target || target == this->pTechno || !target->IsAlive || target->InLimbo)
+				{
+					return;
+				}
+
+				if (data->HasBuildingEffect())
+				{
+					if (!abstract_cast<BuildingClass*>(target))
+					{
+						return;
+					}
+				}
+				else
+				{
+					const bool airborne = target->IsInAir();
+					if ((airborne && !data->AllowAir) || (!airborne && !data->AllowGroundTarget))
+					{
+						return;
+					}
+				}
+
+				if (!data->AutoCastTargetFilter.CanAffectHouse(this->pTechno->Owner, target->Owner)
+					|| !data->AutoCastTargetFilter.CanAffectType(target))
+				{
+					return;
+				}
+				const CoordStruct targetPos = target->GetCoords();
+				const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
+				const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
+				const long long distance = dx * dx + dy * dy;
+				if (!unlimitedRange && distance > maxRange * maxRange)
+				{
+					return;
+				}
+				if (data->MinRange > 0 && distance < minRange * minRange)
+				{
+					return;
+				}
+				if (bestTarget && distance >= bestDistance)
+				{
+					return;
+				}
+				if (autoCastMarks)
+				{
+					marksBuffer.clear();
+					if (AttachEffect* targetAE = GetAEManager<TechnoExt>(target))
+					{
+						targetAE->GetMarks(marksBuffer);
+					}
+					if (!data->AutoCastTargetFilter.OnMark(marksBuffer))
+					{
+						return;
+					}
+				}
+				if (data->Type == SkillType::Target
+					&& !this->IsValidTargetWithMarks(skillId, target,
+						shareMarks ? &marksBuffer : nullptr))
+				{
+					return;
+				}
+
+				if (!bestTarget || distance < bestDistance)
+				{
+					bestTarget = target;
+					bestDistance = distance;
+				}
+			};
+
+			if (focusedTarget)
+			{
+				considerTarget(focusedTarget);
+			}
+
+			if (!bestTarget)
+			{
+				if (unlimitedRange)
+				{
+					if (TechnoClass::Array)
+					{
+						for (int i = 0; i < TechnoClass::Array->Count; ++i)
+						{
+							considerTarget(TechnoClass::Array->GetItem(i));
+						}
+					}
+				}
+				else
+				{
+					for (CellSpreadEnumerator it(static_cast<size_t>(range)); it; ++it)
+					{
+						CellStruct cell = myCell;
+						cell.X = static_cast<short>(myCell.X + (*it).X);
+						cell.Y = static_cast<short>(myCell.Y + (*it).Y);
+						CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+						if (!pCell)
+						{
+							continue;
+						}
+
+						for (ObjectClass* object = pCell->FirstObject; object; object = object->NextObject)
+						{
+							considerTarget(abstract_cast<TechnoClass*>(object));
+						}
+					}
+				}
+			}
+
+			if (bestTarget)
+			{
+				const CellStruct targetCell = CellClass::Coord2Cell(bestTarget->GetCoords());
+				const int prevForced = this->ForcedCastChannel;
+				const int prevSlot = this->ActiveCastSlot;
+				this->ForcedCastChannel = chIdx;
+				this->ActiveCastSlot = GetChannelSlotHint(runtime, chIdx, this->pTechno);
+				if (isInstantNonBlocking && (channelCount > 1 || asBuilding))
+				{
+					this->ExecuteCast(skillId, 2, targetCell, TargetClass(bestTarget), true);
+				}
+				else
+				{
+					this->RequestCast(skillId, 2, targetCell, TargetClass(bestTarget), true);
+				}
+				this->ForcedCastChannel = prevForced;
+				this->ActiveCastSlot = prevSlot;
+				if (this->Pending.Active && !isInstantNonBlocking)
+				{
+					return;
+				}
+			}
 		}
 	}
 }
 void SkillStatus::OnPut(CoordStruct* pCoords, DirType faceDir)
 {
+	const bool wasLimbo = this->LastLimbo;
+	this->EnsureBusinessInitialized();
 	if (this->pTechno)
 	{
-		const bool wasLimbo = this->LastLimbo;
 		this->LastLimbo = false;
 		this->RefreshLimboTimerWatcher();
 		SkillUIManager::IndexLiveUnit(this->pTechno);
@@ -1325,6 +1756,7 @@ void SkillStatus::Clean()
 
 	this->Runtimes.clear();
 	this->RuntimesInitialized = false;
+	this->BusinessInitialized = false;
 	this->GrantedCommandSets.clear();
 	this->SkillEffectStacks.clear();
 	this->CommandSetEffectStacks.clear();
@@ -1370,6 +1802,9 @@ void SkillStatus::Clean()
 	this->Reported = false;
 	this->AutoCastEnabledCount = 0;
 	this->LastLimbo = false;
+	this->ForcedCastChannel = -1;
+	this->ActiveCastSlot = 0;
+	this->ActiveForceFire = false;
 }
 
 void SkillStatus::RebuildRuntimes()
@@ -1393,17 +1828,31 @@ void SkillStatus::RebuildRuntimes()
 	}
 
 	int order = 0;
+	int slotSeq = 0;
 	for (const auto& id : typeData->Skills)
 	{
 		// Auto-registration: the first reference to a section loads and caches it.
 		SkillTypeData* data = SkillTypeRegistry::GetOrRegister(id);
 		if (!data)
 		{
-
 			continue;
 		}
 
-		this->Runtimes[data->Id] = this->MakeRuntime(data, order++);
+		const int slotHint = slotSeq++;
+		auto existing = this->Runtimes.find(data->Id);
+		if (existing == this->Runtimes.end())
+		{
+			SkillRuntime created = this->MakeRuntime(data, order++);
+			created.PrimarySource = SkillChannelSource::Base;
+			created.PrimarySlotHint = slotHint;
+			this->Runtimes[data->Id] = std::move(created);
+		}
+		else
+		{
+			existing->second.ExtraChannels.push_back(this->MakeExtraChannel(
+				data, SkillChannelSource::Base, 0, {}, slotHint,
+				existing->second.InstanceCount()));
+		}
 	}
 	this->AutoCastEnabledCount = 0;
 	for (const auto& [skillId, runtime] : this->Runtimes)
@@ -1538,6 +1987,7 @@ void SkillStatus::RebindAfterLoad()
 		CommandSetRegistry::GetOrRegister(setName);
 	}
 	this->RuntimesInitialized = !this->Runtimes.empty();
+	this->BusinessInitialized = true;
 	this->AutoCastEnabledCount = 0;
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
@@ -1957,6 +2407,7 @@ void SkillStatus::ApplyDeferredProductionGrants(const SkillTypeData* data)
 
 void SkillStatus::StartProduction(uint64_t skillId)
 {
+	this->EnsureBusinessInitialized();
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (!data || !IsProductionSkill(data) || !this->pTechno)
 	{
@@ -3335,6 +3786,7 @@ void SkillStatus::UpdateCostWatchers()
 
 bool SkillStatus::GrantSkill(const std::string& skill)
 {
+	this->EnsureBusinessInitialized();
 	SkillTypeData* data = SkillTypeRegistry::GetOrRegister(skill);
 	if (!data)
 	{
@@ -3368,6 +3820,7 @@ bool SkillStatus::GrantCommandSet(const std::string& commandSet)
 	{
 		return false;
 	}
+	this->EnsureBusinessInitialized();
 	CommandSetRegistry::GetOrRegister(commandSet);
 	if (std::find(this->GrantedCommandSets.begin(), this->GrantedCommandSets.end(), commandSet)
 		== this->GrantedCommandSets.end())
@@ -3404,6 +3857,7 @@ bool SkillStatus::RevokeCommandSet(const std::string& commandSet)
 
 bool SkillStatus::RevokeSkill(uint64_t skillId)
 {
+	this->EnsureBusinessInitialized();
 	auto runtimeIt = this->Runtimes.find(skillId);
 	const bool existed = runtimeIt != this->Runtimes.end();
 	if (existed && runtimeIt->second.AutoCastEnabled
@@ -3439,6 +3893,7 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 
 bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 {
+	this->EnsureBusinessInitialized();
 	auto old = this->Runtimes.find(skillId);
 	if (old != this->Runtimes.end() && old->second.AutoCastEnabled
 		&& this->AutoCastEnabledCount > 0)
@@ -3466,25 +3921,1250 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 	return true;
 }
 
-bool SkillStatus::HasBaseSkill(uint64_t skillId)
+int SkillStatus::CountBaseSkillInstances(uint64_t skillId)
 {
 	if (!this->pTechno || !this->pTechno->GetTechnoType())
 	{
+		return 0;
+	}
+	TechnoTypeExt::TypeData* typeData =
+		GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(this->pTechno->GetTechnoType());
+	if (!typeData)
+	{
+		return 0;
+	}
+	int count = 0;
+	for (const std::string& id : typeData->Skills)
+	{
+		if (SkillTypeRegistry::GetId(id) == skillId)
+		{
+			++count;
+		}
+	}
+	return count;
+}
+
+bool SkillStatus::HasBaseSkill(uint64_t skillId)
+{
+	return this->CountBaseSkillInstances(skillId) > 0;
+}
+
+bool SkillStatus::AddSkillInstance(const std::string& skill,
+	SkillChannelSource source, DWORD sourceUnitId,
+	const std::string& sourceEffectId, int slotHint)
+{
+	this->EnsureBusinessInitialized();
+	SkillTypeData* data = SkillTypeRegistry::GetOrRegister(skill);
+	if (!data)
+	{
 		return false;
 	}
-	TechnoTypeExt::TypeData* typeData = GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(this->pTechno->GetTechnoType());
+
+	const int resolvedSlot = slotHint >= 0
+		? slotHint : static_cast<int>(this->Runtimes.size());
+	auto it = this->Runtimes.find(data->Id);
+	if (it == this->Runtimes.end())
+	{
+		SkillRuntime runtime = this->MakeRuntime(
+			data, static_cast<int>(this->Runtimes.size()));
+		runtime.PrimarySource = source;
+		runtime.PrimarySourceUnitId = sourceUnitId;
+		runtime.PrimarySourceEffectId = sourceEffectId;
+		runtime.PrimarySlotHint = resolvedSlot;
+		if (sourceUnitId != 0 && data->AutoCastInterval > 1)
+		{
+			runtime.AutoCastTimer = static_cast<int>(
+				sourceUnitId % static_cast<DWORD>(data->AutoCastInterval));
+		}
+		const bool autoOn = runtime.AutoCastEnabled;
+		this->Runtimes[data->Id] = std::move(runtime);
+		if (autoOn)
+		{
+			++this->AutoCastEnabledCount;
+		}
+		this->InvalidateWorkCache();
+		this->RefreshComponentActivity();
+		if (this->pTechno)
+		{
+			SkillUIManager::RegisterGlobalUnit(this->pTechno);
+		}
+		this->ReportUiChange(data->Id, SkillUiChangeKind::SkillGrant,
+			0, 1, "add-skill-instance", true);
+	}
+	else
+	{
+		SkillRuntime& runtime = it->second;
+		const int oldCount = runtime.InstanceCount();
+		runtime.ExtraChannels.push_back(this->MakeExtraChannel(
+			data, source, sourceUnitId, sourceEffectId,
+			slotHint >= 0 ? slotHint : oldCount, oldCount));
+		this->InvalidateWorkCache();
+		this->RefreshComponentActivity();
+		this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeGain,
+			oldCount, runtime.InstanceCount(), "stack-skill-instance", false);
+	}
+	this->UpdateCostWatchers();
+	this->RefreshLimboTimerWatcher();
+	return true;
+}
+
+bool SkillStatus::RemoveSkillInstancesBySourceUnit(DWORD sourceUnitId)
+{
+	if (!sourceUnitId || this->Runtimes.empty())
+	{
+		return false;
+	}
+	bool changed = false;
+	std::vector<uint64_t> toRevoke{};
+	std::vector<uint64_t> toRefresh{};
+	for (auto& [skillId, runtime] : this->Runtimes)
+	{
+		const size_t beforeExtra = runtime.ExtraChannels.size();
+		runtime.ExtraChannels.erase(
+			std::remove_if(runtime.ExtraChannels.begin(), runtime.ExtraChannels.end(),
+				[sourceUnitId](const SkillRuntimeChannel& ch)
+				{
+					return ch.SourceUnitId == sourceUnitId;
+				}),
+			runtime.ExtraChannels.end());
+		bool touched = runtime.ExtraChannels.size() != beforeExtra;
+		if (runtime.PrimarySourceUnitId == sourceUnitId)
+		{
+			touched = true;
+			if (!runtime.ExtraChannels.empty())
+			{
+				const SkillRuntimeChannel promoted = runtime.ExtraChannels.front();
+				runtime.ExtraChannels.erase(runtime.ExtraChannels.begin());
+				runtime.PrimarySource = promoted.Source;
+				runtime.PrimarySourceUnitId = promoted.SourceUnitId;
+				runtime.PrimarySourceEffectId = promoted.SourceEffectId;
+				runtime.PrimarySlotHint = promoted.SlotHint;
+				runtime.Cooldown = promoted.Cooldown;
+				runtime.ChargeCount = promoted.ChargeCount;
+				runtime.RechargeTimer = promoted.RechargeTimer;
+				runtime.AutoCastTimer = promoted.AutoCastTimer;
+				toRefresh.push_back(skillId);
+			}
+			else
+			{
+				toRevoke.push_back(skillId);
+			}
+		}
+		else if (touched)
+		{
+			toRefresh.push_back(skillId);
+		}
+		changed = changed || touched;
+	}
+	for (uint64_t skillId : toRevoke)
+	{
+		this->RevokeSkill(skillId);
+	}
+	for (uint64_t skillId : toRefresh)
+	{
+		this->ReportUiChange(skillId, SkillUiChangeKind::ChargeChange,
+			1, 0, "remove-unit-skill-instance", false);
+	}
+	if (changed)
+	{
+		this->InvalidateWorkCache();
+		this->UpdateCostWatchers();
+		this->RefreshLimboTimerWatcher();
+		this->RefreshComponentActivity();
+	}
+	return changed;
+}
+
+void SkillStatus::RemoveSkillInstancesByChannelSource(SkillChannelSource source)
+{
+	if (this->Runtimes.empty())
+	{
+		return;
+	}
+	std::vector<uint64_t> toRevoke{};
+	std::vector<uint64_t> toRefresh{};
+	bool changed = false;
+	for (auto& [skillId, runtime] : this->Runtimes)
+	{
+		const size_t beforeExtra = runtime.ExtraChannels.size();
+		runtime.ExtraChannels.erase(
+			std::remove_if(runtime.ExtraChannels.begin(), runtime.ExtraChannels.end(),
+				[source](const SkillRuntimeChannel& ch)
+				{
+					return ch.Source == source;
+				}),
+			runtime.ExtraChannels.end());
+		bool touched = runtime.ExtraChannels.size() != beforeExtra;
+		if (runtime.PrimarySource == source)
+		{
+			touched = true;
+			if (!runtime.ExtraChannels.empty())
+			{
+				const SkillRuntimeChannel promoted = runtime.ExtraChannels.front();
+				runtime.ExtraChannels.erase(runtime.ExtraChannels.begin());
+				runtime.PrimarySource = promoted.Source;
+				runtime.PrimarySourceUnitId = promoted.SourceUnitId;
+				runtime.PrimarySourceEffectId = promoted.SourceEffectId;
+				runtime.PrimarySlotHint = promoted.SlotHint;
+				runtime.Cooldown = promoted.Cooldown;
+				runtime.ChargeCount = promoted.ChargeCount;
+				runtime.RechargeTimer = promoted.RechargeTimer;
+				runtime.AutoCastTimer = promoted.AutoCastTimer;
+				toRefresh.push_back(skillId);
+			}
+			else
+			{
+				toRevoke.push_back(skillId);
+			}
+		}
+		else if (touched)
+		{
+			toRefresh.push_back(skillId);
+		}
+		changed = changed || touched;
+	}
+	for (uint64_t skillId : toRevoke)
+	{
+		this->RevokeSkill(skillId);
+	}
+	for (uint64_t skillId : toRefresh)
+	{
+		this->ReportUiChange(skillId, SkillUiChangeKind::ChargeChange,
+			1, 0, "remove-source-skill-instance", false);
+	}
+	if (changed)
+	{
+		this->InvalidateWorkCache();
+		this->UpdateCostWatchers();
+		this->RefreshLimboTimerWatcher();
+		this->RefreshComponentActivity();
+	}
+}
+
+bool SkillStatus::OccupantSuppressesNativeFire(const InfantryClass* occupant)
+{
+	if (!occupant || !occupant->Type)
+	{
+		return false;
+	}
+	const TechnoTypeExt::TypeData* typeData =
+		GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(occupant->Type);
 	if (!typeData)
 	{
 		return false;
 	}
-	for (const std::string& id : typeData->Skills)
+	if (occupant->Veterancy.IsElite() && !typeData->OccupyEliteSkills.empty())
 	{
-		if (SkillTypeRegistry::GetId(id) == skillId)
+		return true;
+	}
+	return !typeData->OccupySkills.empty();
+}
+
+bool SkillStatus::BuildingHasAnyNativeFireOccupant(const BuildingClass* building)
+{
+	if (!building)
+	{
+		return false;
+	}
+	for (int i = 0; i < building->Occupants.Count; ++i)
+	{
+		const InfantryClass* occ = building->Occupants.Items[i];
+		if (occ && !OccupantSuppressesNativeFire(occ))
 		{
 			return true;
 		}
 	}
 	return false;
+}
+
+void SkillStatus::SyncOccupantSkillInstances(BuildingClass* building)
+{
+	if (!building)
+	{
+		return;
+	}
+	this->EnsureBusinessInitialized();
+
+	std::unordered_map<DWORD, int> liveOccupantSlot{};
+	liveOccupantSlot.reserve(static_cast<size_t>(std::max(0, building->Occupants.Count)));
+	for (int i = 0; i < building->Occupants.Count; ++i)
+	{
+		if (InfantryClass* occ = building->Occupants.Items[i])
+		{
+			if (occ->UniqueID != 0)
+			{
+				liveOccupantSlot[occ->UniqueID] = i;
+			}
+		}
+	}
+
+	// Remove occupant channels whose infantry is no longer inside, and update
+	// SlotHint for surviving occupants so MuzzleFlash[i] stays aligned.
+	std::vector<DWORD> staleUnits{};
+	std::unordered_set<DWORD> alreadyGrantedUnits{};
+	for (auto& [skillId, runtime] : this->Runtimes)
+	{
+		(void)skillId;
+		if (runtime.PrimarySource == SkillChannelSource::Occupant
+			&& runtime.PrimarySourceUnitId != 0)
+		{
+			auto found = liveOccupantSlot.find(runtime.PrimarySourceUnitId);
+			if (found == liveOccupantSlot.end())
+			{
+				staleUnits.push_back(runtime.PrimarySourceUnitId);
+			}
+			else
+			{
+				runtime.PrimarySlotHint = found->second;
+				alreadyGrantedUnits.insert(runtime.PrimarySourceUnitId);
+			}
+		}
+		for (SkillRuntimeChannel& extra : runtime.ExtraChannels)
+		{
+			if (extra.Source == SkillChannelSource::Occupant && extra.SourceUnitId != 0)
+			{
+				auto found = liveOccupantSlot.find(extra.SourceUnitId);
+				if (found == liveOccupantSlot.end())
+				{
+					staleUnits.push_back(extra.SourceUnitId);
+				}
+				else
+				{
+					extra.SlotHint = found->second;
+					alreadyGrantedUnits.insert(extra.SourceUnitId);
+				}
+			}
+		}
+	}
+	for (DWORD staleId : staleUnits)
+	{
+		this->RemoveSkillInstancesBySourceUnit(staleId);
+	}
+
+	for (int i = 0; i < building->Occupants.Count; ++i)
+	{
+		InfantryClass* occ = building->Occupants.Items[i];
+		if (!occ || !occ->Type || !occ->UniqueID
+			|| alreadyGrantedUnits.find(occ->UniqueID) != alreadyGrantedUnits.end())
+		{
+			continue;
+		}
+		TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(occ->Type);
+		if (!typeData)
+		{
+			continue;
+		}
+		const std::vector<std::string>& skills =
+			(occ->Veterancy.IsElite() && !typeData->OccupyEliteSkills.empty())
+				? typeData->OccupyEliteSkills
+				: typeData->OccupySkills;
+		for (const std::string& skillName : skills)
+		{
+			this->AddSkillInstance(skillName, SkillChannelSource::Occupant,
+				occ->UniqueID, {}, i);
+		}
+	}
+}
+
+void SkillStatus::OnPassengerSkillAttach(FootClass* passenger)
+{
+	if (!passenger || !passenger->UniqueID || !passenger->GetTechnoType())
+	{
+		return;
+	}
+	TechnoTypeExt::TypeData* typeData =
+		GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(passenger->GetTechnoType());
+	if (!typeData)
+	{
+		return;
+	}
+	const std::vector<std::string>& skills =
+		(passenger->Veterancy.IsElite() && !typeData->PassengerEliteSkills.empty())
+			? typeData->PassengerEliteSkills
+			: typeData->PassengerSkills;
+	if (skills.empty())
+	{
+		return;
+	}
+	this->RemoveSkillInstancesBySourceUnit(passenger->UniqueID);
+	const int slotHint = this->pTechno
+		? std::max(0, this->pTechno->Passengers.NumPassengers) : 0;
+	for (const std::string& skillName : skills)
+	{
+		this->AddSkillInstance(skillName, SkillChannelSource::Passenger,
+			passenger->UniqueID, {}, slotHint);
+	}
+}
+
+void SkillStatus::OnPassengerSkillDetach(FootClass* passenger)
+{
+	if (!passenger || !passenger->UniqueID)
+	{
+		return;
+	}
+	this->RemoveSkillInstancesBySourceUnit(passenger->UniqueID);
+}
+
+bool SkillStatus::HasAnyOccupantSkillChannel() const
+{
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		(void)skillId;
+		if (runtime.PrimarySource == SkillChannelSource::Occupant)
+		{
+			return true;
+		}
+		for (const SkillRuntimeChannel& ch : runtime.ExtraChannels)
+		{
+			if (ch.Source == SkillChannelSource::Occupant)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool SkillStatus::BuildingHasAnyOccupantSkill(const BuildingClass* building)
+{
+	if (!building || building->Occupants.Count <= 0)
+	{
+		return false;
+	}
+	const SkillStatus* status = SkillStatus::From(building);
+	return status && status->HasAnyOccupantSkillChannel();
+}
+
+bool SkillStatus::CanOccupantSkillEngageTarget(BuildingClass* building,
+	const SkillTypeData* data, AbstractClass* target, bool checkRange, bool forceFire)
+{
+	if (!building || !building->Owner || !data || !target || data->Type != SkillType::Target)
+	{
+		return false;
+	}
+	SkillStatus* status = SkillStatus::From(building);
+	if (!status)
+	{
+		return false;
+	}
+
+	CoordStruct targetPos{};
+	if (ObjectClass* obj = abstract_cast<ObjectClass*>(target))
+	{
+		if (obj == building || !obj->IsAlive || obj->InLimbo)
+		{
+			return false;
+		}
+		if (const ObjectTypeClass* oType = obj->GetType())
+		{
+			if (oType->Immune)
+			{
+				return false;
+			}
+		}
+		targetPos = obj->GetCoords();
+		const CellStruct targetCell = CellClass::Coord2Cell(targetPos);
+		if (!status->IsCellAllowed(data->Id, targetCell))
+		{
+			return false;
+		}
+
+		if (TechnoClass* techno = abstract_cast<TechnoClass*>(obj))
+		{
+			if (data->HasBuildingEffect() && !abstract_cast<BuildingClass*>(obj))
+			{
+				return false;
+			}
+			const bool airborne = techno->IsInAir();
+			if (airborne && !data->AllowAir)
+			{
+				return false;
+			}
+			if (!airborne && !data->AllowGroundTarget && !(forceFire && data->AllowGround))
+			{
+				return false;
+			}
+			if (!forceFire && !status->IsValidTarget(data->Id, techno))
+			{
+				return false;
+			}
+		}
+		else
+		{
+			// Non-Techno ObjectClass (trees / walls / overlays): valid on Ctrl force-fire or AllowGround
+			if (!forceFire && !data->AllowGround)
+			{
+				return false;
+			}
+			if (data->HasBuildingEffect() || data->HasOwnerTransfer())
+			{
+				return false;
+			}
+		}
+	}
+	else if (CellClass* pCell = abstract_cast<CellClass*>(target))
+	{
+		if ((!forceFire && !data->AllowGround)
+			|| (!data->AllowGround && !data->AllowGroundTarget))
+		{
+			return false;
+		}
+		if (data->HasBuildingEffect() || data->HasOwnerTransfer())
+		{
+			return false;
+		}
+		if (!status->IsCellAllowed(data->Id, pCell->MapCoords))
+		{
+			return false;
+		}
+		targetPos = pCell->GetCoordsWithBridge();
+	}
+	else
+	{
+		return false;
+	}
+
+	if (checkRange && !data->GlobalRange)
+	{
+		int rangeCells = data->Range != 0 ? data->Range : data->AutoCastRange;
+		if (rangeCells == 0)
+		{
+			return false;
+		}
+		if (rangeCells > 0)
+		{
+			rangeCells += GetBuildingOccupyRangeBonusCells(building);
+			const CoordStruct myPos = building->GetCenterCoords();
+			const long long dx = static_cast<long long>(targetPos.X) - myPos.X;
+			const long long dy = static_cast<long long>(targetPos.Y) - myPos.Y;
+			const long long distSq = dx * dx + dy * dy;
+			const long long maxLeptons = static_cast<long long>(rangeCells) * 256;
+			if (distSq > maxLeptons * maxLeptons)
+			{
+				return false;
+			}
+			if (data->MinRange > 0)
+			{
+				const long long minLeptons = static_cast<long long>(data->MinRange) * 256;
+				if (distSq < minLeptons * minLeptons)
+				{
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
+bool SkillStatus::CanAnyOccupantSkillEngage(BuildingClass* building,
+	AbstractClass* target, bool checkRange, bool forceFire)
+{
+	if (!building || !target || !building->IsAlive || building->InLimbo
+		|| building->Occupants.Count <= 0
+		|| building->IsBeingDrained() || building->IsBeingWarpedOut()
+		|| building->CurrentMission == Mission::Construction
+		|| building->CurrentMission == Mission::Selling
+		|| !building->IsPowerOnline())
+	{
+		return false;
+	}
+	SkillStatus* status = SkillStatus::From(building);
+	if (!status)
+	{
+		return false;
+	}
+
+	for (const auto& [skillId, runtime] : status->Runtimes)
+	{
+		const bool hasOcc = runtime.PrimarySource == SkillChannelSource::Occupant
+			|| std::any_of(runtime.ExtraChannels.begin(), runtime.ExtraChannels.end(),
+				[](const SkillRuntimeChannel& ch) { return ch.Source == SkillChannelSource::Occupant; });
+		if (!hasOcc)
+		{
+			continue;
+		}
+		const SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (!data)
+		{
+			continue;
+		}
+		if (status->EvaluateAvailabilityRaw(data) != SkillAvailability::Available
+			|| !status->CheckPreconditions(data))
+		{
+			continue;
+		}
+		if (CanOccupantSkillEngageTarget(building, data, target, checkRange, forceFire))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+FireError SkillStatus::EvaluateBuildingOccupantSkillCanFire(
+	BuildingClass* building, AbstractClass* target, bool checkRange)
+{
+	if (!building || !target || !building->IsAlive || building->InLimbo
+		|| building->Occupants.Count <= 0
+		|| building->IsBeingDrained() || building->IsBeingWarpedOut()
+		|| building->CurrentMission == Mission::Construction
+		|| building->CurrentMission == Mission::Selling)
+	{
+		return FireError::ILLEGAL;
+	}
+	if (!building->IsPowerOnline())
+	{
+		return FireError::CANT;
+	}
+	if (ObjectClass* obj = abstract_cast<ObjectClass*>(target))
+	{
+		if (!obj->IsAlive || obj->InLimbo)
+		{
+			return FireError::ILLEGAL;
+		}
+	}
+	const bool forceFire = (building->CurrentMission == Mission::Attack);
+	if (CanAnyOccupantSkillEngage(building, target, checkRange, forceFire))
+	{
+		// Keep BuildingClass::Mission_Attack locked onto TarCom without firing
+		// a normalized vanilla weapon; ProcessAutoCast fires ready occupant channels.
+		return FireError::BUSY;
+	}
+	if (checkRange && CanAnyOccupantSkillEngage(building, target, false, forceFire))
+	{
+		return FireError::RANGE;
+	}
+	return FireError::ILLEGAL;
+}
+
+Action SkillStatus::EvaluateBuildingOccupantWhatActionObject(
+	BuildingClass* building, ObjectClass* object, bool disallowForce, Action currentAction)
+{
+	if (!building || !object || object == building
+		|| !building->IsOwnedByCurrentPlayer
+		|| building->Occupants.Count <= 0
+		|| !BuildingHasAnyOccupantSkill(building))
+	{
+		return currentAction;
+	}
+	if (currentAction == Action::Attack || currentAction == Action::Self_Deploy
+		|| currentAction == Action::ToggleSelect
+		|| currentAction == Action::Repair || currentAction == Action::Sell)
+	{
+		return currentAction;
+	}
+
+	const InputManagerClass* input = InputManagerClass::Instance;
+	const bool shiftDown = !disallowForce && input && input->IsForceSelectKeyPressed();
+	const bool altDown = !disallowForce && input && input->IsForceMoveKeyPressed();
+	bool ctrlDown = !disallowForce && (
+		(input && input->IsForceFireKeyPressed())
+		|| ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0));
+	if (shiftDown && !ctrlDown)
+	{
+		return currentAction;
+	}
+	if (altDown)
+	{
+		return currentAction;
+	}
+
+	bool isHostileTarget = false;
+	if (TechnoClass* targetTechno = abstract_cast<TechnoClass*>(object))
+	{
+		const TechnoTypeClass* targetType = targetTechno->GetTechnoType();
+		if (targetType && targetType->LegalTarget
+			&& building->Owner && !building->Owner->IsAlliedWith(targetTechno->Owner))
+		{
+			const bool disguisedAsAlly = targetTechno->IsDisguisedAs(building->Owner)
+				&& !(RulesClass::Instance && RulesClass::Instance->AttackCursorOnDisguise)
+				&& !targetTechno->DisguiseBlinkTimer.HasTimeLeft();
+			if (!disguisedAsAlly)
+			{
+				isHostileTarget = true;
+			}
+		}
+	}
+
+	if (!ctrlDown && !isHostileTarget)
+	{
+		return currentAction;
+	}
+
+	if (const ObjectTypeClass* oType = object->GetType())
+	{
+		if (oType->Immune)
+		{
+			return ctrlDown ? Action::NoMove : Action::None;
+		}
+	}
+
+	if (CanAnyOccupantSkillEngage(building, object, true, ctrlDown))
+	{
+		return Action::Attack;
+	}
+	if (isHostileTarget || ctrlDown)
+	{
+		return Action::None;
+	}
+	return currentAction;
+}
+
+Action SkillStatus::EvaluateBuildingOccupantWhatActionCell(
+	BuildingClass* building, const CellStruct& cell, bool disallowForce, Action currentAction)
+{
+	if (!building || !building->IsOwnedByCurrentPlayer
+		|| building->Occupants.Count <= 0
+		|| currentAction == Action::Attack
+		|| !BuildingHasAnyOccupantSkill(building))
+	{
+		return currentAction;
+	}
+
+	const InputManagerClass* input = InputManagerClass::Instance;
+	const bool shiftDown = !disallowForce && input && input->IsForceSelectKeyPressed();
+	const bool altDown = !disallowForce && input && input->IsForceMoveKeyPressed();
+	if (altDown)
+	{
+		return currentAction;
+	}
+
+	CellClass* pCell = MapClass::Instance->TryGetCellAt(cell);
+	if (!pCell)
+	{
+		return currentAction;
+	}
+
+	const bool ctrlDown = !disallowForce && !shiftDown && (
+		(input && input->IsForceFireKeyPressed())
+		|| ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0));
+
+	bool hostileWall = false;
+	if (!ctrlDown && !shiftDown && pCell->OverlayTypeIndex >= 0 && building->Owner)
+	{
+		if (const OverlayTypeClass* ov = OverlayTypeClass::Array->GetItemOrDefault(pCell->OverlayTypeIndex))
+		{
+			if (ov->Wall && pCell->WallOwnerIndex >= 0)
+			{
+				HouseClass* wallHouse = HouseClass::Array->GetItemOrDefault(pCell->WallOwnerIndex);
+				if (wallHouse && !building->Owner->IsAlliedWith(wallHouse))
+				{
+					hostileWall = true;
+				}
+			}
+		}
+	}
+
+	if (!ctrlDown && !hostileWall)
+	{
+		return currentAction;
+	}
+
+	if (CanAnyOccupantSkillEngage(building, pCell, true, true))
+	{
+		return Action::Attack;
+	}
+	return currentAction;
+}
+
+namespace
+{
+	bool MemberHasConfiguredContainerSkills(TechnoClass* member, bool isOccupant)
+	{
+		if (!member || !member->GetTechnoType())
+		{
+			return false;
+		}
+		const TechnoTypeExt::TypeData* td =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(member->GetTechnoType());
+		if (!td)
+		{
+			return false;
+		}
+		return isOccupant
+			? (!td->OccupySkills.empty() || !td->OccupyEliteSkills.empty())
+			: (!td->PassengerSkills.empty() || !td->PassengerEliteSkills.empty());
+	}
+
+	void PlayLocalEjectFailFeedback(TechnoClass* container)
+	{
+		if (!container || !container->IsOwnedByCurrentPlayer || !RulesClass::Instance)
+		{
+			return;
+		}
+		if (RulesClass::Instance->ScoldSound >= 0)
+		{
+			VocClass::PlayGlobal(RulesClass::Instance->ScoldSound, 0x2000, 1.0f);
+		}
+	}
+
+	struct DetachedCargoSnapshot
+	{
+		ObjectClass* Prev = nullptr;
+		ObjectClass* Next = nullptr;
+		bool WasTail = false;
+	};
+
+	void ClearEjectedPassengerTransportOrder(TechnoClass* container, FootClass* passenger, bool clearTarget)
+	{
+		if (!passenger)
+		{
+			return;
+		}
+		passenger->SendToEachLink(RadioCommand::NotifyUnlink);
+		if (container && container->ContainsLink(passenger))
+		{
+			container->SendCommand(RadioCommand::NotifyUnlink, passenger);
+		}
+		passenger->SetFocus(nullptr);
+		passenger->unknown_5A0 = nullptr;
+		passenger->SetDestination(nullptr, true);
+		passenger->LastDestination = nullptr;
+		passenger->unknown_abstract_array_588.Clear();
+		passenger->ClearSomeVector();
+		if (clearTarget)
+		{
+			passenger->SetTarget(nullptr);
+		}
+	}
+
+	bool DetachSpecificPassengerWithSnapshot(PassengersClass& cargo,
+		FootClass* target, DetachedCargoSnapshot& outSnap)
+	{
+		outSnap = {};
+		if (!target || !cargo.FirstPassenger)
+		{
+			return false;
+		}
+		ObjectClass* prev = nullptr;
+		ObjectClass* cur = cargo.FirstPassenger;
+		while (cur && cur != target)
+		{
+			prev = cur;
+			cur = cur->NextObject;
+		}
+		if (cur != target)
+		{
+			return false;
+		}
+		outSnap.Prev = prev;
+		outSnap.Next = target->NextObject;
+		outSnap.WasTail = (target->NextObject == nullptr);
+		if (prev)
+		{
+			prev->NextObject = target->NextObject;
+		}
+		else
+		{
+			cargo.FirstPassenger = abstract_cast<FootClass*>(target->NextObject);
+		}
+		target->NextObject = nullptr;
+		if (cargo.NumPassengers > 0)
+		{
+			--cargo.NumPassengers;
+		}
+		return true;
+	}
+
+	void RestoreDetachedPassengerSnapshot(PassengersClass& cargo,
+		FootClass* target, const DetachedCargoSnapshot& snap)
+	{
+		if (!target)
+		{
+			return;
+		}
+		target->Limbo();
+		target->NextObject = snap.Next;
+		if (snap.Prev)
+		{
+			snap.Prev->NextObject = target;
+		}
+		else
+		{
+			cargo.FirstPassenger = target;
+		}
+		++cargo.NumPassengers;
+	}
+
+	FootClass* FindTailGunnerPassenger(const PassengersClass& cargo)
+	{
+		ObjectClass* cur = cargo.FirstPassenger;
+		FootClass* last = nullptr;
+		while (cur)
+		{
+			if (FootClass* foot = abstract_cast<FootClass*>(cur))
+			{
+				last = foot;
+			}
+			cur = cur->NextObject;
+		}
+		return last;
+	}
+
+	void UpdateTransportGunnerAfterEject(TechnoClass* container,
+		FootClass* ejected, bool wasTail)
+	{
+		FootClass* footTransport = abstract_cast<FootClass*>(container);
+		TechnoTypeClass* cType = container ? container->GetTechnoType() : nullptr;
+		if (!footTransport || !cType || !cType->Gunner)
+		{
+			return;
+		}
+		if (container->Passengers.NumPassengers <= 0 || !container->Passengers.FirstPassenger)
+		{
+			footTransport->RemoveGunner(ejected);
+			return;
+		}
+		if (wasTail)
+		{
+			footTransport->RemoveGunner(ejected);
+			if (FootClass* nextGunner = FindTailGunnerPassenger(container->Passengers))
+			{
+				footTransport->ReceiveGunner(nextGunner);
+			}
+		}
+	}
+
+	CellStruct OffsetByFacing8(const CellStruct& origin, int facing8)
+	{
+		static constexpr short kDx[8]{ 0, 1, 1, 1, 0, -1, -1, -1 };
+		static constexpr short kDy[8]{ -1, -1, 0, 1, 1, 1, 0, -1 };
+		const int f = ((facing8 % 8) + 8) % 8;
+		return CellStruct{
+			static_cast<short>(origin.X + kDx[f]),
+			static_cast<short>(origin.Y + kDy[f]) };
+	}
+}
+
+void SkillStatus::OnContainerPassengerAttached(TechnoClass* container, FootClass* passenger)
+{
+	if (!container || !passenger)
+	{
+		return;
+	}
+	if (MemberHasConfiguredContainerSkills(passenger, false))
+	{
+		if (SkillStatus* status = SkillStatus::From(container))
+		{
+			status->OnPassengerSkillAttach(passenger);
+		}
+	}
+}
+
+void SkillStatus::OnContainerPassengerDetached(TechnoClass* container, FootClass* passenger)
+{
+	if (!container || !passenger)
+	{
+		return;
+	}
+	if (SkillStatus* status = SkillStatus::From(container))
+	{
+		if (!status->Runtimes.empty())
+		{
+			status->OnPassengerSkillDetach(passenger);
+		}
+	}
+}
+
+void SkillStatus::OnContainerOccupantEntering(BuildingClass* building, InfantryClass* occupant)
+{
+	if (!building || !occupant || !occupant->Type || !occupant->UniqueID)
+	{
+		return;
+	}
+	if (!MemberHasConfiguredContainerSkills(occupant, true))
+	{
+		return;
+	}
+	SkillStatus* status = SkillStatus::From(building);
+	if (!status)
+	{
+		return;
+	}
+	status->EnsureBusinessInitialized();
+	status->RemoveSkillInstancesBySourceUnit(occupant->UniqueID);
+	TechnoTypeExt::TypeData* typeData =
+		GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(occupant->Type);
+	if (!typeData)
+	{
+		return;
+	}
+	const int slotIndex = std::max(0, building->Occupants.Count);
+	const std::vector<std::string>& skills =
+		(occupant->Veterancy.IsElite() && !typeData->OccupyEliteSkills.empty())
+			? typeData->OccupyEliteSkills
+			: typeData->OccupySkills;
+	for (const std::string& skillName : skills)
+	{
+		status->AddSkillInstance(skillName, SkillChannelSource::Occupant,
+			occupant->UniqueID, {}, slotIndex);
+	}
+}
+
+bool SkillStatus::EjectContainerMember(TechnoClass* container, TechnoClass* member, bool isOccupant)
+{
+	if (!container || !member || !container->IsAlive || container->InLimbo || !member->IsAlive)
+	{
+		return false;
+	}
+
+	if (isOccupant)
+	{
+		BuildingClass* building = abstract_cast<BuildingClass*>(container);
+		InfantryClass* occupant = abstract_cast<InfantryClass*>(member);
+		if (!building || !building->Type || !occupant)
+		{
+			return false;
+		}
+		int occIndex = -1;
+		for (int i = 0; i < building->Occupants.Count; ++i)
+		{
+			if (building->Occupants.Items[i] == occupant)
+			{
+				occIndex = i;
+				break;
+			}
+		}
+		if (occIndex < 0)
+		{
+			return false;
+		}
+
+		const CellStruct baseCell = building->GetMapCoords();
+		const int width = std::max(1, static_cast<int>(building->Type->GetFoundationWidth()));
+		const int height = std::max(1, static_cast<int>(building->Type->GetFoundationHeight(false)));
+		CellClass* exitCell = nullptr;
+		auto tryPerimeterCell = [&](short x, short y) -> bool
+		{
+			CellClass* candidate = MapClass::Instance->TryGetCellAt(CellStruct{ x, y });
+			if (!candidate)
+			{
+				return false;
+			}
+			if (occupant->IsCellOccupied(candidate, -1, -1, nullptr, true) == Move::OK)
+			{
+				exitCell = candidate;
+				return true;
+			}
+			return false;
+		};
+
+		// Exact perimeter walk matching retail BuildingClass::EvacuateOccupants (0x457DE0)
+		for (int y = baseCell.Y + height; y >= baseCell.Y && !exitCell; --y)
+		{
+			tryPerimeterCell(static_cast<short>(baseCell.X + width), static_cast<short>(y));
+		}
+		for (int x = baseCell.X + width - 1; x >= baseCell.X && !exitCell; --x)
+		{
+			tryPerimeterCell(static_cast<short>(x), static_cast<short>(baseCell.Y + height));
+		}
+		for (int x = baseCell.X - 1; x < baseCell.X + width && !exitCell; ++x)
+		{
+			tryPerimeterCell(static_cast<short>(x), static_cast<short>(baseCell.Y - 1));
+		}
+		for (int y = baseCell.Y - 1; y < baseCell.Y + height && !exitCell; ++y)
+		{
+			tryPerimeterCell(static_cast<short>(baseCell.X - 1), static_cast<short>(y));
+		}
+
+		if (!exitCell)
+		{
+			PlayLocalEjectFailFeedback(building);
+			return false;
+		}
+
+		const CoordStruct spawnSpot = MapClass::PickInfantrySublocation(
+			exitCell->GetCoordsWithBridge(), false);
+		++Unsorted::ScenarioInit;
+		const bool unlimboed = occupant->Unlimbo(spawnSpot, DirType::North);
+		--Unsorted::ScenarioInit;
+		if (!unlimboed)
+		{
+			occupant->Limbo();
+			PlayLocalEjectFailFeedback(building);
+			return false;
+		}
+
+		building->Occupants.RemoveItem(occIndex);
+		if (building->FiringOccupantIndex >= building->Occupants.Count)
+		{
+			building->FiringOccupantIndex = 0;
+		}
+		if (occupant->Owner && occupant->Owner->IsControlledByHuman())
+		{
+			occupant->ShouldGarrisonStructure = false;
+			occupant->ShouldEnterOccupiable = false;
+		}
+		occupant->SetTarget(nullptr);
+		occupant->Scatter(building->GetCenterCoords(), true, true);
+
+		if (SkillStatus* bldStatus = SkillStatus::From(building))
+		{
+			bldStatus->SyncOccupantSkillInstances(building);
+		}
+		// Retail garrison state / civilian abandon check (0x458200) & cell threat update (0x70F6E0)
+		if (CellClass* bldCell = building->GetCell())
+		{
+			building->UpdateThreatInCell(bldCell);
+		}
+		reinterpret_cast<void(__thiscall*)(BuildingClass*)>(0x458200)(building);
+		building->UpdatePlacement(PlacementType::Redraw);
+		SkillUIManager::NotifyContainerMembersChanged(building);
+		return true;
+	}
+
+	// PassengersClass ejection (ground/naval stationary or moving, or airborne paradrop)
+	FootClass* passenger = abstract_cast<FootClass*>(member);
+	if (!passenger)
+	{
+		return false;
+	}
+	DetachedCargoSnapshot snapshot{};
+	if (!DetachSpecificPassengerWithSnapshot(container->Passengers, passenger, snapshot))
+	{
+		return false;
+	}
+
+	TechnoTypeClass* containerType = container->GetTechnoType();
+	const bool isAirborne = container->IsInAir() || container->GetHeight() > 0;
+	if (isAirborne)
+	{
+		const CoordStruct dropCoord = container->GetCoords();
+		if (!passenger->SpawnParachuted(dropCoord))
+		{
+			RestoreDetachedPassengerSnapshot(container->Passengers, passenger, snapshot);
+			PlayLocalEjectFailFeedback(container);
+			return false;
+		}
+
+		if (containerType && containerType->OpenTopped)
+		{
+			container->ExitedOpenTopped(passenger);
+		}
+		passenger->Transporter = nullptr;
+		UpdateTransportGunnerAfterEject(container, passenger, snapshot.WasTail);
+		if (containerType && containerType->LeaveTransportSound >= 0)
+		{
+			VocClass::PlayIndexAtPos(containerType->LeaveTransportSound, dropCoord);
+		}
+		ClearEjectedPassengerTransportOrder(container, passenger, true);
+		passenger->ForceMission(Mission::Guard);
+		passenger->QueueMission(Mission::Guard, false);
+		OnContainerPassengerDetached(container, passenger);
+		SkillUIManager::NotifyContainerMembersChanged(container);
+		return true;
+	}
+
+	// Ground / naval ejection (works both stationary and while moving)
+	const CellStruct centerCell = container->GetMapCoords();
+	const int containerLevel = container->GetCellLevel();
+	const int rearFacing8 = ((static_cast<int>(container->PrimaryFacing.Current().Raw) >> 13) + 4) & 7;
+	CellClass* chosenNearCell = nullptr;
+	CellClass* chosenMoveCell = nullptr;
+	int chosenFacing8 = rearFacing8;
+
+	for (int pass = 0; pass < 2 && !chosenNearCell; ++pass)
+	{
+		const bool preferFar = (pass == 0);
+		for (int attempt = 0; attempt < 8; ++attempt)
+		{
+			const int facing8 = (rearFacing8 + attempt) & 7;
+			const CellStruct nearCoords = OffsetByFacing8(centerCell, facing8);
+			const CellStruct farCoords = OffsetByFacing8(nearCoords, facing8);
+			CellClass* nearCell = MapClass::Instance->TryGetCellAt(nearCoords);
+			if (!nearCell || nearCell->ContainsBridge())
+			{
+				continue;
+			}
+			const bool nearOk = passenger->IsCellOccupied(
+				nearCell, facing8, containerLevel, nullptr, true) == Move::OK;
+			if (!nearOk)
+			{
+				continue;
+			}
+			CellClass* farCell = MapClass::Instance->TryGetCellAt(farCoords);
+			const bool farOk = farCell
+				&& passenger->IsCellOccupied(farCell, facing8, containerLevel, nullptr, true) == Move::OK;
+			if (preferFar && !farOk)
+			{
+				continue;
+			}
+			chosenNearCell = nearCell;
+			chosenMoveCell = (preferFar && farCell) ? farCell : nearCell;
+			chosenFacing8 = facing8;
+			break;
+		}
+	}
+
+	if (!chosenNearCell)
+	{
+		RestoreDetachedPassengerSnapshot(container->Passengers, passenger, snapshot);
+		PlayLocalEjectFailFeedback(container);
+		return false;
+	}
+
+	CoordStruct spawnPos = chosenNearCell->GetCoordsWithBridge();
+	if (passenger->WhatAmI() == AbstractType::Infantry)
+	{
+		spawnPos = MapClass::PickInfantrySublocation(spawnPos, false);
+	}
+	const DirType exitDir = static_cast<DirType>((chosenFacing8 * 32) & 0xFF);
+	++Unsorted::ScenarioInit;
+	const bool placed = passenger->Unlimbo(spawnPos, exitDir);
+	--Unsorted::ScenarioInit;
+	if (!placed)
+	{
+		RestoreDetachedPassengerSnapshot(container->Passengers, passenger, snapshot);
+		PlayLocalEjectFailFeedback(container);
+		return false;
+	}
+
+	if (BuildingClass* absorbBld = abstract_cast<BuildingClass*>(container))
+	{
+		if (absorbBld->Type && absorbBld->Type->InfantryAbsorb)
+		{
+			if (InfantryClass* inf = abstract_cast<InfantryClass*>(passenger))
+			{
+				if (RulesClass::Instance && RulesClass::Instance->LeaveBioReactorSound >= 0)
+				{
+					VocClass::PlayIndexAtPos(
+						RulesClass::Instance->LeaveBioReactorSound, absorbBld->GetCenterCoords());
+				}
+				if (inf->Owner && inf->Owner->IsControlledByHuman())
+				{
+					inf->ShouldEnterAbsorber = false;
+				}
+				inf->Absorbed = false;
+			}
+			if (absorbBld->Owner)
+			{
+				absorbBld->Owner->RecheckPower = true;
+			}
+		}
+	}
+
+	const bool clearEnemyOpenTopTarget = containerType
+		&& containerType->OpenTopped
+		&& container->Owner != passenger->Owner;
+	if (containerType && containerType->OpenTopped)
+	{
+		container->ExitedOpenTopped(passenger);
+	}
+	passenger->Transporter = nullptr;
+	UpdateTransportGunnerAfterEject(container, passenger, snapshot.WasTail);
+	if (containerType && containerType->LeaveTransportSound >= 0)
+	{
+		VocClass::PlayIndexAtPos(containerType->LeaveTransportSound, container->GetCoords());
+	}
+	ClearEjectedPassengerTransportOrder(container, passenger, clearEnemyOpenTopTarget);
+	passenger->ForceMission(Mission::Move);
+	passenger->QueueMission(Mission::Move, false);
+	passenger->SetDestination(chosenMoveCell ? chosenMoveCell : chosenNearCell, true);
+	OnContainerPassengerDetached(container, passenger);
+	SkillUIManager::NotifyContainerMembersChanged(container);
+	return true;
 }
 
 bool SkillStatus::HasBaseCommandSet(const std::string& commandSet)
@@ -3510,27 +5190,138 @@ bool SkillStatus::HasBaseCommandSet(const std::string& commandSet)
 
 void SkillStatus::RecomputeSkillEffectStack(uint64_t skillId)
 {
-	bool expected = this->HasBaseSkill(skillId);
+	int expectedBase = this->CountBaseSkillInstances(skillId);
+	std::vector<std::string> activeEffectGrants{};
 	const auto stack = this->SkillEffectStacks.find(skillId);
-	if (stack != this->SkillEffectStacks.end() && !stack->second.empty())
+	if (stack != this->SkillEffectStacks.end())
 	{
-		expected = stack->second.back().Operation == SkillEffectStackOperation::Grant;
+		for (const SkillEffectStackEntry& entry : stack->second)
+		{
+			if (entry.Operation == SkillEffectStackOperation::Remove)
+			{
+				expectedBase = 0;
+				activeEffectGrants.clear();
+			}
+			else
+			{
+				activeEffectGrants.push_back(entry.OwnerInstanceId);
+			}
+		}
 	}
-	const bool current = this->GetRuntime(skillId) != nullptr;
-	if (expected == current)
+
+	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
+	if (!data)
 	{
 		return;
 	}
-	if (expected)
+
+	SkillRuntime* runtime = this->GetRuntime(skillId);
+	if (!runtime)
 	{
-		if (SkillTypeData* data = SkillTypeRegistry::Get(skillId))
+		for (int i = 0; i < expectedBase; ++i)
 		{
-			this->GrantSkill(data->ID);
+			this->AddSkillInstance(data->ID, SkillChannelSource::Base, 0, {}, i);
+		}
+		int slotIdx = expectedBase;
+		for (const std::string& effectOwner : activeEffectGrants)
+		{
+			this->AddSkillInstance(data->ID, SkillChannelSource::Effect, 0, effectOwner, slotIdx++);
+		}
+		return;
+	}
+
+	std::vector<SkillRuntimeChannel> kept{};
+	auto toChannel = [](const SkillRuntime& rt) -> SkillRuntimeChannel
+	{
+		SkillRuntimeChannel ch{};
+		ch.Source = rt.PrimarySource;
+		ch.SourceUnitId = rt.PrimarySourceUnitId;
+		ch.SourceEffectId = rt.PrimarySourceEffectId;
+		ch.SlotHint = rt.PrimarySlotHint;
+		ch.Cooldown = rt.Cooldown;
+		ch.ChargeCount = rt.ChargeCount;
+		ch.RechargeTimer = rt.RechargeTimer;
+		ch.AutoCastTimer = rt.AutoCastTimer;
+		return ch;
+	};
+	std::vector<SkillRuntimeChannel> allChannels{};
+	allChannels.reserve(static_cast<size_t>(runtime->InstanceCount()));
+	allChannels.push_back(toChannel(*runtime));
+	for (const SkillRuntimeChannel& extra : runtime->ExtraChannels)
+	{
+		allChannels.push_back(extra);
+	}
+
+	int keptBase = 0;
+	std::vector<std::string> remainingEffects = activeEffectGrants;
+	for (const SkillRuntimeChannel& ch : allChannels)
+	{
+		if (ch.Source == SkillChannelSource::Base)
+		{
+			if (keptBase < expectedBase)
+			{
+				kept.push_back(ch);
+				++keptBase;
+			}
+		}
+		else if (ch.Source == SkillChannelSource::Effect)
+		{
+			auto match = std::find(remainingEffects.begin(), remainingEffects.end(),
+				ch.SourceEffectId);
+			if (match != remainingEffects.end())
+			{
+				kept.push_back(ch);
+				remainingEffects.erase(match);
+			}
+		}
+		else
+		{
+			kept.push_back(ch);
 		}
 	}
-	else
+
+	while (keptBase < expectedBase)
+	{
+		kept.push_back(this->MakeExtraChannel(
+			data, SkillChannelSource::Base, 0, {},
+			static_cast<int>(kept.size()), static_cast<int>(kept.size())));
+		++keptBase;
+	}
+	for (const std::string& effectOwner : remainingEffects)
+	{
+		kept.push_back(this->MakeExtraChannel(
+			data, SkillChannelSource::Effect, 0, effectOwner,
+			static_cast<int>(kept.size()), static_cast<int>(kept.size())));
+	}
+
+	if (kept.empty())
 	{
 		this->RevokeSkill(skillId);
+		return;
+	}
+
+	const int oldCount = runtime->InstanceCount();
+	const SkillRuntimeChannel& first = kept.front();
+	runtime->PrimarySource = first.Source;
+	runtime->PrimarySourceUnitId = first.SourceUnitId;
+	runtime->PrimarySourceEffectId = first.SourceEffectId;
+	runtime->PrimarySlotHint = first.SlotHint;
+	runtime->Cooldown = first.Cooldown;
+	runtime->ChargeCount = first.ChargeCount;
+	runtime->RechargeTimer = first.RechargeTimer;
+	runtime->AutoCastTimer = first.AutoCastTimer;
+	runtime->ExtraChannels.assign(kept.begin() + 1, kept.end());
+
+	const int newCount = runtime->InstanceCount();
+	if (newCount != oldCount)
+	{
+		this->InvalidateWorkCache();
+		this->UpdateCostWatchers();
+		this->RefreshLimboTimerWatcher();
+		this->RefreshComponentActivity();
+		this->ReportUiChange(skillId,
+			newCount > oldCount ? SkillUiChangeKind::ChargeGain : SkillUiChangeKind::ChargeChange,
+			oldCount, newCount, "recompute-skill-stack", false);
 	}
 }
 
@@ -3563,6 +5354,7 @@ void SkillStatus::PushSkillEffectGrant(const std::string& ownerInstanceId, uint6
 	{
 		return;
 	}
+	this->EnsureBusinessInitialized();
 	SkillEffectStackEntry entry{};
 	entry.OwnerInstanceId = ownerInstanceId;
 	entry.Sequence = this->NextEffectStackSequence++;
@@ -3578,6 +5370,7 @@ void SkillStatus::PushCommandSetEffectGrant(const std::string& ownerInstanceId, 
 	{
 		return;
 	}
+	this->EnsureBusinessInitialized();
 	// The stack key is case-insensitive, but the command set ID passed to
 	// Grant/Revoke must keep the INI section's original spelling.
 	CommandSetData* data = CommandSetRegistry::GetOrRegister(commandSet);
@@ -3643,6 +5436,7 @@ void SkillStatus::RemoveSkillEffectOperations(const std::string& ownerInstanceId
 
 void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
 {
+	this->EnsureBusinessInitialized();
 	SkillRuntime* runtime = this->GetRuntime(skillId);
 	if (runtime)
 	{
@@ -3663,6 +5457,7 @@ void SkillStatus::SetSkillCooldown(uint64_t skillId, int cooldown)
 
 void SkillStatus::SetSkillCharges(uint64_t skillId, int charges)
 {
+	this->EnsureBusinessInitialized();
 	SkillRuntime* runtime = this->GetRuntime(skillId);
 	SkillTypeData* data = SkillTypeRegistry::Get(skillId);
 	if (runtime && data)
@@ -4161,7 +5956,10 @@ bool SkillStatus::CanPay(const SkillTypeData* data, bool includeMoney, int avail
 			return false;
 		}
 
-		if (this->pTechno->Ammo < data->CostAmmo)
+		const int currentAmmo = this->pTechno->Ammo < 0
+			? (type->InitialAmmo == -1 ? type->Ammo : std::clamp(type->InitialAmmo, 0, type->Ammo))
+			: this->pTechno->Ammo;
+		if (currentAmmo < data->CostAmmo)
 		{
 			return false;
 		}
@@ -4209,22 +6007,46 @@ bool SkillStatus::ConsumeCharge(const SkillTypeData* data, const char* source)
 		return false;
 	}
 	SkillRuntime* runtime = this->GetRuntime(data->Id);
-	if (!runtime || runtime->ChargeCount <= 0)
+	if (!runtime)
 	{
 		return false;
 	}
-	const int oldValue = runtime->ChargeCount;
-	--runtime->ChargeCount;
-	if (runtime->ChargeCount >= data->MaxCharges)
+	int* targetCharges = nullptr;
+	int* targetRecharge = nullptr;
+	if (runtime->ChargeCount > 0)
 	{
-		runtime->RechargeTimer = 0;
+		targetCharges = &runtime->ChargeCount;
+		targetRecharge = &runtime->RechargeTimer;
 	}
-	else if (runtime->RechargeTimer <= 0)
+	else
 	{
-		runtime->RechargeTimer = data->ChargeTime;
+		for (SkillRuntimeChannel& extra : runtime->ExtraChannels)
+		{
+			if (extra.ChargeCount > 0)
+			{
+				targetCharges = &extra.ChargeCount;
+				targetRecharge = &extra.RechargeTimer;
+				break;
+			}
+		}
+	}
+	if (!targetCharges || !targetRecharge)
+	{
+		return false;
+	}
+	const int oldTotal = this->GetEffectiveChargeCount(data, *runtime);
+	--(*targetCharges);
+	if (*targetCharges >= data->MaxCharges)
+	{
+		*targetRecharge = 0;
+	}
+	else if (*targetRecharge <= 0)
+	{
+		*targetRecharge = data->ChargeTime;
 	}
 	this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeSpend,
-		oldValue, runtime->ChargeCount, source ? source : "consume-charge");
+		oldTotal, this->GetEffectiveChargeCount(data, *runtime),
+		source ? source : "consume-charge");
 	return true;
 }
 
@@ -4246,7 +6068,36 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney, bool allowNe
 		return false;
 	}
 
-	if (data->MaxCharges > 0 && runtime->ChargeCount <= 0)
+	const bool isProd = IsProductionSkill(data);
+	int chosenChannel = 0;
+	if (!isProd)
+	{
+		if (this->ForcedCastChannel >= 0
+			&& this->ForcedCastChannel < runtime->InstanceCount())
+		{
+			const int cIdx = this->ForcedCastChannel;
+			const int chCd = (cIdx == 0)
+				? runtime->Cooldown
+				: runtime->ExtraChannels[static_cast<size_t>(cIdx - 1)].Cooldown;
+			const int chChg = (cIdx == 0)
+				? runtime->ChargeCount
+				: runtime->ExtraChannels[static_cast<size_t>(cIdx - 1)].ChargeCount;
+			if (chCd > 0 || (data->MaxCharges > 0 && chChg <= 0))
+			{
+				return false;
+			}
+			chosenChannel = cIdx;
+		}
+		else
+		{
+			chosenChannel = this->FindReadyChannelIndex(data, *runtime);
+			if (chosenChannel < 0)
+			{
+				return false;
+			}
+		}
+	}
+	else if (data->MaxCharges > 0 && this->GetEffectiveChargeCount(data, *runtime) <= 0)
 	{
 		return false;
 	}
@@ -4298,13 +6149,8 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney, bool allowNe
 
 	if (data->CostAmmo > 0)
 	{
-		const int oldAmmo = this->pTechno->Ammo;
-		for (int i = 0; i < data->CostAmmo; ++i)
-		{
-			this->pTechno->DecreaseAmmo();
-		}
-		this->pTechno->StartReloading();
-		SkillStatus::OnAmmoChanged(this->pTechno, oldAmmo, this->pTechno->Ammo);
+		InitTechnoAmmoAndReload(this->pTechno);
+		SetTechnoAmmo(this->pTechno, this->pTechno->Ammo - data->CostAmmo);
 	}
 
 	const auto& payCounterMarks = data->CostCounterMarks;
@@ -4349,20 +6195,57 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney, bool allowNe
 		}
 	}
 
-	if (data->MaxCharges > 0 && !IsProductionSkill(data))
+	int* chCooldownPtr = (chosenChannel == 0)
+		? &runtime->Cooldown
+		: &runtime->ExtraChannels[static_cast<size_t>(chosenChannel - 1)].Cooldown;
+	int* chChargesPtr = (chosenChannel == 0)
+		? &runtime->ChargeCount
+		: &runtime->ExtraChannels[static_cast<size_t>(chosenChannel - 1)].ChargeCount;
+	int* chRechargePtr = (chosenChannel == 0)
+		? &runtime->RechargeTimer
+		: &runtime->ExtraChannels[static_cast<size_t>(chosenChannel - 1)].RechargeTimer;
+
+	this->ActiveCastSlot = GetChannelSlotHint(*runtime, chosenChannel, this->pTechno);
+	if (this->Pending.Active && this->Pending.SkillId == data->Id)
 	{
-		if (runtime->ChargeCount <= 0)
+		this->Pending.CastSlot = this->ActiveCastSlot;
+	}
+
+	if (data->MaxCharges > 0 && !isProd)
+	{
+		if (*chChargesPtr <= 0)
 		{
 			return false;
 		}
-		this->ConsumeCharge(data, "pay-charge");
+		const int oldTotal = this->GetEffectiveChargeCount(data, *runtime);
+		--(*chChargesPtr);
+		if (*chChargesPtr >= data->MaxCharges)
+		{
+			*chRechargePtr = 0;
+		}
+		else if (*chRechargePtr <= 0)
+		{
+			*chRechargePtr = data->ChargeTime;
+		}
+		this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeSpend,
+			oldTotal, this->GetEffectiveChargeCount(data, *runtime), "pay-charge");
 	}
 
-	runtime->Cooldown = std::max(0, data->Cooldown);
-	if (runtime->Cooldown > 0)
+	const int oldEffectiveCharges = this->GetEffectiveChargeCount(data, *runtime);
+	*chCooldownPtr = std::max(0, data->Cooldown);
+	if (*chCooldownPtr > 0)
 	{
-		this->ReportUiChange(data->Id, SkillUiChangeKind::CooldownStart,
-			0, runtime->Cooldown, "pay-cooldown");
+		if (!runtime->ExtraChannels.empty() && data->MaxCharges <= 0 && !isProd)
+		{
+			this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeSpend,
+				oldEffectiveCharges, this->GetEffectiveChargeCount(data, *runtime),
+				"pay-instance-cooldown");
+		}
+		else
+		{
+			this->ReportUiChange(data->Id, SkillUiChangeKind::CooldownStart,
+				0, *chCooldownPtr, "pay-cooldown");
+		}
 	}
 	if (data->CostHealth != 0 || data->CostAmmo > 0
 		|| this->ResolveMoneyCost(data) != 0 || !payCounterMarks.empty())
@@ -4804,12 +6687,7 @@ bool SkillStatus::CanCast(uint64_t skillId, SkillAvailability availability)
 	}
 
 	const SkillRuntime& runtime = it->second;
-	if (runtime.Cooldown > 0)
-	{
-		return false;
-	}
-	if (data->MaxCharges > 0 && !IsProductionSkill(data)
-		&& runtime.ChargeCount <= 0)
+	if (!IsProductionSkill(data) && this->FindReadyChannelIndex(data, runtime) < 0)
 	{
 		return false;
 	}
@@ -4846,16 +6724,9 @@ void SkillStatus::EvaluateUiVisibilityAndCast(const SkillTypeData* data,
 	{
 		return;
 	}
-	if (!isProduction)
+	if (!isProduction && this->FindReadyChannelIndex(data, runtime) < 0)
 	{
-		if (runtime.Cooldown > 0)
-		{
-			return;
-		}
-		if (data->MaxCharges > 0 && runtime.ChargeCount <= 0)
-		{
-			return;
-		}
+		return;
 	}
 	outCanCast = this->CanPay(data);
 }
@@ -4898,7 +6769,7 @@ AbstractClass* SkillStatus::ResolveEffectTarget(const SkillTypeData* data, Targe
 	if (data->Type == SkillType::Target)
 	{
 		AbstractClass* pTarget = target.As_Object();
-		if (!pTarget && data->AllowGround)
+		if (!pTarget && (data->AllowGround || target.As_Cell() != nullptr))
 		{
 			pTarget = MapClass::Instance->GetCellAt(cell);
 		}
@@ -4906,6 +6777,109 @@ AbstractClass* SkillStatus::ResolveEffectTarget(const SkillTypeData* data, Targe
 	}
 
 	return this->pTechno;
+}
+
+bool SkillStatus::ResolveAutoWeaponOrigin(const SkillEffectSettings& cfg,
+	CoordStruct& outFireFLH, CoordStruct& outSourcePos) const
+{
+	outFireFLH = cfg.Weapon.FireFLH;
+	outSourcePos = CoordStruct::Empty;
+	TechnoClass* techno = const_cast<SkillStatus*>(this)->pTechno;
+	if (cfg.Weapon.FireFLHSpecified || !techno)
+	{
+		return false;
+	}
+
+	const int slotIndex = std::max(0,
+		(this->Pending.Active ? this->Pending.CastSlot : this->ActiveCastSlot));
+
+	// 1. Occupy MuzzleFlash[0..9] on garrisonable / occupiable buildings
+	if (BuildingClass* bld = abstract_cast<BuildingClass*>(techno))
+	{
+		if (BuildingTypeClass* bType = bld->Type)
+		{
+			if (bType->CanBeOccupied || bType->MaxNumberOccupants > 0)
+			{
+				const int maxSlots = std::clamp(
+					bType->MaxNumberOccupants > 0 ? bType->MaxNumberOccupants : 10,
+					1, 10);
+				const Point2D px = bType->MuzzleFlash[slotIndex % maxSlots];
+				if (px.X != 0 || px.Y != 0 || bType->CanBeOccupied)
+				{
+					const Point2D lep = ConvertPixelOffsetToLepton(px);
+					CoordStruct world = bld->GetRenderCoords();
+					world.X += lep.X;
+					world.Y += lep.Y;
+					outFireFLH = CoordStruct::Empty;
+					outSourcePos = world;
+					return true;
+				}
+			}
+		}
+	}
+
+	// 2. TechnoType AlternativeFLH[0..4] (AlternateFLH0..4)
+	if (TechnoTypeClass* tType = techno->GetTechnoType())
+	{
+		if (slotIndex < 5 && !tType->AlternativeFLH[slotIndex].IsEmpty())
+		{
+			outFireFLH = tType->AlternativeFLH[slotIndex];
+			return true;
+		}
+		CoordStruct validAlt[5]{};
+		int validCount = 0;
+		for (int i = 0; i < 5; ++i)
+		{
+			if (!tType->AlternativeFLH[i].IsEmpty())
+			{
+				validAlt[validCount++] = tType->AlternativeFLH[i];
+			}
+		}
+		if (validCount > 0)
+		{
+			outFireFLH = validAlt[slotIndex % validCount];
+			return true;
+		}
+	}
+
+	// 3. Primary / Secondary weapon FLH (or building PrimaryFirePixelOffset)
+	if (slotIndex % 2 == 1)
+	{
+		if (WeaponStruct* secondary = techno->GetWeapon(1))
+		{
+			if (secondary->WeaponType && !secondary->FLH.IsEmpty())
+			{
+				outFireFLH = secondary->FLH;
+				return true;
+			}
+		}
+	}
+	if (WeaponStruct* primary = techno->GetWeapon(0))
+	{
+		if (!primary->FLH.IsEmpty())
+		{
+			outFireFLH = primary->FLH;
+			return true;
+		}
+	}
+	if (BuildingClass* bld = abstract_cast<BuildingClass*>(techno))
+	{
+		if (BuildingTypeClass* bType = bld->Type)
+		{
+			const Point2D px = bType->PrimaryFirePixelOffset;
+			if ((px.X != 0xFFFF || px.Y != 0xFFFF) && (px.X != 0 || px.Y != 0))
+			{
+				const Point2D lep = ConvertPixelOffsetToLepton(px);
+				CoordStruct world = bld->GetRenderCoords();
+				world.X += lep.X;
+				world.Y += lep.Y;
+				outFireFLH = CoordStruct::Empty;
+				outSourcePos = world;
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* weapon,
@@ -4925,6 +6899,7 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 	if (TechnoClass* targetTechno = abstract_cast<TechnoClass*>(pTarget);
 		targetTechno && targetTechno != this->pTechno
 		&& data->Type == SkillType::Target
+		&& !this->IsManualForceFireActive()
 		&& !this->IsValidTarget(data->Id, targetTechno))
 	{
 		return;
@@ -5006,9 +6981,19 @@ void SkillStatus::ApplyWeaponEffect(const SkillTypeData* data, WeaponTypeClass* 
 
 		if (canFire && pFireTarget)
 		{
+			CoordStruct resolvedFireFLH = cfg.Weapon.FireFLH;
+			if (!hasRecordedSource)
+			{
+				CoordStruct autoSourcePos = CoordStruct::Empty;
+				this->ResolveAutoWeaponOrigin(cfg, resolvedFireFLH, autoSourcePos);
+				if (!autoSourcePos.IsEmpty())
+				{
+					sourcePos = autoSourcePos;
+				}
+			}
 			WeaponTypeExt::TypeData weaponData = *GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(weapon);
 			fire->FireCustomWeapon(this->pTechno, pFireTarget, this->pTechno->Owner,
-				weapon, weaponData, cfg.Weapon.FireFLH,
+				weapon, weaponData, resolvedFireFLH,
 				!cfg.Weapon.IsOnTurret, false, callback, sourcePos);
 		}
 	}
@@ -5663,6 +7648,7 @@ void SkillStatus::ApplyAttachEffect(const SkillTypeData* data, const std::vector
 	}
 
 	if (aeTarget && aeTarget != this->pTechno && data->Type == SkillType::Target
+		&& !this->IsManualForceFireActive()
 		&& !this->IsValidTarget(data->Id, aeTarget))
 	{
 		return;
@@ -5777,11 +7763,12 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
 	}
+	const bool forceFire = this->IsManualForceFireActive();
 	const bool kindOk =
 		((data->Type == SkillType::Self || IsProductionSkill(data)) && targetKind == 0)
 		|| (data->Type == SkillType::Target
 			&& (targetKind == 2
-				|| (data->AllowGround && targetKind == 1)
+				|| ((data->AllowGround || (forceFire && data->AllowGroundTarget)) && targetKind == 1)
 				|| (data->UseOnSelf && targetKind == 0)));
 	if (!kindOk)
 	{
@@ -5801,7 +7788,9 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		return;
 	}
 
-	if (data->Type == SkillType::Target && targetKind == 2 && !this->IsValidTarget(skillId, target.As_Object()))
+	if (data->Type == SkillType::Target && targetKind == 2
+		&& !forceFire
+		&& !this->IsValidTarget(skillId, target.As_Object()))
 	{
 		SkillStatus::PlayFailFeedback(SkillTypeRegistry::Get(skillId));
 		return;
@@ -5846,11 +7835,15 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 
 		if (!this->Pending.Aiming)
 		{
+			const int preserveSlot = (this->Pending.Active && this->Pending.SkillId == skillId)
+				? this->Pending.CastSlot : this->ActiveCastSlot;
+			const bool preserveConsumed = this->Pending.Active
+				&& this->Pending.SkillId == skillId
+				&& this->Pending.ReadyConsumed;
 			if (this->Pending.Active)
 			{
 				this->CancelPendingCast(true, this->Pending.SkillId == skillId);
 			}
-			const bool preserveConsumed = this->Pending.ReadyConsumed;
 			this->ReportUiChange(skillId, SkillUiChangeKind::PendingStart,
 				0, 1, "execute-aim");
 			this->Pending = {};
@@ -5862,6 +7855,8 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			this->Pending.Target = target;
 			this->Pending.AutoCast = autoCast;
 			this->Pending.ReadyConsumed = preserveConsumed;
+			this->Pending.ForceFire = forceFire;
+			this->Pending.CastSlot = preserveSlot;
 			if (!autoCast)
 			{
 				this->pTechno->Guard();
@@ -5880,6 +7875,10 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	if (this->Pending.Active && this->Pending.SkillId != skillId)
 	{
 		this->CancelPendingCast();
+	}
+	if (!this->Pending.Active)
+	{
+		this->Pending.ReadyConsumed = false;
 	}
 	const bool announcePending = !this->Pending.Active;
 
@@ -5932,6 +7931,16 @@ void SkillStatus::ExecuteCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 	}
 	++this->CastAdmissionSerial;
 	this->StartChannel(data, targetKind, cell, target, autoCast);
+	if (!this->Pending.Active)
+	{
+		this->Pending.ReadyConsumed = false;
+		this->PendingReadyProduction = 0;
+		if (announcePending)
+		{
+			this->ReportUiChange(skillId, SkillUiChangeKind::PendingEnd,
+				1, 0, "execute-cast-end");
+		}
+	}
 }
 
 void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct cell, TargetClass target, bool autoCast)
@@ -6534,6 +8543,7 @@ bool SkillStatus::KillChanneling(const SkillChannelingFilter& filter)
 
 void SkillStatus::OnNewOrder()
 {
+	this->InvalidateWorkCache();
 	if (this->Pending.Active && !this->Pending.IssuingCommand)
 	{
 		this->CancelPendingCast();
@@ -6544,6 +8554,39 @@ void SkillStatus::OnNewOrder()
 		{
 			prod.PendingPlace = false;
 			prod.PendingPlaceCell = {};
+		}
+	}
+}
+
+void SkillStatus::OnStopOrder()
+{
+	this->OnNewOrder();
+
+	for (auto& [skillId, runtime] : this->Runtimes)
+	{
+		const SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		const int pauseFrames = std::max(15, data ? data->AutoCastInterval : 15);
+		runtime.AutoCastTimer = std::max(runtime.AutoCastTimer, pauseFrames);
+		for (SkillRuntimeChannel& ch : runtime.ExtraChannels)
+		{
+			ch.AutoCastTimer = std::max(ch.AutoCastTimer, pauseFrames);
+		}
+	}
+
+	if (BuildingClass* bld = abstract_cast<BuildingClass*>(this->pTechno))
+	{
+		if (bld->IsAlive && !bld->InLimbo
+			&& bld->CurrentMission != Mission::Construction
+			&& bld->CurrentMission != Mission::Selling)
+		{
+			bld->SetTarget(nullptr);
+			if (bld->CurrentMission == Mission::Attack
+				|| bld->QueuedMission == Mission::Attack)
+			{
+				bld->QueueMission(Mission::Guard, false);
+				bld->NextMission();
+			}
 		}
 	}
 }
@@ -6784,6 +8827,10 @@ void SkillStatus::MoveToRange(const CellStruct& targetCell, int range)
 bool SkillStatus::IsAimingReady(const SkillTypeData* data, uint8_t targetKind, const CellStruct& cell, TargetClass target)
 {
 	if (!data || data->GetAimSettings().Weapon.OmniFire || data->Type == SkillType::Self || !this->pTechno)
+	{
+		return true;
+	}
+	if (this->pTechno->WhatAmI() == AbstractType::Building && !this->pTechno->HasTurret())
 	{
 		return true;
 	}
@@ -7140,6 +9187,9 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 	this->ApplyCommandLink(data, stage, targetKind, cell, target);
 	const bool preserveReadyConsumed = this->Pending.ReadyConsumed
 		&& this->Pending.SkillId == data->Id;
+	const bool preserveForceFire = this->IsManualForceFireActive();
+	const int preserveCastSlot = (this->Pending.Active && this->Pending.SkillId == data->Id)
+		? this->Pending.CastSlot : this->ActiveCastSlot;
 	if (hooksBeforePending)
 	{
 		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
@@ -7152,6 +9202,8 @@ void SkillStatus::BeginStage(const SkillTypeData* data, const SkillStageData& st
 	this->Pending.Target = target;
 	this->Pending.AutoCast = autoCast;
 	this->Pending.ReadyConsumed = preserveReadyConsumed;
+	this->Pending.ForceFire = preserveForceFire;
+	this->Pending.CastSlot = preserveCastSlot;
 	if (!hooksBeforePending)
 	{
 		this->ApplyStageHooks(data, stage.Hooks, true, target, cell, stage.Settings);
@@ -7185,7 +9237,9 @@ void SkillStatus::FinishStage(const SkillTypeData* data, const SkillStageData& s
 	}
 	this->ApplySpawnEnd(data, stage.Spawns, cell, spawnConsume,
 		stage.KillOccupying, stage.SpawnOnTerrains);
-	if (spawnConsume && !this->Pending.ReadyConsumed
+	const bool hasImmediateSpawn = std::any_of(stage.Spawns.begin(), stage.Spawns.end(),
+		[](const SkillSpawnData& s) { return s.Interval <= 0 && !s.Type.empty(); });
+	if (spawnConsume && !hasImmediateSpawn && !this->Pending.ReadyConsumed
 		&& (this->PendingReadyProduction != 0 || this->HasReadyNext(data->Id)))
 	{
 		this->Pending.ReadyConsumed = true;
@@ -7365,6 +9419,11 @@ void SkillStatus::StartCast(const SkillTypeData* data, uint8_t targetKind,
 			this->ApplyAttachEffect(data, effect.SingleEffectList, target, cell, data->Cast.Settings);
 		}
 		this->FinishStage(data, data->Cast, cell, target, true, true);
+		if (!this->Pending.Active)
+		{
+			this->Pending.ReadyConsumed = false;
+			this->PendingReadyProduction = 0;
+		}
 		this->QueueNext(data, targetKind, cell, target);
 		return;
 	}
@@ -7633,10 +9692,16 @@ void SkillStatus::ProcessPendingCast()
 		if (!infiniteChannel && this->Pending.Channel.Timer <= 0)
 		{
 			const PendingCastData pending = this->Pending;
+			const bool prevForce = this->ActiveForceFire;
+			const int prevSlot = this->ActiveCastSlot;
+			this->ActiveForceFire = pending.ForceFire;
+			this->ActiveCastSlot = pending.CastSlot;
 			this->FinishStage(data, data->Channel, pending.Cell,
 				pending.Target, false, false);
 			this->CancelPendingCast(true, true);
 			this->StartCast(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+			this->ActiveForceFire = prevForce;
+			this->ActiveCastSlot = prevSlot;
 			if (this->Pending.Cast.Timer <= 0)
 			{
 				this->PendingReadyProduction = 0;
@@ -7655,16 +9720,24 @@ void SkillStatus::ProcessPendingCast()
 		}
 
 		const PendingCastData pending = this->Pending;
+		const bool prevForce = this->ActiveForceFire;
+		const int prevSlot = this->ActiveCastSlot;
+		this->ActiveForceFire = pending.ForceFire;
+		this->ActiveCastSlot = pending.CastSlot;
 		this->FinishStage(data, data->Windup, pending.Cell,
 			pending.Target, false, true);
 		this->CancelPendingCast(true, true);
 		if (!this->CanCast(pending.SkillId) || !this->Pay(data))
 		{
+			this->ActiveForceFire = prevForce;
+			this->ActiveCastSlot = prevSlot;
 			this->PendingReadyProduction = 0;
 			this->Pending.ReadyConsumed = false;
 			return;
 		}
 		this->StartChannel(data, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+		this->ActiveForceFire = prevForce;
+		this->ActiveCastSlot = prevSlot;
 
 		return;
 	}
@@ -7792,8 +9865,14 @@ void SkillStatus::ProcessPendingCast()
 		}
 
 		const PendingCastData pending = this->Pending;
+		const bool prevForce = this->ActiveForceFire;
+		const int prevSlot = this->ActiveCastSlot;
+		this->ActiveForceFire = pending.ForceFire;
+		this->ActiveCastSlot = pending.CastSlot;
 		this->CancelPendingCast(true, true);
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+		this->ActiveForceFire = prevForce;
+		this->ActiveCastSlot = prevSlot;
 		return;
 	}
 
@@ -7814,8 +9893,14 @@ void SkillStatus::ProcessPendingCast()
 		{
 			this->pTechno->Guard();
 		}
+		const bool prevForce = this->ActiveForceFire;
+		const int prevSlot = this->ActiveCastSlot;
+		this->ActiveForceFire = pending.ForceFire;
+		this->ActiveCastSlot = pending.CastSlot;
 		this->CancelPendingCast(true, true);
 		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+		this->ActiveForceFire = prevForce;
+		this->ActiveCastSlot = prevSlot;
 		return;
 	}
 

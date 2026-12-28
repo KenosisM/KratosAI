@@ -21,6 +21,7 @@ void AmmoTriggerEffect::Watch()
 	TechnoClass* pTechno = abstract_cast<TechnoClass*, true>(pObject);
 	if (!pTechno) return;
 
+	InitTechnoAmmoAndReload(pTechno);
 	double ammoValue = static_cast<double>(pTechno->Ammo);
 
 	// key：0 = 无序号触发器（与 AmmoTrigger0 同槽），i = AmmoTrigger<i>；map 升序遍历
@@ -63,7 +64,11 @@ void AmmoTriggerEffect::Watch()
 						case AmmoType::Ammo:
 						{
 							TechnoClass* pFromTech = abstract_cast<TechnoClass*, true>(pFrom);
-							if (pFromTech) num = pFromTech->Ammo;
+							if (pFromTech)
+							{
+								InitTechnoAmmoAndReload(pFromTech);
+								num = pFromTech->Ammo;
+							}
 							break;
 						}
 						case AmmoType::MaxAmmo:
@@ -76,63 +81,29 @@ void AmmoTriggerEffect::Watch()
 					}
 				}
 
-				// 修改弹药时必须走引擎的 DecreaseAmmo/StartReloading，
-				// 直接写 Ammo 会被下一次重装更新覆盖。
+				// 统一走 SetTechnoAmmo 更新弹药并同步装填计时器（兼容 AircraftClass 与 ManualReload）
 				int intNum = static_cast<int>(num);
 				int maxAmmo = pTechno->GetTechnoType()->Ammo;
 				if (maxAmmo > 0)
 				{
+					InitTechnoAmmoAndReload(pTechno);
 					int current = pTechno->Ammo;
-					if (current < 0)
-					{
-						int initial = pTechno->GetTechnoType()->InitialAmmo;
-						if (initial < 0)
-						{
-							initial = maxAmmo;
-						}
-						current = std::clamp(initial, 0, maxAmmo);
-						pTechno->Ammo = current;
-					}
-
-					auto applyAmmo = [&](int target)
-					{
-						target = std::clamp(target, 0, maxAmmo);
-						const int oldAmmo = pTechno->Ammo;
-						if (target < current)
-						{
-							for (int i = current; i > target; --i)
-							{
-								pTechno->DecreaseAmmo();
-							}
-							pTechno->StartReloading();
-						}
-						else if (target > current)
-						{
-							pTechno->Ammo = target;
-						}
-						current = target;
-						if (oldAmmo != pTechno->Ammo)
-						{
-							SkillStatus::OnAmmoChanged(
-								pTechno, oldAmmo, pTechno->Ammo);
-						}
-					};
 
 					AmmoAction action = entity.Action;
 					if (entity.ResetNum) action = AmmoAction::INIT;
 					switch (action)
 					{
 					case AmmoAction::INIT:
-						applyAmmo(intNum);
+						SetTechnoAmmo(pTechno, intNum);
 						break;
 					case AmmoAction::ADD:
-						applyAmmo(current + intNum);
+						SetTechnoAmmo(pTechno, current + intNum);
 						break;
 					case AmmoAction::SUB:
-						applyAmmo(current - intNum);
+						SetTechnoAmmo(pTechno, current - intNum);
 						break;
 					case AmmoAction::MUL:
-						applyAmmo(static_cast<int>(current * num));
+						SetTechnoAmmo(pTechno, static_cast<int>(current * num));
 						break;
 					}
 				}

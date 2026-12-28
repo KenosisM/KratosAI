@@ -70,6 +70,7 @@ bool AttachFire::FireCustomWeapon(TechnoClass* pAttacker, AbstractClass* pTarget
 			}
 			// 模拟burst发射武器
 			SimulateBurst newBurst{ pTarget, pAttacker, pAttackingHouse, pWeapon, weaponTypeData, minRange, maxRange, flh, isOnBody, isOnTarget, burst, flipY, callback };
+			newBurst.SourcePos = sourcePos;
 			newBurst.RangeOverride = rangeOverride;
 			SimulateBurstFire(newBurst);
 			// 入队
@@ -185,16 +186,19 @@ void AttachFire::SimulateBurstFire(SimulateBurst& burst)
 void AttachFire::SimulateBurstFireOnce(SimulateBurst& burst)
 {
 	DirStruct facingDir{};
-	CoordStruct sourcePos = CoordStruct::Empty;
+	CoordStruct sourcePos = burst.SourcePos;
 	CoordStruct targetPos = burst.pTarget->GetCoords();
-	if (burst.IsOnTarget)
+	if (sourcePos.IsEmpty())
 	{
-		CoordStruct location = pObject->GetCoords(); // 射手的位置
-		sourcePos = GetSourcePosOnTarget(location, targetPos, burst.FLH, facingDir, burst.FlipY);
-	}
-	else
-	{
-		sourcePos = GetSourcePos(burst.FLH, facingDir, !burst.IsOnBody, burst.FlipY);
+		if (burst.IsOnTarget)
+		{
+			CoordStruct location = pObject->GetCoords(); // 射手的位置
+			sourcePos = GetSourcePosOnTarget(location, targetPos, burst.FLH, facingDir, burst.FlipY);
+		}
+		else
+		{
+			sourcePos = GetSourcePos(burst.FLH, facingDir, !burst.IsOnBody, burst.FlipY);
+		}
 	}
 
 	BulletVelocity bulletVelocity = BulletVelocity::Empty;

@@ -215,7 +215,14 @@ void AnimStatus::OnUpdate()
 
 		if (pAnim->IsBuildingAnim)
 		{
-			location = pAttachOwner->GetCoords() + offset;
+			// BuildingClass::PlayAnim (0x451890) computes `offset` relative to
+			// BuildingClass::Render_Coord() == Location - (128, 128, 0), NOT Center_Coord()
+			// (GetCoords(), which adds foundation half-size and shifts 4x4 NACNST anims by +2 cells).
+			// Using `Location - (128, 128, 0)` directly is both exact and 100% lockstep-deterministic.
+			const CoordStruct baseCoord = pAttachOwner->WhatAmI() == AbstractType::Building
+				? (pAttachOwner->Location - CoordStruct{ 128, 128, 0 })
+				: pAttachOwner->GetCoords();
+			location = baseCoord + offset;
 		}
 		else
 		{

@@ -22,7 +22,8 @@ enum class CommandAction : int
 	ChannelTogglePause = 3,
 	ChannelCancel = 4,
 	Cancel = 5,
-	Nothing = 6
+	Nothing = 6,
+	EjectPassenger = 7
 };
 
 enum class CommandAnchor : int
@@ -100,6 +101,7 @@ struct CommandSetData
 	bool IsGlobal = false;
 	bool RevealToAll = false;
 	bool Collector = false;
+	bool ShowPassengers = false;
 	std::vector<std::string> CollectTags{};
 	bool OverrideOriginal = false;
 	int OriginalTab = -1;
@@ -121,6 +123,8 @@ struct CommandSetData
 	int ButtonHeight = 48;
 	int Spacing = 4;
 	std::string Background{};
+	bool DrawBackground = true;
+	bool DrawBackgroundSpecified = false;
 	std::string Palette{};
 	SHPStruct* BackgroundSHP = nullptr;
 	bool BackgroundLoaded = false;

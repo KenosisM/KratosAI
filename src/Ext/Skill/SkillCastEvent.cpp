@@ -164,6 +164,23 @@ namespace SkillCommandEvent
 		return EnqueueBatch(one, skillId, command, cell, enabled);
 	}
 
+	bool RaiseEjectContainerMember(TechnoClass* container, TechnoClass* member,
+		bool isOccupant)
+	{
+		if (!container || !member || !container->Owner)
+		{
+			return false;
+		}
+		EventData data{};
+		data.Count = 2;
+		data.Casters[0] = TargetClass(container);
+		data.Casters[1] = TargetClass(member);
+		data.SkillId = 0;
+		data.CommandKind = static_cast<uint8_t>(Command::EjectContainerMember);
+		data.Enabled = isOccupant ? 1 : 0;
+		return SyncEventManager::Raise(Id, container->Owner, data);
+	}
+
 	bool EnqueueBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
 		Command command, CellStruct cell, bool enabled)
 	{
@@ -219,6 +236,24 @@ namespace SkillCommandEvent
 			return;
 		}
 		EventData* data = SyncEventManager::GetPayload<EventData>(pEvent);
+		if (static_cast<Command>(data->CommandKind) == Command::EjectContainerMember)
+		{
+			if (data->Count < 2)
+			{
+				return;
+			}
+			HouseClass* eventHouse = SyncEventManager::GetEventHouse(pEvent);
+			TechnoClass* container = data->Casters[0].As_Techno();
+			TechnoClass* member = data->Casters[1].As_Techno();
+			if (!container || !member || !container->IsAlive || container->InLimbo
+				|| !member->IsAlive
+				|| (eventHouse && container->Owner != eventHouse))
+			{
+				return;
+			}
+			SkillStatus::EjectContainerMember(container, member, data->Enabled != 0);
+			return;
+		}
 		const uint8_t count = data->Count > MaxCasters ? MaxCasters : data->Count;
 		for (uint8_t i = 0; i < count; ++i)
 		{

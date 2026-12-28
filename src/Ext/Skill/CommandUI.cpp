@@ -192,6 +192,8 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 			&& !linked->GetUnparsed("UI.Layout", probe)
 			&& !linked->GetUnparsed("UI.Collect", probe)
 			&& !linked->GetUnparsed("UI.CollectTags", probe)
+			&& !linked->GetUnparsed("UI.ShowPassenger", probe)
+			&& !linked->GetUnparsed("UI.ShowPassengers", probe)
 			&& !linked->GetUnparsed("UI.OverrideOriginal", probe)
 			&& !linked->GetUnparsed("UI.RevealToAll", probe)))
 	{
@@ -204,6 +206,12 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.IsGlobal = reader->Get("UI.IsGlobal", false);
 	data.RevealToAll = reader->Get("UI.RevealToAll", false);
 	data.Collector = reader->Get("UI.Collect", false);
+	data.ShowPassengers = reader->Get("UI.ShowPassenger", false)
+		|| reader->Get("UI.ShowPassengers", false);
+	if (data.ShowPassengers)
+	{
+		data.IsGlobal = false;
+	}
 	data.CollectTags = CanonicalizeTags(reader->GetList<std::string>("UI.CollectTags", {}));
 	data.OverrideOriginal = reader->Get("UI.OverrideOriginal", false);
 	data.OriginalTab = ParseTabIndex(ReadString(reader, "OriginalTab", ""));
@@ -222,8 +230,27 @@ CommandSetData* CommandSetRegistry::GetOrRegister(const std::string& id)
 	data.ButtonWidth = ReadInt(reader, "ButtonWidth", data.ButtonWidth);
 	data.ButtonHeight = ReadInt(reader, "ButtonHeight", data.ButtonHeight);
 	data.Spacing = ReadInt(reader, "Spacing", data.Spacing);
-	data.Background = GeneralUtils::EnsureExtension(
-		ReadString(reader, "Background", ""), ".shp");
+	std::string rawBackground = ReadString(reader, "Background", "");
+	trim(rawBackground);
+	const std::string upperBackground = uppercase(rawBackground);
+	if (upperBackground == "NONE" || upperBackground == "NO")
+	{
+		data.Background.clear();
+		data.DrawBackground = false;
+		data.DrawBackgroundSpecified = true;
+	}
+	else
+	{
+		data.Background = GeneralUtils::EnsureExtension(rawBackground, ".shp");
+	}
+	bool drawBgValue = data.DrawBackground;
+	if (reader->TryGet("UI.DrawBackground", drawBgValue)
+		|| reader->TryGet("UI.SystemBackground", drawBgValue)
+		|| reader->TryGet("UI.DefaultBackground", drawBgValue))
+	{
+		data.DrawBackground = drawBgValue;
+		data.DrawBackgroundSpecified = true;
+	}
 	data.Palette = GeneralUtils::EnsureExtension(
 		ReadString(reader, "Palette", ""), ".pal");
 	data.Cloak = GeneralUtils::EnsureExtension(

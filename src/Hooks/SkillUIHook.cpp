@@ -1,7 +1,11 @@
 #include <GameClasses.h>
+#include <BuildingClass.h>
 #include <DisplayClass.h>
 #include <EventClass.h>
+#include <FootClass.h>
+#include <InfantryClass.h>
 #include <MouseClass.h>
+#include <cstddef>
 #include <Helpers/Macro.h>
 #include <map>
 
@@ -339,6 +343,7 @@ DEFINE_HOOK(0x4C6CB0, EventClass_Execute_CancelPendingSkill, 0x6)
 	}
 
 	TechnoClass* techno = nullptr;
+	bool isStopIdle = false;
 	switch (pEvent->Type)
 	{
 	case EventType::MEGAMISSION:
@@ -352,6 +357,9 @@ DEFINE_HOOK(0x4C6CB0, EventClass_Execute_CancelPendingSkill, 0x6)
 		techno = pEvent->Data.MegaMission.Whom.As_Techno();
 		break;
 	case EventType::IDLE:
+		isStopIdle = true;
+		techno = pEvent->Data.Target.Whom.As_Techno();
+		break;
 	case EventType::SCATTER:
 	case EventType::DEPLOY:
 		techno = pEvent->Data.Target.Whom.As_Techno();
@@ -362,7 +370,336 @@ DEFINE_HOOK(0x4C6CB0, EventClass_Execute_CancelPendingSkill, 0x6)
 
 	if (SkillStatus* status = SkillStatus::From(techno))
 	{
-		status->OnNewOrder();
+		if (isStopIdle)
+		{
+			status->OnStopOrder();
+		}
+		else
+		{
+			status->OnNewOrder();
+		}
+	}
+	else if (isStopIdle)
+	{
+		if (BuildingClass* bld = abstract_cast<BuildingClass*>(techno))
+		{
+			if (bld->IsAlive && !bld->InLimbo
+				&& bld->CurrentMission != Mission::Construction
+				&& bld->CurrentMission != Mission::Selling)
+			{
+				bld->SetTarget(nullptr);
+				if (bld->CurrentMission == Mission::Attack
+					|| bld->QueuedMission == Mission::Attack)
+				{
+					bld->QueueMission(Mission::Guard, false);
+					bld->NextMission();
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+namespace
+{
+	static_assert(offsetof(TechnoClass, Passengers) == 0x114,
+		"TechnoClass::Passengers offset must match gamemd.exe (0x114)");
+
+	inline TechnoClass* TransportFromPassengers(PassengersClass* cargo)
+	{
+		return cargo
+			? reinterpret_cast<TechnoClass*>(
+				reinterpret_cast<uintptr_t>(cargo) - offsetof(TechnoClass, Passengers))
+			: nullptr;
+	}
+}
+
+// CargoClass::Attach (0x4733A0, prologue `push esi; mov esi, [esp+8]` = 5 bytes)
+DEFINE_HOOK(0x4733A0, PassengersClass_Attach_SkillUI, 0x5)
+{
+	GET(PassengersClass*, pCargo, ECX);
+	GET_STACK(FootClass*, pPassenger, 0x4);
+	if (TechnoClass* transport = TransportFromPassengers(pCargo))
+	{
+		if (pPassenger)
+		{
+			SkillStatus::OnContainerPassengerAttached(transport, pPassenger);
+		}
+		SkillUIManager::NotifyContainerMembersChanged(transport);
+	}
+	return 0;
+}
+
+// CargoClass::Detach_Object (0x473438, after `eax != nullptr` check = 6 bytes)
+DEFINE_HOOK(0x473438, PassengersClass_DetachFirst_SkillUI, 0x6)
+{
+	GET(PassengersClass*, pCargo, ECX);
+	GET(FootClass*, pPassenger, EAX);
+	if (TechnoClass* transport = TransportFromPassengers(pCargo))
+	{
+		SkillStatus::OnContainerPassengerDetached(transport, pPassenger);
+		SkillUIManager::NotifyContainerMembersChanged(transport);
+	}
+	return 0;
+}
+
+// CargoClass::Detach (0x4734B0, prologue `push esi; mov esi, [esp+8]` = 5 bytes)
+DEFINE_HOOK(0x4734B0, PassengersClass_DetachSpecific_SkillUI, 0x5)
+{
+	GET(PassengersClass*, pCargo, ECX);
+	GET_STACK(FootClass*, pPassenger, 0x4);
+	if (pPassenger)
+	{
+		if (TechnoClass* transport = TransportFromPassengers(pCargo))
+		{
+			SkillStatus::OnContainerPassengerDetached(transport, pPassenger);
+			SkillUIManager::NotifyContainerMembersChanged(transport);
+		}
+	}
+	return 0;
+}
+
+// InfantryClass::EnterGarrison (0x52293B, right before `building->Occupants.Add(this)` = 6 bytes)
+DEFINE_HOOK(0x52293B, InfantryClass_EnterOccupiable_SkillUI, 0x6)
+{
+	GET(InfantryClass*, pInfantry, ESI);
+	GET(BuildingClass*, pBuilding, EBP);
+	if (pBuilding && pInfantry)
+	{
+		SkillStatus::OnContainerOccupantEntering(pBuilding, pInfantry);
+		SkillUIManager::NotifyContainerMembersChanged(pBuilding);
+	}
+	return 0;
+}
+
+// BuildingClass::EvacuateOccupants (0x457DE0 = 6 bytes) & KillOccupants (0x4585C0 = 5 bytes)
+DEFINE_HOOK(0x457DE0, BuildingClass_EvacuateOccupants_SkillUI, 0x6)
+{
+	GET(BuildingClass*, pBuilding, ECX);
+	if (pBuilding && pBuilding->Occupants.Count > 0)
+	{
+		if (SkillStatus* status = SkillStatus::From(pBuilding))
+		{
+			status->RemoveSkillInstancesByChannelSource(SkillChannelSource::Occupant);
+		}
+		SkillUIManager::NotifyContainerMembersChanged(pBuilding);
+	}
+	return 0;
+}
+
+DEFINE_HOOK(0x4585C0, BuildingClass_KillOccupants_SkillUI, 0x5)
+{
+	GET(BuildingClass*, pBuilding, ECX);
+	if (pBuilding && pBuilding->Occupants.Count > 0)
+	{
+		if (SkillStatus* status = SkillStatus::From(pBuilding))
+		{
+			status->RemoveSkillInstancesByChannelSource(SkillChannelSource::Occupant);
+		}
+		SkillUIManager::NotifyContainerMembersChanged(pBuilding);
+	}
+	return 0;
+}
+
+// BuildingClass::PointerExpired (0x44EAC2, right before `Occupants.Delete(target)` = 6 bytes)
+DEFINE_HOOK(0x44EAC2, BuildingClass_PointerExpired_Occupant_SkillUI, 0x6)
+{
+	GET(BuildingClass*, pBuilding, ESI);
+	GET(AbstractClass*, pExpired, EBP);
+	if (pBuilding && pExpired && pBuilding->Occupants.Count > 0)
+	{
+		for (int i = 0; i < pBuilding->Occupants.Count; ++i)
+		{
+			InfantryClass* occ = pBuilding->Occupants.Items[i];
+			if (occ == pExpired)
+			{
+				if (SkillStatus* status = SkillStatus::From(pBuilding))
+				{
+					status->RemoveSkillInstancesBySourceUnit(occ->UniqueID);
+				}
+				SkillUIManager::NotifyContainerMembersChanged(pBuilding);
+				break;
+			}
+		}
+	}
+	return 0;
+}
+
+// Suppress normalized vanilla OccupyWeapon firing for occupants that use Occupy.Skills:
+// 1) BuildingClass::CanOccupyFire (0x458DD0 = 6 bytes) returns false when NO occupant uses native fire.
+// 2) BuildingClass::GetWeapon (0x452752 = 6 bytes) returns empty WeaponStruct for skill-based occupants
+//    when mixed inside the same building with native-firing occupants.
+DEFINE_HOOK(0x458DD0, BuildingClass_CanOccupyFire_SkillUI, 0x6)
+{
+	enum { ReturnFalse = 0x458DFC };
+	GET(BuildingClass*, pBuilding, ECX);
+	if (pBuilding && pBuilding->Occupants.Count > 0
+		&& !SkillStatus::BuildingHasAnyNativeFireOccupant(pBuilding))
+	{
+		return ReturnFalse;
+	}
+	return 0;
+}
+
+DEFINE_HOOK(0x452752, BuildingClass_GetOccupyWeapon_SkillUI, 0x6)
+{
+	enum { ReturnEax = 0x4527BC };
+	GET(BuildingClass*, pBuilding, ESI);
+	GET(int, occIdx, EAX);
+	if (pBuilding && occIdx >= 0 && occIdx < pBuilding->Occupants.Count
+		&& SkillStatus::OccupantSuppressesNativeFire(pBuilding->Occupants.Items[occIdx]))
+	{
+		for (int step = 1; step < pBuilding->Occupants.Count; ++step)
+		{
+			const int nextIdx = (occIdx + step) % pBuilding->Occupants.Count;
+			if (!SkillStatus::OccupantSuppressesNativeFire(pBuilding->Occupants.Items[nextIdx]))
+			{
+				pBuilding->FiringOccupantIndex = nextIdx;
+				R->EAX(nextIdx);
+				return 0;
+			}
+		}
+		static WeaponStruct s_EmptyWeapon{};
+		R->EAX(reinterpret_cast<DWORD>(&s_EmptyWeapon));
+		return ReturnEax;
+	}
+	return 0;
+}
+
+// Reuse native building manual attack command & target cursor for Occupy.Skills:
+// 1) BuildingClass::What_Action(ObjectClass*, bool) epilogue at 0x44752C (6 bytes)
+DEFINE_HOOK(0x44752C, BuildingClass_WhatActionObject_OccupantSkill, 0x6)
+{
+	GET(BuildingClass*, pBuilding, ESI);
+	GET(ObjectClass*, pObject, EBP);
+	GET(Action, currentAction, EBX);
+	GET_STACK(bool, disallowForce, 0x24);
+	if (pBuilding && pObject && pBuilding->Occupants.Count > 0)
+	{
+		const Action next = SkillStatus::EvaluateBuildingOccupantWhatActionObject(
+			pBuilding, pObject, disallowForce, currentAction);
+		if (next != currentAction)
+		{
+			R->EBX(static_cast<DWORD>(next));
+		}
+	}
+	return 0;
+}
+
+// 2) BuildingClass::What_Action(Cell const&, bool, bool) epilogue at 0x44776D (5 bytes)
+DEFINE_HOOK(0x44776D, BuildingClass_WhatActionCell_OccupantSkill, 0x5)
+{
+	GET(BuildingClass*, pBuilding, ESI);
+	GET(Action, currentAction, EBX);
+	GET_STACK(const CellStruct*, pCell, 0x1C);
+	GET_STACK(bool, disallowForce, 0x24);
+	if (pBuilding && pCell && pBuilding->Occupants.Count > 0)
+	{
+		const Action next = SkillStatus::EvaluateBuildingOccupantWhatActionCell(
+			pBuilding, *pCell, disallowForce, currentAction);
+		if (next != currentAction)
+		{
+			R->EBX(static_cast<DWORD>(next));
+		}
+	}
+	return 0;
+}
+
+// 3) TechnoClass::In_Range(AbstractClass*, int) epilogue at 0x6F78BD (6 bytes)
+//    Ensures DisplayClass::IsCloseEnoughToAttack shows the in-range attack cursor.
+DEFINE_HOOK(0x6F78BD, TechnoClass_InRange_OccupantSkill, 0x6)
+{
+	if (!R->AL())
+	{
+		GET(TechnoClass*, pThis, ESI);
+		GET(AbstractClass*, pTarget, EBX);
+		if (BuildingClass* pBuilding = abstract_cast<BuildingClass*>(pThis))
+		{
+			if (pBuilding->Occupants.Count > 0
+				&& SkillStatus::CanAnyOccupantSkillEngage(pBuilding, pTarget, true, true))
+			{
+				R->AL(1);
+			}
+		}
+	}
+	return 0;
+}
+
+// 4) BuildingClass::Can_Fire (0x447F10 = 5 bytes & 0x447FD9 = 6 bytes):
+//    Returns FireError::BUSY while any Occupy.Skill can engage TarCom so native
+//    BuildingClass::Mission_Attack retains TarCom without firing vanilla weapons.
+DEFINE_HOOK(0x447F10, BuildingClass_CanFire_PureOccupantSkill, 0x5)
+{
+	enum { ReturnRet0C = 0x448062 };
+	GET(BuildingClass*, pBuilding, ECX);
+	if (pBuilding && pBuilding->Occupants.Count > 0
+		&& !SkillStatus::BuildingHasAnyNativeFireOccupant(pBuilding)
+		&& SkillStatus::BuildingHasAnyOccupantSkill(pBuilding))
+	{
+		GET_STACK(AbstractClass*, pTarget, 0x4);
+		GET_STACK(bool, checkRange, 0xC);
+		const FireError err = SkillStatus::EvaluateBuildingOccupantSkillCanFire(
+			pBuilding, pTarget, checkRange);
+		R->EAX(static_cast<DWORD>(err));
+		return ReturnRet0C;
+	}
+	return 0;
+}
+
+DEFINE_HOOK(0x447FD9, BuildingClass_CanFire_MixedOccupantSkill, 0x6)
+{
+	GET(FireError, err, EAX);
+	if (err == FireError::ILLEGAL || err == FireError::CANT
+		|| err == FireError::RANGE || err == FireError::AMMO)
+	{
+		GET(BuildingClass*, pBuilding, ESI);
+		GET(AbstractClass*, pTarget, EDI);
+		GET_STACK(bool, checkRange, 0x18);
+		if (pBuilding && pBuilding->Occupants.Count > 0
+			&& SkillStatus::BuildingHasAnyOccupantSkill(pBuilding)
+			&& SkillStatus::EvaluateBuildingOccupantSkillCanFire(
+				pBuilding, pTarget, checkRange) == FireError::BUSY)
+		{
+			R->EAX(static_cast<DWORD>(FireError::BUSY));
+		}
+	}
+	return 0;
+}
+
+// 5) BuildingClass::Is_Weapon_Equipped (0x458DB0, prologue `push esi; mov esi, ecx; mov eax, [esi]` = 5 bytes):
+//    Allows multi-selection Best_Selected_Object, Mission_Guard, and AI threat checks to recognize
+//    buildings armed via Occupy.Skills even when CanOccupyFire is suppressed.
+DEFINE_HOOK(0x458DB0, BuildingClass_IsWeaponEquipped_OccupantSkill, 0x5)
+{
+	enum { ReturnAl = 0x458DC2 };
+	GET(BuildingClass*, pBuilding, ECX);
+	if (pBuilding && pBuilding->Occupants.Count > 0
+		&& SkillStatus::BuildingHasAnyOccupantSkill(pBuilding))
+	{
+		R->AL(1);
+		return ReturnAl;
+	}
+	return 0;
+}
+
+// 6) TechnoClass::Can_Player_Fire (0x7010D0, prologue `push esi; mov esi, ecx; mov al, [esi+1C8h]` = 9 bytes):
+//    Enables Stop (`S` hotkey -> EventType::IDLE) on player-controlled buildings armed via Occupy.Skills.
+DEFINE_HOOK(0x7010D0, TechnoClass_CanPlayerFire_OccupantSkill, 0x9)
+{
+	enum { ReturnAl = 0x701114 };
+	GET(TechnoClass*, pThis, ECX);
+	if (BuildingClass* pBuilding = abstract_cast<BuildingClass*>(pThis))
+	{
+		if (pBuilding->Occupants.Count > 0
+			&& !pBuilding->Deactivated
+			&& pBuilding->Owner
+			&& pBuilding->Owner->IsControlledByCurrentPlayer()
+			&& !pBuilding->IsUnderEMP()
+			&& SkillStatus::BuildingHasAnyOccupantSkill(pBuilding))
+		{
+			R->AL(1);
+			return ReturnAl;
+		}
 	}
 	return 0;
 }

@@ -96,6 +96,8 @@ bool CanAffectMe(TechnoClass* pTechno, HouseClass* pAttackingHouse, WarheadTypeC
 void ClearAllTarget(TechnoClass* pAttacker);
 void ForceStopMoving(FootClass* pTechno);
 void ForceStopMoving(ILocomotion* ploco);
+void InitTechnoAmmoAndReload(TechnoClass* pTechno);
+int SetTechnoAmmo(TechnoClass* pTechno, int targetAmmo);
 #pragma endregion
 
 #pragma region BulletClass

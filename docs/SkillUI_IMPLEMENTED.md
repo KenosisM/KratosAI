@@ -14,7 +14,8 @@
 | 技能定义解析 | `SkillTypeData.cpp` `SkillTypeRegistry` | `Skill.*` 全字段 |
 | 文件名后缀自动补全 | `GeneralUtils::EnsureExtension` | `UI.Icon`/`UI.IconPCX`/`UI.Background`/`UI.Palette`/`UI.Cloak`/`UI.Darken`、`Skill.<Stage>.PreviewSHP`/`PreviewShards`/`PreviewPalette`、`UI.Info.*` SHP 字段；已有后缀原样保留 |
 | 分组配置 | `CommandUI.cpp` `SkillGroupRegistry` | `[Group] UI.OverrideOriginal/UI.OriginalTab` |
-| 技能状态/生产/充能 | `SkillStatus.cpp` | `StartProduction`、`CanPay`、`Pay`、`GetProduction*` |
+| 技能状态/生产/充能 | `SkillStatus.cpp` | `StartProduction`、`CanPay`、`Pay`、`GetProduction*`、`EnsureBusinessInitialized`（业务初始化自 `Awake` 迁出至 `OnPut`/`OnUpdate`/授权入口） |
+| 单位弹药与装填计时器初始化/修改 | `Status.cpp` `InitTechnoAmmoAndReload` / `SetTechnoAmmo` | 唯一弹药初始化与非开火弹药修改入口（`TechnoStatus::OnPut/OnUpdate`、`SkillStatus::Pay`、`AmmoEffect`、`AmmoTriggerEffect`、`AutoFireAreaWeapon` 共用；兼容 `AircraftClass` `0x41B900` 空 `DecreaseAmmo` 与 `ManualReload=yes` `{-1,-1}` 冻结态） |
 | CommandLink 技能传递与原生命令转发 | `SkillStatus::ApplyCommandLink` / `CommandLink::GetExecutors` / `CommandLinkHook.cpp` | 仅 `CommandLink.Enable=Yes` 识别 Link；`Skill.<Stage>.CommandLink.Skill` 按阶段标记；Link 叠加只由 `Cumulative` 决定；CanCast 不额外要求 Link；原生 Attack/Move/AttackMove/Guard/AreaGuard/Stop/Scatter/Deploy 走 `Queue_Mission` / `ClickedEvent` 原版事件；已构建并部署，未实机验证 |
 
 ## 2. 面板与布局

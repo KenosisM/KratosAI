@@ -1,5 +1,6 @@
 ﻿#include "Status.h"
 
+#include <algorithm>
 #include <FootClass.h>
 #include <Interfaces.h>
 #include <DriveLocomotionClass.h>
@@ -22,6 +23,7 @@
 #include <Ext/TechnoType/TechnoStatus.h>
 #include <Ext/ObjectType/AttachEffect.h>
 #include <Ext/EffectType/Effect/CopyShared.h>
+#include <Ext/Skill/SkillStatus.h>
 
 
 #pragma endregion AnimClass
@@ -619,6 +621,88 @@ void ForceStopMoving(ILocomotion* pLoco)
 		mLoco->HeadToCoord = CoordStruct::Empty;
 		mLoco->IsMoving = false;
 	}
+}
+
+namespace
+{
+	void SyncTechnoReloadTimer(TechnoClass* pTechno, int oldAmmo)
+	{
+		if (!pTechno)
+		{
+			return;
+		}
+		TechnoTypeClass* pType = pTechno->GetTechnoType();
+		if (!pType || pType->Ammo <= 0)
+		{
+			return;
+		}
+		if (pType->ManualReload)
+		{
+			// 0x6FB010 TechnoClass::Reload 对 StartTime==-1 且 TimeLeft==0 仍判定为到期自动装填；
+			// 0x736CA0 UnitClass::Reload 对 TimeLeft>0 会在 !MobileFire 移动时解冻为运行态。
+			// 置 StartTime=-1, TimeLeft=-1 可同时在两处被跳过，且保持 ReloadTimer.InProgress()==false。
+			pTechno->ReloadTimer.StartTime = -1;
+			pTechno->ReloadTimer.TimeLeft = -1;
+			return;
+		}
+		if (pTechno->Ammo >= pType->Ammo)
+		{
+			pTechno->ReloadTimer.Stop();
+			return;
+		}
+		if (!pTechno->ReloadTimer.InProgress()
+			|| (oldAmmo > 0 && pTechno->Ammo == 0 && pType->EmptyReload > 0))
+		{
+			pTechno->StartReloading();
+		}
+	}
+}
+
+void InitTechnoAmmoAndReload(TechnoClass* pTechno)
+{
+	if (!pTechno)
+	{
+		return;
+	}
+	TechnoTypeClass* pType = pTechno->GetTechnoType();
+	if (!pType || pType->Ammo <= 0)
+	{
+		return;
+	}
+	if (pTechno->Ammo < 0)
+	{
+		pTechno->Ammo = (pType->InitialAmmo == -1)
+			? pType->Ammo
+			: std::clamp(pType->InitialAmmo, 0, pType->Ammo);
+	}
+	else if (pTechno->Ammo > pType->Ammo)
+	{
+		pTechno->Ammo = pType->Ammo;
+	}
+	SyncTechnoReloadTimer(pTechno, pTechno->Ammo);
+}
+
+int SetTechnoAmmo(TechnoClass* pTechno, int targetAmmo)
+{
+	if (!pTechno)
+	{
+		return 0;
+	}
+	TechnoTypeClass* pType = pTechno->GetTechnoType();
+	if (!pType || pType->Ammo <= 0)
+	{
+		return pTechno->Ammo;
+	}
+	InitTechnoAmmoAndReload(pTechno);
+	const int oldAmmo = pTechno->Ammo;
+	const int clamped = std::clamp(targetAmmo, 0, pType->Ammo);
+	pTechno->Ammo = clamped;
+	SyncTechnoReloadTimer(pTechno, oldAmmo);
+	if (oldAmmo != clamped)
+	{
+		SkillStatus::OnAmmoChanged(pTechno, oldAmmo, clamped);
+	}
+	return clamped;
 }
 #pragma endregion
 

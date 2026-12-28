@@ -230,6 +230,38 @@ public:
 	void RemoveSkillEffectOperations(const std::string& ownerInstanceId);
 	void SetSkillCooldown(uint64_t skillId, int cooldown);
 	void SetSkillCharges(uint64_t skillId, int charges);
+	bool AddSkillInstance(const std::string& skill,
+		SkillChannelSource source = SkillChannelSource::Manual,
+		DWORD sourceUnitId = 0, const std::string& sourceEffectId = {},
+		int slotHint = -1);
+	bool RemoveSkillInstancesBySourceUnit(DWORD sourceUnitId);
+	void RemoveSkillInstancesByChannelSource(SkillChannelSource source);
+	void SyncOccupantSkillInstances(BuildingClass* building);
+	void OnPassengerSkillAttach(FootClass* passenger);
+	void OnPassengerSkillDetach(FootClass* passenger);
+	static void OnContainerPassengerAttached(TechnoClass* container, FootClass* passenger);
+	static void OnContainerPassengerDetached(TechnoClass* container, FootClass* passenger);
+	static void OnContainerOccupantEntering(BuildingClass* building, InfantryClass* occupant);
+	static bool EjectContainerMember(TechnoClass* container, TechnoClass* member, bool isOccupant);
+	static bool OccupantSuppressesNativeFire(const InfantryClass* occupant);
+	static bool BuildingHasAnyNativeFireOccupant(const BuildingClass* building);
+	bool HasAnyOccupantSkillChannel() const;
+	static bool BuildingHasAnyOccupantSkill(const BuildingClass* building);
+	static bool CanOccupantSkillEngageTarget(BuildingClass* building,
+		const SkillTypeData* data, AbstractClass* target, bool checkRange, bool forceFire);
+	static bool CanAnyOccupantSkillEngage(BuildingClass* building,
+		AbstractClass* target, bool checkRange, bool forceFire = false);
+	static FireError EvaluateBuildingOccupantSkillCanFire(
+		BuildingClass* building, AbstractClass* target, bool checkRange);
+	static Action EvaluateBuildingOccupantWhatActionObject(
+		BuildingClass* building, ObjectClass* object, bool disallowForce, Action currentAction);
+	static Action EvaluateBuildingOccupantWhatActionCell(
+		BuildingClass* building, const CellStruct& cell, bool disallowForce, Action currentAction);
+	int GetEffectiveMaxCharges(const SkillTypeData* data, const SkillRuntime& runtime) const;
+	int GetEffectiveChargeCount(const SkillTypeData* data, const SkillRuntime& runtime) const;
+	void GetEffectiveClockState(const SkillTypeData* data, const SkillRuntime& runtime,
+		int& outBlockingCooldown, int& outRechargeRemain, int& outRechargeDuration) const;
+	int FindReadyChannelIndex(const SkillTypeData* data, const SkillRuntime& runtime) const;
 	const std::vector<std::string>& GetGrantedCommandSets() const;
 
 	/// <summary>UI/执行共用的可用性判定（冷却、充能、前置条件、当前可付代价）。</summary>
@@ -274,6 +306,7 @@ public:
 	void ApplyStageTarget(const SkillTypeData* data, const SkillStageData& stage,
 		uint8_t targetKind, TargetClass target, CellStruct cell);
 	void OnNewOrder();
+	void OnStopOrder();
 	void OnOwnerChanged(HouseClass* oldOwner, HouseClass* newOwner);
 	void LockChannel();
 	struct ProductionRuntime;
@@ -542,6 +575,8 @@ public:
 		bool EngineApproach = false;
 		bool RangeApproach = false;
 		bool ReadyConsumed = false;
+		bool ForceFire = false;
+		int CastSlot = 0;
 		SkillStageRuntime Windup{};
 		SkillStageRuntime Cast{};
 		SkillStageRuntime Channel{};
@@ -563,6 +598,8 @@ public:
 				.Process(this->EngineApproach)
 				.Process(this->RangeApproach)
 				.Process(this->ReadyConsumed)
+				.Process(this->ForceFire)
+				.Process(this->CastSlot)
 				.Process(this->Windup)
 				.Process(this->Cast)
 				.Process(this->Channel)
@@ -610,6 +647,7 @@ public:
 	int InfantryLockedFacingRaw = 0;
 	std::map<uint64_t, SkillRuntime> Runtimes{};
 	bool RuntimesInitialized = false;
+	bool BusinessInitialized = false;
 	std::vector<std::string> GrantedCommandSets{};
 	std::map<uint64_t, ProductionRuntime> Productions{};
 	std::map<DWORD, FactoryRuntime> FactoryRuntimes{};
@@ -714,9 +752,24 @@ private:
 	std::map<std::string, std::vector<CommandSetEffectStackEntry>> CommandSetEffectStacks{};
 	uint64_t NextEffectStackSequence = 1;
 
+	int ForcedCastChannel = -1;
+	int ActiveCastSlot = 0;
+	bool ActiveForceFire = false;
+
+	bool IsManualForceFireActive() const
+	{
+		return this->ActiveForceFire || (this->Pending.Active && this->Pending.ForceFire);
+	}
+
 	void RecomputeSkillEffectStack(uint64_t skillId);
 	void RecomputeCommandSetEffectStack(const std::string& commandSet);
 	bool HasBaseSkill(uint64_t skillId);
+	int CountBaseSkillInstances(uint64_t skillId);
+	SkillRuntimeChannel MakeExtraChannel(const SkillTypeData* data,
+		SkillChannelSource source, DWORD sourceUnitId,
+		const std::string& sourceEffectId, int slotHint, int staggerIndex) const;
+	bool ResolveAutoWeaponOrigin(const SkillEffectSettings& cfg,
+		CoordStruct& outFireFLH, CoordStruct& outSourcePos) const;
 	bool HasBaseCommandSet(const std::string& commandSet);
 	void RebuildRuntimes();
 	void RebindAfterLoad();
@@ -726,7 +779,7 @@ private:
 	bool Pay(const SkillTypeData* data, bool includeMoney = true, bool allowNegativeGrants = true);
 	void ApplyDeferredProductionGrants(const SkillTypeData* data);
 	bool ConsumeCharge(const SkillTypeData* data, const char* source);
-	void EnsureAmmoInitialized();
+	void EnsureBusinessInitialized();
 	void RefreshCostAffordability(bool checkMoney, bool checkCounter,
 		bool checkHealth, bool checkAmmo, const std::string& mark,
 		int availableMoney, const char* source);

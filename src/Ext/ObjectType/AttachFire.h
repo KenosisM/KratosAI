@@ -133,6 +133,7 @@ public:
 	int MaxRange = 0;
 
 	CoordStruct FLH = CoordStruct::Empty;
+	CoordStruct SourcePos = CoordStruct::Empty;
 	bool IsOnBody = false;
 	bool IsOnTarget = false;
 	FireBulletToTarget Callback = nullptr;
@@ -218,6 +219,7 @@ public:
 			.Process(this->MaxRange)
 
 			.Process(this->FLH)
+			.Process(this->SourcePos)
 			.Process(this->IsOnBody)
 			.Process(this->IsOnTarget)
 

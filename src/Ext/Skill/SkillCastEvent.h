@@ -28,7 +28,8 @@ namespace SkillCommandEvent
 		ProductionCancelReady = 6,
 		PlaceProduction = 7,
 		ProductionReadySelect = 8,
-		CancelPending = 9
+		CancelPending = 9,
+		EjectContainerMember = 10
 	};
 
 	inline constexpr size_t MaxCasters = 16;
@@ -59,6 +60,8 @@ namespace SkillCommandEvent
 
 	bool Raise(TechnoClass* caster, uint64_t skillId, Command command,
 		CellStruct cell = CellStruct{}, bool enabled = true);
+	bool RaiseEjectContainerMember(TechnoClass* container, TechnoClass* member,
+		bool isOccupant);
 	bool EnqueueBatch(const std::vector<TechnoClass*>& casters, uint64_t skillId,
 		Command command, CellStruct cell = CellStruct{}, bool enabled = true);
 	void Respond(SyncEventManager::Event* pEvent);

@@ -75,9 +75,10 @@ namespace OriginalSidebar
 			return geom;
 		}
 
-		const CommandSetData* CollectorOf(const SkillPanel& panel)
+		const CommandSetData* DynamicSetOf(const SkillPanel& panel)
 		{
-			return panel.Set && panel.Set->Collector ? panel.Set : nullptr;
+			return panel.Set && (panel.Set->Collector || panel.Set->ShowPassengers)
+				? panel.Set : nullptr;
 		}
 
 		int ResolveTab(const SkillPanel& panel, const CommandButtonData* button)
@@ -86,10 +87,10 @@ namespace OriginalSidebar
 			{
 				return button->OverrideGoTo;
 			}
-			const CommandSetData* collector = CollectorOf(panel);
-			if (collector && collector->OriginalTab >= 0 && collector->OriginalTab < 4)
+			const CommandSetData* dynamicSet = DynamicSetOf(panel);
+			if (dynamicSet && dynamicSet->OriginalTab >= 0 && dynamicSet->OriginalTab < 4)
 			{
-				return collector->OriginalTab;
+				return dynamicSet->OriginalTab;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
 			if (group && group->OriginalTab >= 0 && group->OriginalTab < 4)
@@ -455,13 +456,15 @@ namespace OriginalSidebar
 				continue;
 			}
 			const SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-			if (group && group->HasNonGlobalMember)
+			if (group && group->HasNonGlobalMember && !DynamicSetOf(panel))
 			{
 				continue;
 			}
 			for (SkillButton* button : panel.Buttons)
 			{
-				if (!button || !button->Button || button->Button->Action != CommandAction::CastSkill)
+				if (!button || !button->Button
+					|| (button->Button->Action != CommandAction::CastSkill
+						&& button->Button->Action != CommandAction::EjectPassenger))
 				{
 					continue;
 				}

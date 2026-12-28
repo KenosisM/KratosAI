@@ -6,6 +6,7 @@
 #include "Scripts.h"
 #include "Status.h"
 
+#include <BuildingClass.h>
 #include <CellClass.h>
 #include <ObjectClass.h>
 #include <SpawnManagerClass.h>
@@ -475,7 +476,12 @@ void PlayReportSound(WeaponTypeClass* pWeapon, CoordStruct sourcePos)
 
 void DrawWeaponAnim(ObjectClass* pShooter, TechnoClass* pAttacker, HouseClass* pAttackingHouse, WeaponTypeClass* pWeapon, CoordStruct sourcePos, CoordStruct targetPos)
 {
-	// Anim
+	if (!pWeapon)
+	{
+		return;
+	}
+
+	AnimTypeClass* pAnimType = nullptr;
 	if (pWeapon->Anim.Count > 0)
 	{
 		int facing = pWeapon->Anim.Count;
@@ -489,15 +495,45 @@ void DrawWeaponAnim(ObjectClass* pShooter, TechnoClass* pAttacker, HouseClass* p
 			DirStruct dir = Point2Dir(tempSourcePos, tempTargetPos);
 			index = Dir2FrameIndex(dir, facing);
 		}
-		AnimTypeClass* pAnimType = pWeapon->Anim.GetItem(index);
-		if (pAnimType)
+		pAnimType = pWeapon->Anim.GetItem(index);
+	}
+
+	BuildingClass* pBld = abstract_cast<BuildingClass*>(pShooter);
+	if (pBld && pBld->Type && pBld->Type->CanBeOccupied && pBld->Occupants.Count > 0
+		&& pWeapon->OccupantAnim)
+	{
+		pAnimType = pWeapon->OccupantAnim;
+	}
+
+	if (!pAnimType && pWeapon->OpenToppedAnim)
+	{
+		if (TechnoClass* pShooterTech = abstract_cast<TechnoClass*>(pShooter))
 		{
-			AnimClass* pAnim = GameCreate<AnimClass>(pAnimType, sourcePos);
-			SetAnimOwner(pAnim, pAttackingHouse);
-			if (!pAnimType->Bouncer && !pAnimType->IsMeteor)
+			const TechnoTypeClass* sType = pShooterTech->GetTechnoType();
+			if (pShooterTech->InOpenToppedTransport
+				|| (sType && sType->OpenTopped && pShooterTech->Passengers.NumPassengers > 0))
 			{
-				pAnim->SetOwnerObject(pShooter);
+				pAnimType = pWeapon->OpenToppedAnim;
 			}
+		}
+	}
+
+	if (pAnimType)
+	{
+		AnimClass* pAnim = GameCreate<AnimClass>(pAnimType, sourcePos);
+		SetAnimOwner(pAnim, pAttackingHouse);
+		if (pBld)
+		{
+			const int zAdjust = (sourcePos.Y - pBld->GetRenderCoords().Y) / -4;
+			pAnim->ZAdjust = std::min(zAdjust, 0);
+			if (pBld->Occupants.Count > 0)
+			{
+				pAnim->ZAdjust = -200;
+			}
+		}
+		else if (pShooter && !pAnimType->Bouncer && !pAnimType->IsMeteor)
+		{
+			pAnim->SetOwnerObject(pShooter);
 		}
 	}
 }

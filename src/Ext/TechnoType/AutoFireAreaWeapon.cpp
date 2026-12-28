@@ -54,6 +54,7 @@ void AutoFireAreaWeapon::OnUpdate()
 		if (pWeapon)
 		{
 			// 检查弹药
+			InitTechnoAmmoAndReload(pTechno);
 			int technoAmmo = pTechno->Ammo;
 			int weaponAmmo = GetTypeData<WeaponTypeExt, WeaponTypeExt::TypeData>(pWeapon)->Ammo;
 			if (technoAmmo >= 0)
@@ -68,9 +69,7 @@ void AutoFireAreaWeapon::OnUpdate()
 				}
 				if (data->UseAmmo)
 				{
-					pTechno->Ammo = leftAmmo;
-					pTechno->StartReloading();
-					SkillStatus::OnAmmoChanged(pTechno, technoAmmo, leftAmmo);
+					SetTechnoAmmo(pTechno, leftAmmo);
 				}
 			}
 			int rof = pWeapon->ROF;

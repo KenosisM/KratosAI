@@ -13,6 +13,7 @@ public:
 
 	// Kratos
 	int QueueLimit = 5;
+	std::vector<std::string> DefaultPassengerSets{};
 
 	// Phobos
 	bool BuildingWaypoints = false; // 允许建筑使用路径点
@@ -36,6 +37,10 @@ public:
 		ForcePutOffset = reader->Get("AircraftForcePutOffset", ForcePutOffset);
 
 		QueueLimit = std::max(0, reader->Get("QueueLimit", QueueLimit));
+		DefaultPassengerSets = reader->GetList<std::string>("DefaultPassengerSet", DefaultPassengerSets);
+		DefaultPassengerSets = reader->GetList<std::string>("DefaultPassengerSets", DefaultPassengerSets);
+		DefaultPassengerSets = reader->GetList<std::string>("UI.PassengerSet", DefaultPassengerSets);
+		DefaultPassengerSets = reader->GetList<std::string>("UI.PassengerSets", DefaultPassengerSets);
 
 		BuildingWaypoints = reader->Get("BuildingWaypoints", BuildingWaypoints);
 

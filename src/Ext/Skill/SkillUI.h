@@ -17,6 +17,7 @@
 #include <TechnoClass.h>
 
 #include <Common/EventSystems/EventSystem.h>
+#include <Ext/Skill/CommandUI.h>
 #include <Ext/Skill/SkillTypeData.h>
 
 enum class SkillUiChangeKind : uint8_t;
@@ -48,6 +49,7 @@ struct SkillAggregate
 	bool CanCast = false;
 	bool OwnerCanCast = false;
 	int TotalCharges = 0;
+	int TotalMaxCharges = 0;
 	int TotalOrders = 0;
 	int TotalActive = 0;
 	int TotalHeld = 0;
@@ -226,7 +228,8 @@ enum class SkillUiEventType : uint8_t
 	UnitAvailabilityChanged,
 	SkillReport,
 	HouseTechChanged,
-	HouseInventoryChanged
+	HouseInventoryChanged,
+	ContainerMembersChanged
 };
 
 struct SkillUiEvent
@@ -275,7 +278,9 @@ struct UnitContribution
 	bool CanCast = false;
 	bool AutoCast = false;
 	int Charges = 0;
+	int EffectiveMaxCharges = 0;
 	int ChargeRemain = -1;
+	int ChargeDuration = 0;
 	int ChargeDeadline = 0;
 	bool Production = false;
 	int Orders = 0;
@@ -357,6 +362,12 @@ public:
 	bool LeftPressed = false;
 	uint64_t PanelId = 0;
 	uint64_t ButtonId = 0;
+	bool IsPassengerButton = false;
+	bool MemberIsOccupant = false;
+	UnitKey ContainerKey{};
+	UnitKey MemberKey{};
+	CommandButtonData DynamicButtonData{};
+	std::wstring DynamicTooltipText{};
 	std::vector<std::pair<DWORD, uint64_t>> SubscribedPairs{};
 	SkillPanel* GetPanel() const;
 };
@@ -394,6 +405,10 @@ struct PanelSlotEntry
 	CommandButtonData* Data = nullptr;
 	CommandSetData* Set = nullptr;
 	int Slot = 0;
+	bool IsPassengerEntry = false;
+	bool MemberIsOccupant = false;
+	UnitKey ContainerKey{};
+	UnitKey MemberKey{};
 };
 
 struct PanelLayoutResult
@@ -416,6 +431,7 @@ struct SkillPanel
 	uint64_t Id = 0;
 	std::string Group{};
 	bool Global = false;
+	bool IndependentLocal = false;
 	bool Combine = false;
 	CommandSetData* Set = nullptr;
 	std::vector<CommandSetData*> Sets{};
@@ -539,6 +555,7 @@ public:
 	static void OnSkillChanged(TechnoClass* unit, uint64_t skillId, bool structural,
 		SkillUiChangeKind kind);
 	static void NotifySelectionChanged();
+	static void NotifyContainerMembersChanged(TechnoClass* container);
 	static void NotifyUnitRemoved(TechnoClass* unit);
 	static void EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* unit,
 		HouseClass* oldOwner = nullptr, HouseClass* newOwner = nullptr,
@@ -662,6 +679,8 @@ public:
 	int ButtonHeight = 48;
 	int Spacing = 4;
 	int MaxSlots = 32;
+	bool DrawDefaultBackground = true;
+	std::vector<std::string> DefaultPassengerSets{};
 
 	int ClientReservedCasterCount(DWORD unitId, uint64_t skillId) const;
 	void ReserveClientCaster(const TechnoClass* unit, uint64_t skillId);

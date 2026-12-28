@@ -135,6 +135,11 @@ void TechnoStatus::ExtChanged()
 
 void TechnoStatus::OnPut(CoordStruct* pCoord, DirType dirType)
 {
+	if (!_ammoReloadInited)
+	{
+		_ammoReloadInited = true;
+		InitTechnoAmmoAndReload(pTechno);
+	}
 	OnPut_Stand(pCoord, dirType);
 }
 
@@ -146,6 +151,11 @@ void TechnoStatus::OnRemove()
 
 void TechnoStatus::OnUpdate()
 {
+	if (!_ammoReloadInited && pTechno)
+	{
+		_ammoReloadInited = true;
+		InitTechnoAmmoAndReload(pTechno);
+	}
 	for (auto it = _airstrikes.begin(); it != _airstrikes.end();)
 	{
 		AirstrikeClass* pAirstrike = *it;

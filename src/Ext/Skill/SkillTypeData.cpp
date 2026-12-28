@@ -350,7 +350,8 @@ namespace
 			reader->Get<std::string>(prefix + "WeaponTargetType", "Auto"));
 		settings.Weapon.IsOnTurret = reader->Get(prefix + "Weapon.IsOnTurret", false);
 		settings.Weapon.OmniFire = reader->Get(prefix + "Weapon.OmniFire", false);
-		settings.Weapon.FireFLH = reader->Get(prefix + "Weapon.FireFLH", CoordStruct::Empty);
+		settings.Weapon.FireFLHSpecified = reader->TryGet(
+			prefix + "Weapon.FireFLH", settings.Weapon.FireFLH);
 		settings.Weapon.TargetFLH = reader->Get(prefix + "Weapon.TargetFLH", CoordStruct::Empty);
 		settings.Weapon.FireToTarget = reader->Get(prefix + "Weapon.FireToTarget", false);
 		settings.AttachEffectTargetType = ParseEffectTarget(

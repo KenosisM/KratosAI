@@ -23,12 +23,7 @@ void AmmoEffect::ClampAmmo()
 	TechnoClass* pTechno = abstract_cast<TechnoClass*, true>(pObject);
 	if (pTechno)
 	{
-		int maxAmmo = pTechno->GetTechnoType()->Ammo;
-		if (maxAmmo > 0)
-		{
-			if (pTechno->Ammo < 0) pTechno->Ammo = 0;
-			if (pTechno->Ammo > maxAmmo) pTechno->Ammo = maxAmmo;
-		}
+		SetTechnoAmmo(pTechno, pTechno->Ammo);
 	}
 }
 
@@ -36,6 +31,7 @@ void AmmoEffect::Watch()
 {
 	TechnoClass* pTechno = abstract_cast<TechnoClass*, true>(pObject);
 	if (!pTechno) return;
+	InitTechnoAmmoAndReload(pTechno);
 
 	for (auto& [idx, entity] : Data->RemoveWhenNums)
 	{
@@ -60,6 +56,7 @@ int AmmoEffect::CalculateRemainingDamage(int Damage)
 
 	TechnoClass* pTechno = abstract_cast<TechnoClass*, true>(pObject);
 	if (!pTechno) return Damage;
+	InitTechnoAmmoAndReload(pTechno);
 
 	int damageToProtect = Damage;
 	if (Data->Reaction.Limit > 0 && damageToProtect > Data->Reaction.Limit)
@@ -75,11 +72,8 @@ int AmmoEffect::CalculateRemainingDamage(int Damage)
 	// 不超过当前弹药
 	actualUsed = std::min(actualUsed, pTechno->Ammo);
 
-	// 直接扣除弹药
-	const int oldAmmo = pTechno->Ammo;
-	pTechno->Ammo -= actualUsed;
-	ClampAmmo();
-	SkillStatus::OnAmmoChanged(pTechno, oldAmmo, pTechno->Ammo);
+	// 扣除弹药并同步装填计时器
+	SetTechnoAmmo(pTechno, pTechno->Ammo - actualUsed);
 
 	// 实际抵扣的伤害
 	double actualProtectedDamage = actualUsed / Data->Reaction.Percent;
@@ -156,27 +150,27 @@ void AmmoEffect::ModifyAmmo(AmmoAction action, double num)
 	int maxAmmo = pTechno->GetTechnoType()->Ammo;
 	if (maxAmmo <= 0) return;
 
+	InitTechnoAmmoAndReload(pTechno);
 	int intNum = static_cast<int>(num);
-	const int oldAmmo = pTechno->Ammo;
+	int target = pTechno->Ammo;
 
 	switch (action)
 	{
 	case AmmoAction::INIT:
-		pTechno->Ammo = intNum;
+		target = intNum;
 		break;
 	case AmmoAction::ADD:
-		pTechno->Ammo += intNum;
+		target += intNum;
 		break;
 	case AmmoAction::SUB:
-		pTechno->Ammo -= intNum;
+		target -= intNum;
 		break;
 	case AmmoAction::MUL:
-		pTechno->Ammo = static_cast<int>(pTechno->Ammo * num);
+		target = static_cast<int>(target * num);
 		break;
 	}
 
-	ClampAmmo();
-	SkillStatus::OnAmmoChanged(pTechno, oldAmmo, pTechno->Ammo);
+	SetTechnoAmmo(pTechno, target);
 }
 
 double AmmoEffect::GetModifyNum()
@@ -206,7 +200,11 @@ double AmmoEffect::GetModifyNum()
 			case AmmoType::Ammo:
 			{
 				TechnoClass* pFromTech = abstract_cast<TechnoClass*, true>(pFrom);
-				if (pFromTech) num = pFromTech->Ammo;
+				if (pFromTech)
+				{
+					InitTechnoAmmoAndReload(pFromTech);
+					num = pFromTech->Ammo;
+				}
 				break;
 			}
 			case AmmoType::MaxAmmo:

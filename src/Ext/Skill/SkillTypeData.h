@@ -199,6 +199,7 @@ struct SkillWeaponSettings
 	bool IsOnTurret = false;
 	bool OmniFire = false;
 	CoordStruct FireFLH = CoordStruct::Empty;
+	bool FireFLHSpecified = false;
 	CoordStruct TargetFLH = CoordStruct::Empty;
 	bool FireToTarget = false;
 };

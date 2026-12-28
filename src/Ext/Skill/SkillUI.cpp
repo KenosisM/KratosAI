@@ -18,7 +18,9 @@
 
 #include <PCX.h>
 #include <ObjectClass.h>
+#include <BuildingClass.h>
 #include <BuildingTypeClass.h>
+#include <InfantryClass.h>
 #include <DisplayClass.h>
 #include <WWMouseClass.h>
 #include <Drawing.h>
@@ -1409,13 +1411,20 @@ static SkillContribution BuildContribution(TechnoClass* unit, SkillStatus* statu
 	status->EvaluateUiVisibilityAndCast(data, *runtime,
 		contribution.Visible, contribution.CanCast);
 	contribution.AutoCast = runtime->AutoCastEnabled;
-	contribution.Charges = runtime->ChargeCount;
-	contribution.ChargeRemain = std::max(0, runtime->RechargeTimer);
+	contribution.Charges = status->GetEffectiveChargeCount(data, *runtime);
+	contribution.EffectiveMaxCharges = status->GetEffectiveMaxCharges(data, *runtime);
+	int blockingCooldown = 0;
+	int rechargeRemain = 0;
+	int rechargeDuration = 0;
+	status->GetEffectiveClockState(data, *runtime,
+		blockingCooldown, rechargeRemain, rechargeDuration);
+	(void)blockingCooldown;
+	contribution.ChargeRemain = std::max(0, rechargeRemain);
+	contribution.ChargeDuration = std::max(0, rechargeDuration);
 	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
-	if (runtime->RechargeTimer > 0
-		&& (data->MaxCharges <= 0 || runtime->ChargeCount < data->MaxCharges))
+	if (rechargeRemain > 0)
 	{
-		contribution.ChargeDeadline = frame + runtime->RechargeTimer;
+		contribution.ChargeDeadline = frame + rechargeRemain;
 	}
 	contribution.Production = IsProductionSkill(data);
 	if (contribution.Production)
@@ -1521,9 +1530,14 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId,
 	SkillContribution contribution = BuildContribution(unit, status, skillId, runtime, data);
 	SkillUIManager::Instance.SyncRuntimeContribution(unit, skillId);
 
+	int blockingCooldown = 0;
+	int unusedRecharge = 0;
+	int unusedDuration = 0;
+	status->GetEffectiveClockState(data, *runtime,
+		blockingCooldown, unusedRecharge, unusedDuration);
 	const UnitKey unitKey = MakeUnitKey(unit);
 	const int deadline = static_cast<int>(Unsorted::CurrentFrame.get())
-		+ runtime->Cooldown;
+		+ blockingCooldown;
 	for (auto& [groupId, group] : SkillUIManager::Instance.Groups)
 	{
 		(void)groupId;
@@ -1531,7 +1545,7 @@ void SkillUIManager::OnSkillChanged(TechnoClass* unit, uint64_t skillId,
 		{
 			continue;
 		}
-		if (runtime->Cooldown > 0)
+		if (blockingCooldown > 0)
 		{
 			group.Cooldowns.Push(skillId, unitKey, deadline);
 		}
@@ -1628,6 +1642,7 @@ static SkillAggregate BuildButtonAggregate(
 			&& contributionUnit->IsAlive && !contributionUnit->InLimbo)
 		{
 			aggregate.TotalCharges += contribution.Charges;
+			aggregate.TotalMaxCharges += contribution.EffectiveMaxCharges;
 		}
 		const int inFlight = (contribution.Active > 0 || contribution.Held > 0
 			|| contribution.NoFunds > 0) ? 1 : 0;
@@ -1792,7 +1807,7 @@ bool SkillButton::HasOtherButtonContribution(TechnoClass* unit) const
 
 ButtonRuntime* SkillButton::Runtime()
 {
-	if (!this->GetPanel() || !this->Button)
+	if (this->IsPassengerButton || !this->GetPanel() || !this->Button)
 	{
 		return nullptr;
 	}
@@ -1902,7 +1917,8 @@ SkillClockState SkillButton::ComputeClock(
 		return clock;
 	}
 
-	int maxCharge = -1;
+	int nextChargeRemain = -1;
+	int nextChargeDuration = 0;
 	int maxCooldown = -1;
 	const CooldownView* cooldowns = nullptr;
 	if (skill->Cooldown > 0 && panel && !panel->Group.empty())
@@ -1915,7 +1931,8 @@ SkillClockState SkillButton::ComputeClock(
 			cooldowns = &group->second.Cooldowns;
 		}
 	}
-	const bool checkCharges = skill->MaxCharges > 0 && skill->ChargeTime > 0;
+	const bool checkCharges = (skill->MaxCharges > 0 && skill->ChargeTime > 0)
+		|| (aggregate && aggregate->TotalMaxCharges > 0);
 	if (!cooldowns && !checkCharges)
 	{
 		return clock;
@@ -1930,20 +1947,28 @@ SkillClockState SkillButton::ComputeClock(
 				maxCooldown = std::max(maxCooldown, std::max(0, deadline - frame));
 			}
 		}
-		if (checkCharges && contribution.Charges < skill->MaxCharges)
+		const int unitMaxCharges = contribution.EffectiveMaxCharges > 0
+			? contribution.EffectiveMaxCharges : skill->MaxCharges;
+		if (checkCharges && unitMaxCharges > 0 && contribution.Charges < unitMaxCharges)
 		{
 			const int remain = contribution.ChargeDeadline > 0
 				? std::max(0, contribution.ChargeDeadline - frame)
 				: std::max(0, contribution.ChargeRemain);
-			maxCharge = std::max(maxCharge, remain);
+			if (remain > 0 && (nextChargeRemain < 0 || remain < nextChargeRemain))
+			{
+				nextChargeRemain = remain;
+				nextChargeDuration = contribution.ChargeDuration > 0
+					? contribution.ChargeDuration
+					: (skill->ChargeTime > 0 ? skill->ChargeTime : skill->Cooldown);
+			}
 		}
 	}
-	if (maxCharge > 0 && maxCooldown > 0)
+	if (nextChargeRemain > 0 && maxCooldown > 0)
 	{
-		if (maxCharge <= maxCooldown)
+		if (nextChargeRemain <= maxCooldown)
 		{
-			clock.Remain = maxCharge;
-			clock.Duration = skill->ChargeTime;
+			clock.Remain = nextChargeRemain;
+			clock.Duration = nextChargeDuration;
 		}
 		else
 		{
@@ -1951,10 +1976,10 @@ SkillClockState SkillButton::ComputeClock(
 			clock.Duration = skill->Cooldown;
 		}
 	}
-	else if (maxCharge > 0)
+	else if (nextChargeRemain > 0)
 	{
-		clock.Remain = maxCharge;
-		clock.Duration = skill->ChargeTime;
+		clock.Remain = nextChargeRemain;
+		clock.Duration = nextChargeDuration;
 	}
 	else if (maxCooldown > 0)
 	{
@@ -2114,7 +2139,7 @@ bool SkillButton::Draw(bool forced)
 		return false;
 	}
 	SkillPanel* const panel = this->GetPanel();
-	if (panel && !panel->Global
+	if (panel && !panel->Global && !panel->IndependentLocal
 		&& !SkillUIManager::Instance.DisplayedGroup.empty()
 		&& panel->Group != SkillUIManager::Instance.DisplayedGroup)
 	{
@@ -2154,7 +2179,9 @@ bool SkillButton::Draw(bool forced)
 	const SkillAggregate* aggregate = runtimeButton
 		? &runtimeButton->Aggregate : nullptr;
 	int totalCharges = aggregate ? aggregate->TotalCharges : 0;
-	const bool noCharges = cast && skill && skill->MaxCharges > 0 && totalCharges <= 0;
+	const bool hasChargeDisplay = cast && skill
+		&& (skill->MaxCharges > 0 || (aggregate && aggregate->TotalMaxCharges > 0));
+	const bool noCharges = hasChargeDisplay && totalCharges <= 0;
 	const bool isProduction = cast && skill && IsProductionSkill(skill);
 	SkillProductionState prodState = aggregate
 		? aggregate->ProdState : SkillProductionState::Idle;
@@ -2171,25 +2198,19 @@ bool SkillButton::Draw(bool forced)
 	}
 	RectangleStruct rect{ drawX, drawY, this->Width, this->Height };
 	surface->FillRect(&rect, Drawing::RGB_To_Int(32, 32, 32));
-	if (!this->Button->Icon.empty())
+	if (this->Button->IconSHP)
 	{
-		if (this->Button->IconSHP)
-		{
-			Point2D location{ drawX, drawY };
-			RectangleStruct bounds = surface->GetRect();
-			surface->DrawSHP(FileSystem::CAMEO_PAL, this->Button->IconSHP,
-				this->Button->IconFrame, &location, &bounds,
-				BlitterFlags::bf_400, 0, 0, ZGradient::Ground, 1000,
-				0, nullptr, 0, 0, 0);
-		}
+		Point2D location{ drawX, drawY };
+		RectangleStruct bounds = surface->GetRect();
+		surface->DrawSHP(FileSystem::CAMEO_PAL, this->Button->IconSHP,
+			this->Button->IconFrame, &location, &bounds,
+			BlitterFlags::bf_400, 0, 0, ZGradient::Ground, 1000,
+			0, nullptr, 0, 0, 0);
 	}
-	else if (!this->Button->IconPCX.empty())
+	else if (!this->Button->IconPCX.empty() && this->Button->IconSurface)
 	{
-		if (this->Button->IconSurface)
-		{
-			RectangleStruct iconRect{ drawX, drawY, this->Width, this->Height };
-			PCX::Instance->BlitToSurface(&iconRect, surface, this->Button->IconSurface);
-		}
+		RectangleStruct iconRect{ drawX, drawY, this->Width, this->Height };
+		PCX::Instance->BlitToSurface(&iconRect, surface, this->Button->IconSurface);
 	}
 	const bool castBlocked = cast && this->CastDisabled;
 	if (noCharges || castBlocked)
@@ -2298,7 +2319,7 @@ bool SkillButton::Draw(bool forced)
 			TextPrintType::Point8 | TextPrintType::FullShadow);
 	}
 
-	if (cast && skill->MaxCharges > 0)
+	if (hasChargeDisplay)
 	{
 		const int len = swprintf_s(numberBuf, L"x%d", totalCharges);
 		const int boxWidth = 6 * std::max(1, len) + 4;
@@ -2375,10 +2396,72 @@ bool SkillButton::Draw(bool forced)
 		surface->FillRect(&dot, Drawing::RGB_To_Int(80, 255, 80));
 	}
 
+	if (this->IsPassengerButton)
+	{
+		if (TechnoClass* member = this->MemberKey.Resolve())
+		{
+			TechnoTypeClass* memberType = member->GetTechnoType();
+			const int maxHp = memberType ? std::max(1, memberType->Strength) : 1;
+			const int curHp = std::clamp(member->Health, 0, maxHp);
+			const int barMaxW = std::max(4, this->Width - 6);
+			const int barFillW = std::clamp(
+				static_cast<int>((static_cast<long long>(barMaxW) * curHp + maxHp - 1) / maxHp),
+				1, barMaxW);
+			RectangleStruct barBg{ drawX + 3, drawY + this->Height - 6, barMaxW, 3 };
+			surface->FillRect(&barBg, Drawing::RGB_To_Int(12, 12, 12));
+			const double ratio = static_cast<double>(curHp) / static_cast<double>(maxHp);
+			const COLORREF hpColor = ratio > 0.5
+				? Drawing::RGB_To_Int(60, 235, 60)
+				: (ratio > 0.25
+					? Drawing::RGB_To_Int(245, 215, 50)
+					: Drawing::RGB_To_Int(235, 55, 55));
+			RectangleStruct barFill{ drawX + 3, drawY + this->Height - 6, barFillW, 3 };
+			surface->FillRect(&barFill, hpColor);
+
+			if (member->Veterancy.IsElite() || member->Veterancy.IsVeteran())
+			{
+				const bool elite = member->Veterancy.IsElite();
+				const wchar_t* badge = elite ? L"**" : L"*";
+				Point2D badgePos{ drawX + this->Width - (elite ? 15 : 9), drawY + 1 };
+				surface->DrawText(badge, &bounds, &badgePos,
+					elite ? Drawing::RGB_To_Int(255, 215, 60) : Drawing::RGB_To_Int(210, 225, 255),
+					0, TextPrintType::Point8 | TextPrintType::FullShadow);
+			}
+		}
+	}
+
 	return true;
 }
 const wchar_t* SkillButton::GetTooltipText()
 {
+	if (this->IsPassengerButton)
+	{
+		this->DynamicTooltipText.clear();
+		TechnoClass* member = this->MemberKey.Resolve();
+		TechnoTypeClass* memberType = member ? member->GetTechnoType() : nullptr;
+		if (!member || !memberType)
+		{
+			return L"";
+		}
+		if (memberType->UIName && *memberType->UIName)
+		{
+			this->DynamicTooltipText = memberType->UIName;
+		}
+		else if (memberType->Name[0] != '\0')
+		{
+			this->DynamicTooltipText = String2WString(memberType->Name);
+		}
+		else
+		{
+			this->DynamicTooltipText = String2WString(memberType->ID);
+		}
+		const int maxHp = std::max(1, memberType->Strength);
+		const int curHp = std::clamp(member->Health, 0, maxHp);
+		this->DynamicTooltipText += L" [" + std::to_wstring(curHp)
+			+ L"/" + std::to_wstring(maxHp) + L"]";
+		return this->DynamicTooltipText.c_str();
+	}
+
 	if (!this->Button)
 	{
 		return L"";
@@ -2505,6 +2588,7 @@ bool SkillButton::Action(GadgetFlag flags, DWORD* pKey, KeyModifier modifier)
 		return false;
 	}
 	if (this->GetPanel() && !this->GetPanel()->Global
+		&& !this->GetPanel()->IndependentLocal
 		&& !SkillUIManager::Instance.DisplayedGroup.empty()
 		&& this->GetPanel()->Group != SkillUIManager::Instance.DisplayedGroup)
 	{
@@ -2645,15 +2729,22 @@ bool SkillBar::Draw(bool forced)
 
 bool SkillBar::DrawBackground()
 {
+	SkillPanel* panel = this->GetPanel();
+	if (!panel || panel->Presentation != SkillPanelPresentation::Screen
+		|| !panel->Set || panel->Buttons.empty())
+	{
+		return false;
+	}
 	const int drawX = this->SidebarSurface
 		? this->X - DSurface::SidebarBounds().X
 		: this->X - this->SurfaceOffsetX;
 	const int drawY = this->SidebarSurface
 		? this->Y
 		: this->Y - this->SurfaceOffsetY;
-	if (this->GetPanel() && !this->GetPanel()->Global
+	if (!panel->Global
+		&& !panel->IndependentLocal
 		&& !SkillUIManager::Instance.DisplayedGroup.empty()
-		&& this->GetPanel()->Group != SkillUIManager::Instance.DisplayedGroup)
+		&& panel->Group != SkillUIManager::Instance.DisplayedGroup)
 	{
 		return false;
 	}
@@ -2667,7 +2758,7 @@ bool SkillBar::DrawBackground()
 #endif
 	DSurface* surface = this->SidebarSurface ? DSurface::Sidebar : DSurface::Composite;
 	RectangleStruct rect{ drawX, drawY, this->Width, this->Height };
-	CommandSetData* set = this->GetPanel() ? this->GetPanel()->Set : nullptr;
+	CommandSetData* set = panel->Set;
 	bool drewBackground = false;
 	if (set && set->BackgroundSHP)
 	{
@@ -2678,7 +2769,10 @@ bool SkillBar::DrawBackground()
 			ZGradient::Ground, 1000, 0, nullptr, 0, 0, 0);
 		drewBackground = true;
 	}
-	if (!drewBackground && !this->SidebarSurface)
+	const bool drawSystemBg = set && set->DrawBackgroundSpecified
+		? set->DrawBackground
+		: SkillUIManager::Instance.DrawDefaultBackground;
+	if (!drewBackground && !this->SidebarSurface && drawSystemBg)
 	{
 		surface->FillRect(&rect, Drawing::RGB_To_Int(18, 18, 18));
 		surface->DrawRect(&rect, Drawing::RGB_To_Int(80, 80, 80));
@@ -2815,6 +2909,8 @@ void SkillUIManager::InitClear()
 	this->SelectedUnitIds.clear();
 	this->LastSelectedCount = -1;
 	this->ActiveOverrides.clear();
+	this->DefaultPassengerSets.clear();
+	this->DrawDefaultBackground = true;
 }
 
 void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
@@ -2830,7 +2926,8 @@ void SkillUIManager::EnsureDynamicPanel(SkillPanel& panel)
 		panel.Bar->PanelId = this->EnsurePanelId(panel);
 		panel.Bar->GlobalPanel = global;
 		panel.Bar->SetUiHidden(true);
-		SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, true);
+		SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen,
+			panel.Presentation == SkillPanelPresentation::Screen);
 	}
 }
 
@@ -2839,12 +2936,47 @@ void SkillUIManager::InitIO()
 	this->InitClear();
 
 	INIBufferReader* reader = INI::GetSection(INI::Rules, "SkillUI");
+	auto appendUniqueSets = [&](const std::vector<std::string>& list)
+	{
+		for (const std::string& item : list)
+		{
+			if (item.empty())
+			{
+				continue;
+			}
+			const bool exists = std::any_of(
+				this->DefaultPassengerSets.begin(), this->DefaultPassengerSets.end(),
+				[&](const std::string& existing)
+				{
+					return _stricmp(existing.c_str(), item.c_str()) == 0;
+				});
+			if (!exists)
+			{
+				this->DefaultPassengerSets.push_back(item);
+			}
+		}
+	};
+	if (General::Data())
+	{
+		appendUniqueSets(General::Data()->DefaultPassengerSets);
+	}
 	if (reader)
 	{
 		this->ButtonWidth = reader->Get("UI.ButtonWidth", this->ButtonWidth);
 		this->ButtonHeight = reader->Get("UI.ButtonHeight", this->ButtonHeight);
 		this->Spacing = reader->Get("UI.Spacing", this->Spacing);
 		this->FocusKey = reader->Get("UI.FocusKey", this->FocusKey);
+		bool drawDefaultBg = this->DrawDefaultBackground;
+		if (reader->TryGet("UI.DrawBackground", drawDefaultBg)
+			|| reader->TryGet("UI.SystemBackground", drawDefaultBg)
+			|| reader->TryGet("UI.DefaultBackground", drawDefaultBg))
+		{
+			this->DrawDefaultBackground = drawDefaultBg;
+		}
+		appendUniqueSets(reader->GetList<std::string>("DefaultPassengerSet", std::vector<std::string>{}));
+		appendUniqueSets(reader->GetList<std::string>("DefaultPassengerSets", std::vector<std::string>{}));
+		appendUniqueSets(reader->GetList<std::string>("UI.PassengerSet", std::vector<std::string>{}));
+		appendUniqueSets(reader->GetList<std::string>("UI.PassengerSets", std::vector<std::string>{}));
 	}
 
 	this->ButtonWidth = ClampInt(this->ButtonWidth, 16, 128);
@@ -3493,7 +3625,7 @@ void SkillUIManager::ReleasePanelButtons(SkillPanel& panel)
 			continue;
 		}
 		if (auto group = this->Groups.find(panel.Group);
-			group != this->Groups.end() && button->Button)
+			group != this->Groups.end() && !button->IsPassengerButton && button->Button)
 		{
 			auto& runtimes = group->second.Buttons;
 			runtimes.erase(
@@ -3538,9 +3670,65 @@ void SkillUIManager::ClearPanel(SkillPanel& panel)
 	OriginalSidebar::Invalidate();
 	this->ReleasePanelButtons(panel);
 	this->ApplyPanelPresentation(panel, SkillPanelPresentation::Hidden);
+	panel.IndependentLocal = false;
 	panel.Set = nullptr;
 	panel.Sets.clear();
 	this->ValidatePanelOwnership(panel);
+}
+
+static int CountContainerMembers(const TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return 0;
+	}
+	int count = std::max(0, unit->Passengers.NumPassengers);
+	if (const BuildingClass* bld = abstract_cast<const BuildingClass*>(unit))
+	{
+		count += std::max(0, bld->Occupants.Count);
+	}
+	return count;
+}
+
+static bool IsPotentialContainerTechno(const TechnoClass* unit)
+{
+	if (!unit)
+	{
+		return false;
+	}
+	if (CountContainerMembers(unit) > 0)
+	{
+		return true;
+	}
+	if (const TechnoTypeClass* type = unit->GetTechnoType())
+	{
+		if (type->Passengers > 0)
+		{
+			return true;
+		}
+	}
+	if (const BuildingClass* bld = abstract_cast<const BuildingClass*>(unit))
+	{
+		if (const BuildingTypeClass* bType = bld->Type)
+		{
+			if (bType->CanBeOccupied || bType->MaxNumberOccupants > 0
+				|| bType->InfantryAbsorb || bType->UnitAbsorb)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static const std::vector<std::string>& EffectiveDefaultPassengerSets()
+{
+	if (!SkillUIManager::Instance.DefaultPassengerSets.empty())
+	{
+		return SkillUIManager::Instance.DefaultPassengerSets;
+	}
+	static const std::vector<std::string> empty{};
+	return General::Data() ? General::Data()->DefaultPassengerSets : empty;
 }
 
 static bool UnitOwnsCommandSet(TechnoClass* unit, const CommandSetData* set)
@@ -3578,6 +3766,16 @@ static bool UnitOwnsCommandSet(TechnoClass* unit, const CommandSetData* set)
 			}
 		}
 	}
+	if (set->ShowPassengers && IsPotentialContainerTechno(unit))
+	{
+		for (const std::string& id : EffectiveDefaultPassengerSets())
+		{
+			if (matches(id))
+			{
+				return true;
+			}
+		}
+	}
 	return false;
 }
 
@@ -3587,10 +3785,10 @@ static bool UnitHasRevealSet(TechnoClass* unit)
 	{
 		return false;
 	}
-	auto reveals = [&](const std::string& id)
+	auto reveals = [&](const std::string& id, bool requirePassengerSet)
 	{
 		CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-		return set && set->RevealToAll;
+		return set && set->RevealToAll && (!requirePassengerSet || set->ShowPassengers);
 	};
 	TechnoTypeExt::TypeData* typeData =
 		GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(unit->GetTechnoType());
@@ -3598,7 +3796,7 @@ static bool UnitHasRevealSet(TechnoClass* unit)
 	{
 		for (const std::string& id : typeData->CommandSets)
 		{
-			if (reveals(id))
+			if (reveals(id, false))
 			{
 				return true;
 			}
@@ -3609,7 +3807,17 @@ static bool UnitHasRevealSet(TechnoClass* unit)
 	{
 		for (const std::string& id : status->GetGrantedCommandSets())
 		{
-			if (reveals(id))
+			if (reveals(id, false))
+			{
+				return true;
+			}
+		}
+	}
+	if (IsPotentialContainerTechno(unit))
+	{
+		for (const std::string& id : EffectiveDefaultPassengerSets())
+		{
+			if (reveals(id, true))
 			{
 				return true;
 			}
@@ -4189,10 +4397,20 @@ void SkillUIManager::AddUnitToGroup(GroupRuntime& group, TechnoClass* unit)
 	{
 		for (const auto& [skillId, runtime] : status->GetRuntimes())
 		{
-			if (runtime.Cooldown > 0)
+			const SkillTypeData* data = runtime.Data
+				? runtime.Data : SkillTypeRegistry::Get(skillId);
+			int blockingCooldown = runtime.Cooldown;
+			if (data)
+			{
+				int unusedRemain = 0;
+				int unusedDur = 0;
+				status->GetEffectiveClockState(data, runtime,
+					blockingCooldown, unusedRemain, unusedDur);
+			}
+			if (blockingCooldown > 0)
 			{
 				const int deadline =
-					static_cast<int>(Unsorted::CurrentFrame.get()) + runtime.Cooldown;
+					static_cast<int>(Unsorted::CurrentFrame.get()) + blockingCooldown;
 				group.Cooldowns.Push(skillId, key, deadline);
 			}
 		}
@@ -4379,6 +4597,90 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			}
 		}
 	}
+	panel.IndependentLocal = !panel.Global && !activeSets.empty()
+		&& std::all_of(activeSets.begin(), activeSets.end(),
+			[](const CommandSetData* s) { return s && s->ShowPassengers; });
+
+	auto appendPassengerEntries = [&](CommandSetData* passengerSet,
+		std::vector<PanelSlotEntry>& dst, int& nextSlotIndex)
+	{
+		if (!passengerSet || !passengerSet->ShowPassengers
+			|| this->SelectedUnits.size() != 1 || scopedUnits.empty())
+		{
+			return;
+		}
+		TechnoClass* container = scopedUnits.front();
+		if (!container || !this->IsUnitSelected(container)
+			|| !UnitMatchesSet(container, passengerSet))
+		{
+			return;
+		}
+		const UnitKey containerKey = MakeUnitKey(container);
+		std::vector<FootClass*> cargo{};
+		for (ObjectClass* cur = container->Passengers.FirstPassenger;
+			cur; cur = cur->NextObject)
+		{
+			if (FootClass* foot = abstract_cast<FootClass*>(cur))
+			{
+				if (foot->IsAlive)
+				{
+					cargo.push_back(foot);
+				}
+			}
+		}
+		std::reverse(cargo.begin(), cargo.end());
+		for (FootClass* foot : cargo)
+		{
+			PanelSlotEntry entry{};
+			entry.Set = passengerSet;
+			entry.Slot = ++nextSlotIndex;
+			entry.IsPassengerEntry = true;
+			entry.MemberIsOccupant = false;
+			entry.ContainerKey = containerKey;
+			entry.MemberKey = MakeUnitKey(foot);
+			dst.push_back(entry);
+		}
+		if (BuildingClass* bld = abstract_cast<BuildingClass*>(container))
+		{
+			for (int i = 0; i < bld->Occupants.Count; ++i)
+			{
+				InfantryClass* occ = bld->Occupants.GetItem(i);
+				if (!occ || !occ->IsAlive)
+				{
+					continue;
+				}
+				PanelSlotEntry entry{};
+				entry.Set = passengerSet;
+				entry.Slot = ++nextSlotIndex;
+				entry.IsPassengerEntry = true;
+				entry.MemberIsOccupant = true;
+				entry.ContainerKey = containerKey;
+				entry.MemberKey = MakeUnitKey(occ);
+				dst.push_back(entry);
+			}
+		}
+	};
+
+	if (panel.IndependentLocal)
+	{
+		std::vector<PanelSlotEntry> passengerEntries{};
+		int passengerSlot = 0;
+		for (CommandSetData* candidate : activeSets)
+		{
+			appendPassengerEntries(candidate, passengerEntries, passengerSlot);
+			if (!passengerEntries.empty())
+			{
+				break;
+			}
+		}
+		if (passengerEntries.empty())
+		{
+			ClearPanel(panel);
+			return false;
+		}
+		return BuildPanelEntries(panel, base, activeSets, passengerEntries, scopedUnits);
+	}
+
 	const std::vector<TechnoClass*>& sourceUnits = scopedUnits;
 	std::vector<PanelSlotEntry> entries{};
 	int slot = 0;
@@ -4421,6 +4723,14 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 						button, collector, static_cast<int>(collected.size()) });
 					break;
 				}
+			}
+		}
+		int passengerSlot = static_cast<int>(collected.size());
+		for (CommandSetData* candidate : activeSets)
+		{
+			if (candidate && candidate->ShowPassengers)
+			{
+				appendPassengerEntries(candidate, collected, passengerSlot);
 			}
 		}
 		if (collected.empty())
@@ -4543,6 +4853,13 @@ bool SkillUIManager::BuildPanel(SkillPanel& panel,
 			}
 		}
 	}
+	for (CommandSetData* candidate : activeSets)
+	{
+		if (candidate && candidate->ShowPassengers)
+		{
+			appendPassengerEntries(candidate, entries, slot);
+		}
+	}
 	return BuildPanelEntries(panel, base, activeSets, entries, scopedUnits);
 }
 
@@ -4632,9 +4949,75 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel,
 		ClearPanel(panel);
 		return false;
 	}
+	int anchorWidth = maxX - minX;
+	int anchorHeight = maxY - minY;
+	if (baseSet->ShowPassengers && !panel.Combine)
+	{
+		int maxCap = 0;
+		TechnoClass* container = units.size() == 1 ? units.front() : nullptr;
+		if (const BuildingClass* bld = abstract_cast<const BuildingClass*>(container))
+		{
+			if (bld->Type && (bld->Type->CanBeOccupied || bld->Type->MaxNumberOccupants > 0))
+			{
+				maxCap = std::max(maxCap, bld->Type->MaxNumberOccupants);
+			}
+		}
+		if (container && container->GetTechnoType())
+		{
+			maxCap = std::max(maxCap, container->GetTechnoType()->Passengers);
+		}
+		if (maxCap <= 0)
+		{
+			maxCap = std::max(1, baseSet->Columns > 0 ? baseSet->Columns : count);
+		}
+
+		const int bw = ClampInt(baseSet->ButtonWidth, 16, 128);
+		const int bh = ClampInt(baseSet->ButtonHeight, 16, 128);
+		const int sp = ClampInt(baseSet->Spacing, 0, 32);
+		int refCols = 1;
+		int refRows = 1;
+		if (baseSet->Layout == CommandLayout::Vertical)
+		{
+			refCols = 1;
+			refRows = baseSet->Rows > 0 ? baseSet->Rows : maxCap;
+		}
+		else if (baseSet->Layout == CommandLayout::Horizontal)
+		{
+			refCols = baseSet->Columns > 0 ? baseSet->Columns : maxCap;
+			refRows = 1;
+		}
+		else
+		{
+			refCols = baseSet->Columns > 0 ? baseSet->Columns : maxCap;
+			refCols = std::max(1, std::min(refCols, 32));
+			refRows = baseSet->Rows > 0
+				? baseSet->Rows
+				: std::max(1, (maxCap + refCols - 1) / refCols);
+		}
+		refCols = std::max(1, std::min(refCols, 32));
+		refRows = std::max(1, refRows);
+
+		const SkillGroupData* grp = SkillGroupRegistry::Find(panel.Group);
+		const int maxColsCfg = baseSet->MaxColumns > 0
+			? baseSet->MaxColumns : (grp ? grp->MaxColumns : 0);
+		const int maxRowsCfg = baseSet->MaxRows > 0
+			? baseSet->MaxRows : (grp ? grp->MaxRows : 0);
+		if (maxColsCfg > 0)
+		{
+			refCols = std::min(refCols, maxColsCfg);
+		}
+		if (maxRowsCfg > 0)
+		{
+			refRows = std::min(refRows, maxRowsCfg);
+		}
+
+		anchorWidth = std::max(0, refCols * (bw + sp) - sp);
+		anchorHeight = std::max(0, refRows * (bh + sp) - sp);
+	}
+
 	int targetX = 0;
 	int targetY = 0;
-	if (!TryResolveScreenPosition(baseSet, maxX - minX, maxY - minY,
+	if (!TryResolveScreenPosition(baseSet, anchorWidth, anchorHeight,
 		targetX, targetY))
 	{
 		ClearPanel(panel);
@@ -4736,19 +5119,131 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		GameDelete(button);
 	};
 
-	const bool limitSlots = !baseSet->Collector;
+	const bool limitSlots = !baseSet->Collector && !baseSet->ShowPassengers
+		&& !std::any_of(sets.begin(), sets.end(),
+			[](const CommandSetData* s) { return s && (s->Collector || s->ShowPassengers); });
 	for (const PanelSlotEntry& entry : effectiveEntries)
 	{
-		if (!entry.Data
+		if ((!entry.IsPassengerEntry && !entry.Data)
 			|| (limitSlots && static_cast<int>(panel.Buttons.size()) >= this->MaxSlots))
 		{
+			continue;
+		}
+
+		if (entry.IsPassengerEntry)
+		{
+			TechnoClass* container = entry.ContainerKey.Resolve();
+			TechnoClass* member = entry.MemberKey.Resolve();
+			if (!container || !member || !member->IsAlive)
+			{
+				continue;
+			}
+
+			SkillButton* button = nullptr;
+			for (auto it = oldButtons.begin(); it != oldButtons.end(); ++it)
+			{
+				if (*it && (*it)->IsPassengerButton
+					&& (*it)->MemberKey == entry.MemberKey
+					&& (*it)->MemberIsOccupant == entry.MemberIsOccupant)
+				{
+					button = *it;
+					oldButtons.erase(it);
+					break;
+				}
+			}
+			if (!button)
+			{
+				for (auto it = oldButtons.begin(); it != oldButtons.end(); ++it)
+				{
+					if (*it && (*it)->IsPassengerButton)
+					{
+						button = *it;
+						oldButtons.erase(it);
+						break;
+					}
+				}
+			}
+			if (!button)
+			{
+				button = GameCreate<SkillButton>(
+					entry.Slot, 0, 0, this->ButtonWidth, this->ButtonHeight);
+				if (!button)
+				{
+					continue;
+				}
+				const bool inScreen = (panel.Presentation == SkillPanelPresentation::Screen);
+				button->SetUiHidden(panel.Presentation == SkillPanelPresentation::Hidden);
+				SetGadgetInGScreen(button, button->InGScreen, inScreen);
+			}
+
+			button->IsPassengerButton = true;
+			button->MemberIsOccupant = entry.MemberIsOccupant;
+			button->ContainerKey = entry.ContainerKey;
+			button->MemberKey = entry.MemberKey;
+			button->DynamicButtonData = CommandButtonData{};
+			button->DynamicButtonData.Action = CommandAction::EjectPassenger;
+
+			if (TechnoTypeClass* memberType = member->GetTechnoType())
+			{
+				const bool elite = member->Veterancy.IsElite();
+				SHPStruct* cameo = (elite && memberType->AltCameo)
+					? memberType->AltCameo : memberType->GetCameo();
+				if (!cameo)
+				{
+					cameo = memberType->Cameo;
+				}
+				std::string pcxName{};
+				if (INIBufferReader* rulesReader = INI::GetSection(INI::Rules, memberType->ID))
+				{
+					const std::string image = rulesReader->Get<std::string>("Image", memberType->ID);
+					if (INIBufferReader* artReader = INI::GetSection(INI::Art, image.c_str()))
+					{
+						if (elite)
+						{
+							pcxName = artReader->Get<std::string>("AltCameoPCX", pcxName);
+						}
+						if (pcxName.empty())
+						{
+							pcxName = artReader->Get<std::string>("CameoPCX", pcxName);
+						}
+					}
+					if (elite && pcxName.empty())
+					{
+						pcxName = rulesReader->Get<std::string>("AltCameoPCX", pcxName);
+					}
+					if (pcxName.empty())
+					{
+						pcxName = rulesReader->Get<std::string>("CameoPCX", pcxName);
+					}
+				}
+				if (!pcxName.empty())
+				{
+					button->DynamicButtonData.IconPCX = pcxName;
+				}
+				else if (cameo)
+				{
+					button->DynamicButtonData.IconSHP = cameo;
+					button->DynamicButtonData.IconSHPLoaded = true;
+				}
+			}
+
+			button->Button = &button->DynamicButtonData;
+			button->Slot = entry.Slot;
+			button->Set = entry.Set ? entry.Set : baseSet;
+			button->PanelId = this->EnsurePanelId(panel);
+			button->GlobalPanel = panel.Global;
+			button->CastDisabled = !container->IsOwnedByCurrentPlayer;
+			button->SetUiHidden(panel.Presentation == SkillPanelPresentation::Hidden);
+			this->EnsureButtonId(button);
+			button->EnsureIcon();
+			panel.Buttons.push_back(button);
 			continue;
 		}
 
 		SkillButton* button = nullptr;
 		for (auto it = oldButtons.begin(); it != oldButtons.end(); ++it)
 		{
-			if (*it && (*it)->Button == entry.Data)
+			if (*it && !(*it)->IsPassengerButton && (*it)->Button == entry.Data)
 			{
 				button = *it;
 				oldButtons.erase(it);
@@ -4765,13 +5260,18 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 				continue;
 			}
 			button->Button = entry.Data;
-			button->SetUiHidden(false);
-			SetGadgetInGScreen(button, button->InGScreen, true);
+			const bool inScreen = (panel.Presentation == SkillPanelPresentation::Screen);
+			button->SetUiHidden(panel.Presentation == SkillPanelPresentation::Hidden);
+			SetGadgetInGScreen(button, button->InGScreen, inScreen);
 		}
 		else
 		{
 			button->Button = entry.Data;
 		}
+		button->IsPassengerButton = false;
+		button->MemberIsOccupant = false;
+		button->ContainerKey = {};
+		button->MemberKey = {};
 
 		this->EnsureButtonRuntime(panel.Group, entry.Data);
 		button->Slot = entry.Slot;
@@ -4798,7 +5298,7 @@ bool SkillUIManager::BuildPanelEntries(SkillPanel& panel, CommandSetData* baseSe
 		}
 		button->PanelId = this->EnsurePanelId(panel);
 		button->GlobalPanel = panel.Global;
-		button->SetUiHidden(false);
+		button->SetUiHidden(panel.Presentation == SkillPanelPresentation::Hidden);
 		this->EnsureButtonId(button);
 		button->RefreshAvailability(buttonUnits);
 		panel.Buttons.push_back(button);
@@ -4824,7 +5324,8 @@ bool SkillUIManager::BuildGroupViewport(SkillPanel& panel, int x, int y,
 	PanelLayoutResult& result)
 {
 	SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-	CommandSetData* collector = panel.Set && panel.Set->Collector ? panel.Set : nullptr;
+	CommandSetData* collector = panel.Set && (panel.Set->Collector || panel.Set->ShowPassengers)
+		? panel.Set : nullptr;
 	if (!group && !collector)
 	{
 		return false;
@@ -4923,9 +5424,23 @@ void SkillUIManager::ApplyPanelLayout(SkillPanel& panel, const PanelLayoutResult
 	{
 		return;
 	}
+	if (panel.Presentation == SkillPanelPresentation::Screen
+		&& TacticalClass::Instance
+		&& panel.Bar->Width > 0 && panel.Bar->Height > 0
+		&& (panel.Bar->X != result.BarRect.X
+			|| panel.Bar->Y != result.BarRect.Y
+			|| panel.Bar->Width != result.BarRect.Width
+			|| panel.Bar->Height != result.BarRect.Height
+			|| !result.BarVisible))
+	{
+		TacticalClass::Instance->RegisterDirtyArea(
+			RectangleStruct{ panel.Bar->X, panel.Bar->Y, panel.Bar->Width, panel.Bar->Height },
+			false);
+	}
 	panel.Bar->SetPosition(result.BarRect.X, result.BarRect.Y);
 	panel.Bar->SetDimension(result.BarRect.Width, result.BarRect.Height);
-	panel.Bar->SetUiHidden(!result.BarVisible);
+	panel.Bar->SetUiHidden(!result.BarVisible
+		|| panel.Presentation != SkillPanelPresentation::Screen);
 
 	const size_t count = std::min(panel.Buttons.size(), result.ButtonRects.size());
 	for (size_t i = 0; i < count; ++i)
@@ -4977,7 +5492,7 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 	};
 
 	std::vector<CommandSetData*> sets = panel.Sets;
-	if (panel.Set && panel.Set->Collector)
+	if (panel.Set && (panel.Set->Collector || (panel.Set->ShowPassengers && !panel.Combine)))
 	{
 		CommandSetData* base = panel.Set;
 		const int width = ClampInt(base->ButtonWidth, 16, 128);
@@ -4985,6 +5500,10 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 		const int spacing = ClampInt(base->Spacing, 0, 32);
 		const int count = static_cast<int>(panel.Buttons.size());
 		int columns = base->Columns > 0 ? base->Columns : std::max(1, count);
+		if (base->Layout == CommandLayout::Vertical)
+		{
+			columns = 1;
+		}
 		columns = std::max(1, std::min(columns, 32));
 		for (size_t i = 0; i < panel.Buttons.size(); ++i)
 		{
@@ -5010,6 +5529,10 @@ void SkillUIManager::LayoutPanel(SkillPanel& panel, int x, int y, int countOverr
 		const int spacing = ClampInt(base->Spacing, 0, 32);
 		const int count = static_cast<int>(panel.Buttons.size());
 		int columns = base->Columns > 0 ? base->Columns : std::max(1, count);
+		if (base->Layout == CommandLayout::Vertical)
+		{
+			columns = 1;
+		}
 		columns = std::max(1, std::min(columns, 32));
 		for (size_t i = 0; i < panel.Buttons.size(); ++i)
 		{
@@ -5302,6 +5825,13 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 			}
 		}
 		this->GlobalSetsReady = true;
+		for (const std::string& id : EffectiveDefaultPassengerSets())
+		{
+			if (!id.empty())
+			{
+				CommandSetRegistry::GetOrRegister(id);
+			}
+		}
 		this->RebuildGroupPresets();
 	}
 
@@ -5367,7 +5897,8 @@ static std::vector<SkillPanel*> DisplayablePanels()
 	std::vector<SkillPanel*> active{};
 	for (SkillPanel& panel : SkillUIManager::Instance.Panels)
 	{
-		if (panel.Global || !panel.Set || !panel.Bar || panel.Buttons.empty())
+		if (panel.Global || panel.IndependentLocal
+			|| !panel.Set || !panel.Bar || panel.Buttons.empty())
 		{
 			continue;
 		}
@@ -5466,11 +5997,17 @@ void SkillUIManager::ApplyLocalSelectionDelta(
 {
 	std::unordered_set<TechnoClass*> currentSet(current.begin(), current.end());
 	std::unordered_set<TechnoClass*> previousSet(previous.begin(), previous.end());
+	const bool singleSelectTransition = (previous.size() == 1) != (current.size() == 1);
 	for (TechnoClass* unit : previous)
 	{
 		if (currentSet.find(unit) == currentSet.end())
 		{
 			this->RemoveLocalUnit(unit);
+		}
+		else if (singleSelectTransition)
+		{
+			this->RemoveLocalUnit(unit);
+			this->AddLocalUnit(unit);
 		}
 	}
 	for (TechnoClass* unit : current)
@@ -5516,6 +6053,47 @@ bool SkillUIManager::CollectGroupsForUnits(
 		return set && (!onlyGroups
 			|| onlyGroups->find(NormalizeGroupId(set->Group)) != onlyGroups->end());
 	};
+	auto tryAddSetForUnit = [&](TechnoClass* unit, CommandSetData* set, bool requirePassengerSet)
+	{
+		if (!set || set->IsGlobal != global || !acceptGroup(set))
+		{
+			return;
+		}
+		if (requirePassengerSet && !set->ShowPassengers)
+		{
+			return;
+		}
+		if (set->ShowPassengers)
+		{
+			if (global || this->SelectedUnits.size() != 1
+				|| !this->IsUnitSelected(unit)
+				|| CountContainerMembers(unit) <= 0)
+			{
+				return;
+			}
+		}
+		if (!UnitMatchesSet(unit, set))
+		{
+			return;
+		}
+		if (global && !SetHasVisibleContribution(unit, set))
+		{
+			return;
+		}
+		GroupRuntime* group = this->FindOrCreateGroup(set->Group, global, set);
+		if (!group)
+		{
+			return;
+		}
+		group->Global = global;
+		if (std::find(group->Sets.begin(), group->Sets.end(), set)
+			== group->Sets.end())
+		{
+			group->Sets.push_back(set);
+		}
+		this->AddUnitToGroup(*group, unit);
+		any = true;
+	};
 	for (TechnoClass* unit : units)
 	{
 		if (global ? !IsPanelUnit(unit) : !IsLocalPanelUnit(unit))
@@ -5528,67 +6106,22 @@ bool SkillUIManager::CollectGroupsForUnits(
 		{
 			for (const std::string& id : typeData->CommandSets)
 			{
-				CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-				if (!set || set->IsGlobal != global || !acceptGroup(set))
-				{
-					continue;
-				}
-				if (!UnitMatchesSet(unit, set))
-				{
-					continue;
-				}
-				if (global && !SetHasVisibleContribution(unit, set))
-				{
-					continue;
-				}
-				GroupRuntime* group = this->FindOrCreateGroup(set->Group, global, set);
-				if (!group)
-				{
-					continue;
-				}
-				group->Global = global;
-				if (std::find(group->Sets.begin(), group->Sets.end(), set)
-					== group->Sets.end())
-				{
-					group->Sets.push_back(set);
-				}
-				this->AddUnitToGroup(*group, unit);
-				any = true;
+				tryAddSetForUnit(unit, CommandSetRegistry::GetOrRegister(id), false);
 			}
 		}
-		SkillStatus* status = SkillStatus::From(unit);
-		if (!status)
+		if (SkillStatus* status = SkillStatus::From(unit))
 		{
-			continue;
+			for (const std::string& id : status->GetGrantedCommandSets())
+			{
+				tryAddSetForUnit(unit, CommandSetRegistry::GetOrRegister(id), false);
+			}
 		}
-		for (const std::string& id : status->GetGrantedCommandSets())
+		if (!global && IsPotentialContainerTechno(unit))
 		{
-			CommandSetData* set = CommandSetRegistry::GetOrRegister(id);
-			if (!set || set->IsGlobal != global || !acceptGroup(set))
+			for (const std::string& id : EffectiveDefaultPassengerSets())
 			{
-				continue;
+				tryAddSetForUnit(unit, CommandSetRegistry::GetOrRegister(id), true);
 			}
-			if (!UnitMatchesSet(unit, set))
-			{
-				continue;
-			}
-			if (global && !SetHasVisibleContribution(unit, set))
-			{
-				continue;
-			}
-			GroupRuntime* group = this->FindOrCreateGroup(set->Group, global, set);
-			if (!group)
-			{
-				continue;
-			}
-			group->Global = global;
-			if (std::find(group->Sets.begin(), group->Sets.end(), set)
-				== group->Sets.end())
-			{
-				group->Sets.push_back(set);
-			}
-			this->AddUnitToGroup(*group, unit);
-			any = true;
 		}
 	}
 	return any;
@@ -6065,7 +6598,8 @@ void SkillUIManager::CycleDisplayedGroup()
 
 bool SkillUIManager::PanelOverrideActive(const SkillPanel& panel)
 {
-	const CommandSetData* collector = panel.Set && panel.Set->Collector ? panel.Set : nullptr;
+	const CommandSetData* collector = panel.Set && (panel.Set->Collector || panel.Set->ShowPassengers)
+		? panel.Set : nullptr;
 	if (collector && collector->OverrideOriginal)
 	{
 		return true;
@@ -6092,9 +6626,14 @@ void SkillUIManager::SetGadgetInGScreen(GadgetClass* gadget, bool& inGScreen, bo
 
 void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresentation mode)
 {
-	if (panel.Presentation == mode)
+	const bool changed = (panel.Presentation != mode);
+	if (changed && panel.Presentation == SkillPanelPresentation::Screen
+		&& TacticalClass::Instance && panel.Bar
+		&& panel.Bar->Width > 0 && panel.Bar->Height > 0)
 	{
-		return;
+		TacticalClass::Instance->RegisterDirtyArea(
+			RectangleStruct{ panel.Bar->X, panel.Bar->Y, panel.Bar->Width, panel.Bar->Height },
+			false);
 	}
 
 	if (mode == SkillPanelPresentation::Hidden)
@@ -6142,7 +6681,10 @@ void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresent
 		if (panel.Bar)
 		{
 			panel.Bar->SidebarSurface = false;
-			panel.Bar->SetUiHidden(true);
+			if (changed)
+			{
+				panel.Bar->SetUiHidden(true);
+			}
 			SetGadgetInGScreen(panel.Bar, panel.Bar->InGScreen, true);
 		}
 		for (SkillButton* button : panel.Buttons)
@@ -6152,13 +6694,19 @@ void SkillUIManager::ApplyPanelPresentation(SkillPanel& panel, SkillPanelPresent
 				continue;
 			}
 			button->SidebarSurface = false;
-			button->LayoutVisible = false;
+			if (changed)
+			{
+				button->LayoutVisible = false;
+			}
 			button->SetUiHidden(false);
 			SetGadgetInGScreen(button, button->InGScreen, true);
 		}
 	}
-	panel.LayoutDirty = mode != SkillPanelPresentation::Hidden;
-	panel.Presentation = mode;
+	if (changed)
+	{
+		panel.LayoutDirty = mode != SkillPanelPresentation::Hidden;
+		panel.Presentation = mode;
+	}
 }
 
 void SkillUIManager::RefreshActivePanelLayouts()
@@ -6198,7 +6746,7 @@ void SkillUIManager::CommitPresentationState(bool hideAll)
 	bool anyUnitAnchored = false;
 	for (SkillPanel& panel : this->Panels)
 	{
-		const bool active = !hideAll && (panel.Global
+		const bool active = !hideAll && (panel.Global || panel.IndependentLocal
 			|| (!this->DisplayedGroup.empty() && panel.Group == this->DisplayedGroup));
 		if (!active || !panel.Set || !panel.Bar || panel.Buttons.empty())
 		{
@@ -6243,6 +6791,37 @@ void SkillUIManager::NotifySelectionChanged()
 		}
 	}
 	SkillUIManager::Instance.SkillUiEvents.push_back(std::move(event));
+}
+
+void SkillUIManager::NotifyContainerMembersChanged(TechnoClass* container)
+{
+	if (!container || Unsorted::ScenarioInit > 0)
+	{
+		return;
+	}
+	SkillUIManager& mgr = SkillUIManager::Instance;
+	if (mgr.SelectedUnits.size() != 1 || !mgr.IsUnitSelected(container))
+	{
+		return;
+	}
+	const UnitKey key = MakeUnitKey(container);
+	if (!key.IsValid() || mgr.RetiredUnits.find(key) != mgr.RetiredUnits.end())
+	{
+		return;
+	}
+	for (const SkillUiEvent& queued : mgr.SkillUiEvents)
+	{
+		if (queued.Type == SkillUiEventType::ContainerMembersChanged
+			&& queued.Key == key)
+		{
+			return;
+		}
+	}
+	SkillUiEvent event{};
+	event.Type = SkillUiEventType::ContainerMembersChanged;
+	event.Key = key;
+	event.UnitId = container->UniqueID;
+	mgr.SkillUiEvents.push_back(std::move(event));
 }
 
 void SkillUIManager::NotifyUnitRemoved(TechnoClass* unit)
@@ -6562,6 +7141,16 @@ void SkillUIManager::FlushSkillUiEvents()
 				break;
 			}
 			this->MarkHouseConditionsDirty();
+		}
+			break;
+		case SkillUiEventType::ContainerMembersChanged:
+		{
+			TechnoClass* eventUnit = FindUnitById(event.UnitId);
+			if (!eventUnit)
+			{
+				break;
+			}
+			this->RefreshLocalForUnit(eventUnit, false);
 		}
 			break;
 		}
@@ -6902,6 +7491,20 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 	}
 		return;
 
+	case CommandAction::EjectPassenger:
+	{
+		TechnoClass* container = button->ContainerKey.Resolve();
+		TechnoClass* member = button->MemberKey.Resolve();
+		if (container && member
+			&& container->IsAlive && !container->InLimbo
+			&& container->IsOwnedByCurrentPlayer)
+		{
+			SkillCommandEvent::RaiseEjectContainerMember(
+				container, member, button->MemberIsOccupant);
+		}
+	}
+		return;
+
 	case CommandAction::CastSkill:
 		break;
 
@@ -6976,9 +7579,19 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 				const SkillTypeData* next = SkillTypeRegistry::Get(nextSkill);
 				if (next)
 				{
-					if (prodUnits.size() == 1)
+					std::vector<TechnoClass*> readyOwners{};
+					for (SkillStatus* candidate : statuses)
 					{
-						SkillCommandEvent::Raise(status->pTechno, button->Button->SkillId,
+						if (candidate && candidate->pTechno
+							&& candidate->GetProductionReadyCount(button->Button->SkillId) > 0
+							&& !candidate->HasPendingCast())
+						{
+							readyOwners.push_back(candidate->pTechno);
+						}
+					}
+					if (!readyOwners.empty())
+					{
+						SkillCommandEvent::EnqueueBatch(readyOwners, button->Button->SkillId,
 							SkillCommandEvent::Command::ProductionReadySelect);
 					}
 					this->BeginTargeting(nextSkill, next->AllowGround ? 3 : 2, true,
@@ -8076,7 +8689,8 @@ bool SkillUIManager::ScrollPanelAt(const Point2D& point, int direction)
 			continue;
 		}
 		SkillGroupData* group = SkillGroupRegistry::Find(panel.Group);
-		CommandSetData* collector = panel.Set && panel.Set->Collector ? panel.Set : nullptr;
+		CommandSetData* collector = panel.Set && (panel.Set->Collector || panel.Set->ShowPassengers)
+			? panel.Set : nullptr;
 		const int scrollMode = collector && collector->ScrollMode != 0
 			? collector->ScrollMode : (group ? group->ScrollMode : 0);
 		if (scrollMode == 0)

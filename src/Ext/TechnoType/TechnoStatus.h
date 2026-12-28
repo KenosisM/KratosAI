@@ -341,6 +341,7 @@ public:
 		_blackHoleData = {};
 		_blackHoleDamageDelay = {};
 		_lostControl = false;
+		_ammoReloadInited = false;
 
 		// 状态机
 		_AntiBullet = nullptr;
@@ -824,6 +825,7 @@ public:
 			EventSystems::General.AddHandler(Events::DetachAll, this, &TechnoStatus::OnLaserTargetDetach);
 			EventSystems::Render.AddHandler(Events::GScreenRenderEvent, this, &TechnoStatus::OnGScreenRender);
 		}
+		_ammoReloadInited = true;
 		return res;
 	}
 	virtual bool Save(ExStreamWriter& stream) const override
@@ -997,4 +999,5 @@ private:
 
 	// 向量位移
 	VectorResult _vectorResult{};
+	bool _ammoReloadInited = false;
 };
