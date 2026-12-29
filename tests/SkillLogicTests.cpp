@@ -168,18 +168,38 @@ static void TestScreenAnchorsAndFixedPassengerOriginInvariance()
 
 int main()
 {
-	TestMultiInstanceUnchargedStacking();
-	TestMultiInstanceChargedSkillClockAndBlocking();
-	TestChannelTickRechargeAndCooldown();
-	TestReadyTicketInstantAndMultiStageLifecycle();
-	TestScreenAnchorsAndFixedPassengerOriginInvariance();
+	auto runSuite = [](const char* name, void(*fn)())
+	{
+		const int before = g_TotalAssertions;
+		const int failBefore = g_Failures;
+		fn();
+		const int ran = g_TotalAssertions - before;
+		if (g_Failures == failBefore)
+		{
+			std::printf("  [PASS] %-48s (%d checks)\n", name, ran);
+		}
+		else
+		{
+			std::printf("  [FAIL] %-48s (%d/%d failed)\n",
+				name, g_Failures - failBefore, ran);
+		}
+	};
+
+	std::printf("=== Kratos SkillLogicCore Host Unit Tests ===\n");
+	runSuite("MultiInstanceUnchargedStacking", &TestMultiInstanceUnchargedStacking);
+	runSuite("MultiInstanceChargedSkillClockAndBlocking", &TestMultiInstanceChargedSkillClockAndBlocking);
+	runSuite("ChannelTickRechargeAndCooldown", &TestChannelTickRechargeAndCooldown);
+	runSuite("ReadyTicketInstantAndMultiStageLifecycle", &TestReadyTicketInstantAndMultiStageLifecycle);
+	runSuite("ScreenAnchorsAndFixedPassengerOriginInvariance", &TestScreenAnchorsAndFixedPassengerOriginInvariance);
 
 	if (g_Failures != 0)
 	{
+		std::fprintf(stderr, "---------------------------------------------\n");
 		std::fprintf(stderr, "[SkillLogicTests] FAILED (%d/%d assertions failed)\n",
 			g_Failures, g_TotalAssertions);
 		return 1;
 	}
-	std::printf("[SkillLogicTests] PASSED (%d assertions)\n", g_TotalAssertions);
+	std::printf("---------------------------------------------\n");
+	std::printf("[SkillLogicTests] ALL PASSED (%d assertions)\n", g_TotalAssertions);
 	return 0;
 }
