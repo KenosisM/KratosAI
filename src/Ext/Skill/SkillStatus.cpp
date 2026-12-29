@@ -143,68 +143,6 @@ void SkillStatus::Awake()
 
 void SkillStatus::ProcessRuntimeRemaining(bool advanceAutoCastTimers)
 {
-	auto tickChannel = [&](uint64_t skillId, const SkillTypeData* data,
-		bool multiInstanceNoMaxCharges, bool autoCastEnabled,
-		int& cooldown, int& chargeCount, int& rechargeTimer, int& autoCastTimer)
-	{
-		if (cooldown > 0)
-		{
-			--cooldown;
-			if (cooldown == 0)
-			{
-				this->ReportUiChange(skillId,
-					multiInstanceNoMaxCharges
-						? SkillUiChangeKind::ChargeGain
-						: SkillUiChangeKind::CooldownExpire,
-					1, 0, "remaining");
-			}
-		}
-
-		if (data->MaxCharges > 0)
-		{
-			if (chargeCount >= data->MaxCharges)
-			{
-				rechargeTimer = 0;
-			}
-			else if (data->ChargeTime > 0)
-			{
-				if (rechargeTimer > 0)
-				{
-					--rechargeTimer;
-				}
-				if (rechargeTimer <= 0)
-				{
-					const int oldValue = chargeCount;
-					++chargeCount;
-					rechargeTimer = chargeCount < data->MaxCharges
-						? data->ChargeTime : 0;
-					this->ReportUiChange(skillId, SkillUiChangeKind::ChargeGain,
-						oldValue, chargeCount, "remaining");
-				}
-			}
-			else
-			{
-				rechargeTimer = 0;
-			}
-		}
-
-		if (advanceAutoCastTimers)
-		{
-#ifdef _DEBUG
-			if (cooldown > 0 || autoCastEnabled
-				|| (data->MaxCharges > 0 && data->ChargeTime > 0
-					&& chargeCount < data->MaxCharges))
-			{
-				++SkillPerf::StatusUpdateTicks;
-			}
-#endif
-			if (autoCastEnabled && autoCastTimer > 0)
-			{
-				--autoCastTimer;
-			}
-		}
-	};
-
 	for (auto& [skillId, runtime] : this->Runtimes)
 	{
 		SkillTypeData* data = runtime.Data ? runtime.Data : SkillTypeRegistry::Get(skillId);
@@ -212,17 +150,36 @@ void SkillStatus::ProcessRuntimeRemaining(bool advanceAutoCastTimers)
 		{
 			continue;
 		}
+		const SkillLogic::ChannelRuleSpec spec = MakeChannelRuleSpec(data);
 		const bool multiInstanceNoMaxCharges = !runtime.ExtraChannels.empty()
-			&& data->MaxCharges <= 0 && !IsProductionSkill(data);
+			&& spec.MaxCharges <= 0 && !spec.IsProduction;
 
-		tickChannel(skillId, data, multiInstanceNoMaxCharges, runtime.AutoCastEnabled,
-			runtime.Cooldown, runtime.ChargeCount, runtime.RechargeTimer,
-			runtime.AutoCastTimer);
-		for (SkillRuntimeChannel& extra : runtime.ExtraChannels)
+		const int count = runtime.InstanceCount();
+		for (int i = 0; i < count; ++i)
 		{
-			tickChannel(skillId, data, multiInstanceNoMaxCharges, runtime.AutoCastEnabled,
-				extra.Cooldown, extra.ChargeCount, extra.RechargeTimer,
-				extra.AutoCastTimer);
+			SkillRuntimeChannel& ch = runtime.Ch(i);
+			const SkillLogic::ChannelTickOutcome out = SkillLogic::TickChannel(
+				spec, advanceAutoCastTimers, runtime.AutoCastEnabled,
+				ch.Cooldown, ch.ChargeCount, ch.RechargeTimer, ch.AutoCastTimer);
+			if (out.CooldownExpired)
+			{
+				this->ReportUiChange(skillId,
+					multiInstanceNoMaxCharges
+						? SkillUiChangeKind::ChargeGain
+						: SkillUiChangeKind::CooldownExpire,
+					1, 0, "remaining");
+			}
+			if (out.ChargeGained)
+			{
+				this->ReportUiChange(skillId, SkillUiChangeKind::ChargeGain,
+					out.OldCharges, out.NewCharges, "remaining");
+			}
+#ifdef _DEBUG
+			if (out.HadActiveWork)
+			{
+				++SkillPerf::StatusUpdateTicks;
+			}
+#endif
 		}
 	}
 }
@@ -520,16 +477,12 @@ SkillRuntimeChannel SkillStatus::MakeExtraChannel(const SkillTypeData* data,
 int SkillStatus::GetEffectiveMaxCharges(const SkillTypeData* data,
 	const SkillRuntime& runtime) const
 {
-	if (!data || IsProductionSkill(data))
+	if (!data)
 	{
-		return data ? std::max(0, data->MaxCharges) : 0;
+		return 0;
 	}
-	const int instances = runtime.InstanceCount();
-	if (data->MaxCharges > 0)
-	{
-		return instances * data->MaxCharges;
-	}
-	return instances > 1 ? instances : 0;
+	return SkillLogic::ComputeEffectiveMaxCharges(
+		MakeChannelRuleSpec(data), runtime.InstanceCount());
 }
 
 int SkillStatus::GetEffectiveChargeCount(const SkillTypeData* data,
@@ -539,105 +492,27 @@ int SkillStatus::GetEffectiveChargeCount(const SkillTypeData* data,
 	{
 		return 0;
 	}
-	if (data->MaxCharges > 0)
-	{
-		int total = std::max(0, runtime.ChargeCount);
-		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
-		{
-			total += std::max(0, extra.ChargeCount);
-		}
-		return total;
-	}
-	if (!runtime.ExtraChannels.empty() && !IsProductionSkill(data))
-	{
-		int ready = runtime.Cooldown <= 0 ? 1 : 0;
-		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
-		{
-			if (extra.Cooldown <= 0)
-			{
-				++ready;
-			}
-		}
-		return ready;
-	}
-	return runtime.ChargeCount;
+	const auto views = BuildChannelViews(runtime);
+	return SkillLogic::ComputeEffectiveChargeCount(MakeChannelRuleSpec(data), views);
 }
 
 void SkillStatus::GetEffectiveClockState(const SkillTypeData* data,
 	const SkillRuntime& runtime, int& outBlockingCooldown,
 	int& outRechargeRemain, int& outRechargeDuration) const
 {
-	outBlockingCooldown = 0;
-	outRechargeRemain = 0;
-	outRechargeDuration = 0;
-	if (!data || IsProductionSkill(data))
+	if (!data)
 	{
 		outBlockingCooldown = runtime.Cooldown;
+		outRechargeRemain = 0;
+		outRechargeDuration = 0;
 		return;
 	}
-
-	if (data->MaxCharges > 0)
-	{
-		outRechargeDuration = std::max(1, data->ChargeTime);
-		int soonestRecharge = 0;
-		auto inspectChargeChannel = [&](int cooldown, int charges, int recharge)
-		{
-			if (charges < data->MaxCharges && recharge > 0)
-			{
-				soonestRecharge = (soonestRecharge <= 0)
-					? recharge : std::min(soonestRecharge, recharge);
-			}
-			(void)cooldown;
-		};
-		inspectChargeChannel(runtime.Cooldown, runtime.ChargeCount, runtime.RechargeTimer);
-		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
-		{
-			inspectChargeChannel(extra.Cooldown, extra.ChargeCount, extra.RechargeTimer);
-		}
-		outRechargeRemain = soonestRecharge;
-
-		if (this->FindReadyChannelIndex(data, runtime) < 0)
-		{
-			int minBlock = 0;
-			auto inspectBlock = [&](int cooldown, int charges)
-			{
-				if (charges > 0 && cooldown > 0)
-				{
-					minBlock = (minBlock <= 0) ? cooldown : std::min(minBlock, cooldown);
-				}
-			};
-			inspectBlock(runtime.Cooldown, runtime.ChargeCount);
-			for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
-			{
-				inspectBlock(extra.Cooldown, extra.ChargeCount);
-			}
-			outBlockingCooldown = minBlock;
-		}
-		return;
-	}
-
-	if (!runtime.ExtraChannels.empty())
-	{
-		outRechargeDuration = std::max(1, data->Cooldown);
-		int soonestCooldown = 0;
-		if (runtime.Cooldown > 0)
-		{
-			soonestCooldown = runtime.Cooldown;
-		}
-		for (const SkillRuntimeChannel& extra : runtime.ExtraChannels)
-		{
-			if (extra.Cooldown > 0)
-			{
-				soonestCooldown = (soonestCooldown <= 0)
-					? extra.Cooldown : std::min(soonestCooldown, extra.Cooldown);
-			}
-		}
-		outRechargeRemain = soonestCooldown;
-		outBlockingCooldown = 0;
-		return;
-	}
-
-	outBlockingCooldown = runtime.Cooldown;
+	const auto views = BuildChannelViews(runtime);
+	const SkillLogic::ClockSummary summary =
+		SkillLogic::ComputeEffectiveClockState(MakeChannelRuleSpec(data), views);
+	outBlockingCooldown = summary.BlockingCooldown;
+	outRechargeRemain = summary.RechargeRemain;
+	outRechargeDuration = summary.RechargeDuration;
 }
 
 int SkillStatus::FindReadyChannelIndex(const SkillTypeData* data,
@@ -647,14 +522,8 @@ int SkillStatus::FindReadyChannelIndex(const SkillTypeData* data,
 	{
 		return -1;
 	}
-	for (int i = 0; i < runtime.InstanceCount(); ++i)
-	{
-		if (ChannelReady(data, runtime.Ch(i)))
-		{
-			return i;
-		}
-	}
-	return -1;
+	const auto views = BuildChannelViews(runtime);
+	return SkillLogic::FindFirstReadyChannel(MakeChannelRuleSpec(data), views);
 }
 
 int SkillStatus::ReservedCharges(uint64_t skillId) const

@@ -6,6 +6,7 @@
 
 #include <Windows.h>
 #include <Utilities/Stream.h>
+#include <Ext/Skill/SkillLogicCore.h>
 
 struct SkillTypeData;
 
@@ -105,68 +106,8 @@ struct SkillCastContextScope
 	SkillCastContextScope& operator=(const SkillCastContextScope&) = delete;
 };
 
-enum class PendingCastPhase : uint8_t
+struct SkillReadyTicket : SkillReadyTicketBase
 {
-	None = 0,
-	RangeApproach,
-	EngineApproach,
-	RangeMove,
-	Retreating,
-	Aiming,
-	Windup,
-	Channel,
-	Cast
-};
-
-struct SkillReadyTicket
-{
-	uint64_t OwnerProductionId = 0;
-	uint64_t BoundNextSkillId = 0;
-	bool Consumed = false;
-
-	bool HasPendingOwner() const noexcept
-	{
-		return this->OwnerProductionId != 0;
-	}
-
-	bool IsConsumed() const noexcept
-	{
-		return this->Consumed;
-	}
-
-	void BindOwner(uint64_t productionSkillId) noexcept
-	{
-		this->OwnerProductionId = productionSkillId;
-		this->BoundNextSkillId = 0;
-		this->Consumed = false;
-	}
-
-	bool TryConsumeOnce(uint64_t nextSkillId, bool hasFallbackReadyOwner,
-		uint64_t& outOwnerProductionId) noexcept
-	{
-		outOwnerProductionId = 0;
-		if (this->Consumed)
-		{
-			return false;
-		}
-		if (this->OwnerProductionId == 0 && !hasFallbackReadyOwner)
-		{
-			return false;
-		}
-		this->Consumed = true;
-		this->BoundNextSkillId = nextSkillId;
-		outOwnerProductionId = this->OwnerProductionId;
-		this->OwnerProductionId = 0;
-		return true;
-	}
-
-	void Reset() noexcept
-	{
-		this->OwnerProductionId = 0;
-		this->BoundNextSkillId = 0;
-		this->Consumed = false;
-	}
-
 	template <typename T>
 	bool Serialize(T& stream)
 	{

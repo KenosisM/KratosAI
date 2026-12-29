@@ -97,15 +97,42 @@ namespace SkillStatusDetail
 		return false;
 	}
 
+	inline SkillLogic::ChannelRuleSpec MakeChannelRuleSpec(const SkillTypeData* data)
+	{
+		if (!data)
+		{
+			return {};
+		}
+		return SkillLogic::ChannelRuleSpec{
+			data->Cooldown,
+			data->MaxCharges,
+			data->ChargeTime,
+			IsProductionSkill(data)
+		};
+	}
+
+	inline std::vector<SkillLogic::ChannelStateView> BuildChannelViews(const SkillRuntime& runtime)
+	{
+		const int count = runtime.InstanceCount();
+		std::vector<SkillLogic::ChannelStateView> views{};
+		views.reserve(static_cast<size_t>(count));
+		for (int i = 0; i < count; ++i)
+		{
+			const SkillRuntimeChannel& ch = runtime.Ch(i);
+			views.push_back({ ch.Cooldown, ch.ChargeCount, ch.RechargeTimer });
+		}
+		return views;
+	}
+
 	inline bool ChannelHasTimerWork(int cooldown, int chargeCount, int rechargeTimer,
 		const SkillTypeData* data)
 	{
-		if (cooldown > 0 || rechargeTimer > 0)
+		if (!data)
 		{
-			return true;
+			return cooldown > 0 || rechargeTimer > 0;
 		}
-		return data && data->MaxCharges > 0 && data->ChargeTime > 0
-			&& chargeCount < data->MaxCharges;
+		return SkillLogic::ChannelHasTimerWork(
+			MakeChannelRuleSpec(data), cooldown, chargeCount, rechargeTimer);
 	}
 
 	inline bool RuntimeHasTimerWork(const SkillRuntime& runtime, const SkillTypeData* data)
@@ -124,7 +151,8 @@ namespace SkillStatusDetail
 	// A channel can fire when it is off cooldown and (for charged skills) holds a charge.
 	inline bool ChannelReady(const SkillTypeData* data, const SkillRuntimeChannel& ch)
 	{
-		return ch.Cooldown <= 0 && !(data && data->MaxCharges > 0 && ch.ChargeCount <= 0);
+		return SkillLogic::IsChannelReady(
+			MakeChannelRuleSpec(data), ch.Cooldown, ch.ChargeCount);
 	}
 
 	static_assert(offsetof(BuildingTypeClass, MuzzleFlash) == 0x1588,

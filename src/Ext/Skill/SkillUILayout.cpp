@@ -561,53 +561,17 @@ bool SkillUIManager::RefreshPanel(SkillPanel& panel,
 		{
 			maxCap = std::max(maxCap, container->GetTechnoType()->Passengers);
 		}
-		if (maxCap <= 0)
-		{
-			maxCap = std::max(1, baseSet->Columns > 0 ? baseSet->Columns : count);
-		}
-
-		const int bw = ClampInt(baseSet->ButtonWidth, 16, 128);
-		const int bh = ClampInt(baseSet->ButtonHeight, 16, 128);
-		const int sp = ClampInt(baseSet->Spacing, 0, 32);
-		int refCols = 1;
-		int refRows = 1;
-		if (baseSet->Layout == CommandLayout::Vertical)
-		{
-			refCols = 1;
-			refRows = baseSet->Rows > 0 ? baseSet->Rows : maxCap;
-		}
-		else if (baseSet->Layout == CommandLayout::Horizontal)
-		{
-			refCols = baseSet->Columns > 0 ? baseSet->Columns : maxCap;
-			refRows = 1;
-		}
-		else
-		{
-			refCols = baseSet->Columns > 0 ? baseSet->Columns : maxCap;
-			refCols = std::max(1, std::min(refCols, 32));
-			refRows = baseSet->Rows > 0
-				? baseSet->Rows
-				: std::max(1, (maxCap + refCols - 1) / refCols);
-		}
-		refCols = std::max(1, std::min(refCols, 32));
-		refRows = std::max(1, refRows);
-
 		const SkillGroupData* grp = SkillGroupRegistry::Find(panel.Group);
 		const int maxColsCfg = baseSet->MaxColumns > 0
 			? baseSet->MaxColumns : (grp ? grp->MaxColumns : 0);
 		const int maxRowsCfg = baseSet->MaxRows > 0
 			? baseSet->MaxRows : (grp ? grp->MaxRows : 0);
-		if (maxColsCfg > 0)
-		{
-			refCols = std::min(refCols, maxColsCfg);
-		}
-		if (maxRowsCfg > 0)
-		{
-			refRows = std::min(refRows, maxRowsCfg);
-		}
 
-		anchorWidth = std::max(0, refCols * (bw + sp) - sp);
-		anchorHeight = std::max(0, refRows * (bh + sp) - sp);
+		SkillLogic::ComputeFixedCapacityAnchorSpan(
+			maxCap, count, static_cast<int>(baseSet->Layout),
+			baseSet->Columns, baseSet->Rows, maxColsCfg, maxRowsCfg,
+			baseSet->ButtonWidth, baseSet->ButtonHeight, baseSet->Spacing,
+			anchorWidth, anchorHeight);
 	}
 
 	int targetX = 0;

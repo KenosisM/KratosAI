@@ -150,51 +150,9 @@ namespace SkillUIDetail
 			return false;
 		}
 		const RectangleStruct& view = DSurface::ViewBounds.get();
-		const std::string anchor = uppercase(set->ScreenAnchor);
-		constexpr int TopAnchorOffsetY = 8;
-		x = view.X + set->X;
-		y = view.Y + set->Y;
-		if (anchor == "TOPLEFT")
-		{
-			y += TopAnchorOffsetY;
-			return true;
-		}
-		if (anchor == "TOPRIGHT")
-		{
-			x = view.X + view.Width + set->X - width;
-			y += TopAnchorOffsetY;
-			return true;
-		}
-		if (anchor == "BOTTOMLEFT")
-		{
-			y = view.Y + view.Height + set->Y - height;
-			return true;
-		}
-		if (anchor == "BOTTOMRIGHT")
-		{
-			x = view.X + view.Width + set->X - width;
-			y = view.Y + view.Height + set->Y - height;
-			return true;
-		}
-		if (anchor == "TOPCENTER")
-		{
-			x = view.X + (view.Width - width) / 2 + set->X;
-			y += TopAnchorOffsetY;
-			return true;
-		}
-		if (anchor == "BOTTOMCENTER")
-		{
-			x = view.X + (view.Width - width) / 2 + set->X;
-			y = view.Y + view.Height + set->Y - height;
-			return true;
-		}
-		if (anchor == "MIDDLELEFT" || anchor == "LEFTMIDDLE")
-		{
-			x = view.X + set->X;
-			y = view.Y + (view.Height - height) / 2 + set->Y;
-			return true;
-		}
-		return false;
+		return SkillLogic::ResolveScreenAnchorOrigin(
+			set->ScreenAnchor, view.X, view.Y, view.Width, view.Height,
+			set->X, set->Y, width, height, x, y);
 	}
 
 	using GScreenButtonFn = bool(__thiscall*)(GScreenClass*, GadgetClass*);

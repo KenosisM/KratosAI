@@ -520,6 +520,7 @@
     <ClInclude Include="src\Ext\Skill\OriginalSidebar.h" />
     <ClInclude Include="src\Ext\Skill\SkillApi.h" />
     <ClInclude Include="src\Ext\Skill\SkillCastEvent.h" />
+    <ClInclude Include="src\Ext\Skill\SkillLogicCore.h" />
     <ClInclude Include="src\Ext\Skill\SkillRuntime.h" />
     <ClInclude Include="src\Ext\Skill\SkillStatus.h" />
     <ClInclude Include="src\Ext\Skill\SkillStatusInternal.h" />
