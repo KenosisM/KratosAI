@@ -240,6 +240,10 @@
     <ClCompile Include="src\Ext\Skill\SkillStatusProduction.cpp" />
     <ClCompile Include="src\Ext\Skill\SkillTypeData.cpp" />
     <ClCompile Include="src\Ext\Skill\SkillUI.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillUIGadgets.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillUILayout.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillUIOverlay.cpp" />
+    <ClCompile Include="src\Ext\Skill\SkillUITargeting.cpp" />
     <ClCompile Include="src\Ext\Skill\SkillValidate.cpp" />
     <ClCompile Include="src\Hooks\SkillUIHook.cpp" />
   </ItemGroup>
@@ -521,6 +525,7 @@
     <ClInclude Include="src\Ext\Skill\SkillStatusInternal.h" />
     <ClInclude Include="src\Ext\Skill\SkillTypeData.h" />
     <ClInclude Include="src\Ext\Skill\SkillUI.h" />
+    <ClInclude Include="src\Ext\Skill\SkillUIInternal.h" />
     <ClInclude Include="src\Ext\Skill\SkillUiBus.h" />
     <ClInclude Include="src\Ext\Skill\SkillValidate.h" />
   </ItemGroup>

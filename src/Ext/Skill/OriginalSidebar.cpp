@@ -405,7 +405,7 @@ namespace OriginalSidebar
 		{
 			return false;
 		}
-		const GadgetFlag flags = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0
+		const GadgetFlag flags = SkillInputSnapshot::IsRightMouseDownNow()
 			? GadgetFlag::RightPress : GadgetFlag::LeftPress;
 		return HandleClickAt(point, flags);
 	}

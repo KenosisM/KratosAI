@@ -35,6 +35,39 @@ struct SkillClockState
 	bool Production = false;
 };
 
+struct SkillInputSnapshot
+{
+	bool MouseAllowed = false;
+	bool KeyboardAllowed = false;
+	bool InRenderTick = false;
+
+	bool LeftDown = false;
+	bool LeftPressed = false;
+	bool RightDown = false;
+	bool ShiftDown = false;
+	bool CtrlDown = false;
+	bool AltDown = false;
+	bool EscDown = false;
+	bool FocusDown = false;
+	bool FocusPressed = false;
+	bool TabDown[4]{};
+	bool TabPressed[4]{};
+	int LastActiveSidebarTab = -1;
+
+	uint8_t KeyDown[256]{};
+	uint8_t KeyFrameState[256]{}; // 0=unsampled, 1=up, 2=held, 3=rising-edge
+
+	void Reset();
+	void SampleFrame(int focusVk);
+	void EndFrame() { this->InRenderTick = false; }
+	bool ConsumeKeyPressed(int vk);
+	bool IsShiftHeld() const;
+
+	static bool IsKeyDownNow(int vk);
+	static bool IsRightMouseDownNow();
+	static bool IsForceFireKeyDownNow();
+};
+
 struct SkillAggregate
 {
 	bool Visible = false;
@@ -633,6 +666,7 @@ public:
 	bool DisplayPinned = false;
 	int FocusKey = 0xC0;
 	int LastSelectedCount = -1;
+	SkillInputSnapshot Input{};
 
 	bool Visible = false;
 	std::vector<UnitKey> SelectedUnits{};
