@@ -1,14 +1,11 @@
 #include "SkillValidate.h"
+#include "SkillValidateCore.h"
 
-#include <unordered_set>
-
+#include <BuildingTypeClass.h>
 #include <TechnoTypeClass.h>
 
 #include <Common/INI/INI.h>
-#include <Ext/Helper/Scripts.h>
-#include <Ext/Skill/CommandUI.h>
-#include <Ext/Skill/SkillTypeData.h>
-#include <Extension/TechnoTypeExt.h>
+#include <Ext/Helper/StringEx.h>
 #include <Utilities/Debug.h>
 #include <Utilities/GeneralUtils.h>
 
@@ -16,249 +13,279 @@ namespace SkillValidate
 {
 	namespace
 	{
-		bool HasRulesSection(const std::string& name)
+		using namespace SkillValidateCore;
+
+		std::string TrimmedSection(const std::string& raw)
 		{
-			return !name.empty() && INI::HasSection(INI::Rules, name.c_str());
+			std::string s = raw;
+			trim(s);
+			return s;
 		}
 
-		void ValidateSkillGraph(const std::string& skillName,
-			const char* referrerKind, const char* referrerId,
-			std::unordered_set<std::string>& visitedSkills, int& warnings)
+		// Read-only adapter directly over INIFileBuffer / INIBufferReader and engine
+		// TechnoType/BuildingType tables. Never allocates TechnoTypeExt::TypeData and
+		// never registers entries in CommandSetRegistry or SkillTypeRegistry (so
+		// CommandButtonData::RegistrationOrder and lazy loading remain untouched).
+		struct ReadOnlyIniRuleSource
 		{
-			if (skillName.empty())
+			bool HasSection(const std::string& rawName) const
 			{
-				return;
-			}
-			if (!HasRulesSection(skillName))
-			{
-				Debug::Log("[SkillValidate] %s [%s] references missing Skill section [%s]\n",
-					referrerKind, referrerId, skillName.c_str());
-				++warnings;
-				return;
+				const std::string section = TrimmedSection(rawName);
+				return !section.empty()
+					&& (INI::HasSection(INI::Rules, section.c_str())
+						|| INI::GetSection(INI::Rules, section.c_str()) != nullptr);
 			}
 
-			const std::string key = uppercase(skillName);
-			if (!visitedSkills.insert(key).second)
+			bool HasTechnoType(const std::string& rawId) const
 			{
-				return;
+				const std::string id = TrimmedSection(rawId);
+				return !id.empty() && TechnoTypeClass::Find(id.c_str()) != nullptr;
 			}
 
-			SkillTypeData* skill = SkillTypeRegistry::GetOrRegister(skillName);
-			if (!skill)
+			bool HasBuildingType(const std::string& rawId) const
 			{
-				Debug::Log("[SkillValidate] %s [%s] failed to load Skill section [%s]\n",
-					referrerKind, referrerId, skillName.c_str());
-				++warnings;
-				return;
+				const std::string id = TrimmedSection(rawId);
+				return !id.empty() && BuildingTypeClass::Find(id.c_str()) != nullptr;
 			}
 
-			if (!skill->NextSkill.empty())
+			bool ReadSkillView(const std::string& rawName, SkillSectionView& out) const
 			{
-				ValidateSkillGraph(skill->NextSkill, "Skill.Next", skill->ID.c_str(),
-					visitedSkills, warnings);
-			}
-
-			if (!skill->SpawnType.empty() && !TechnoTypeClass::Find(skill->SpawnType.c_str()))
-			{
-				Debug::Log("[SkillValidate] Skill [%s] Spawn.Type=[%s] TechnoType not found\n",
-					skill->ID.c_str(), skill->SpawnType.c_str());
-				++warnings;
-			}
-
-			const SkillStageData* stages[] = { &skill->Windup, &skill->Channel, &skill->Cast };
-			const char* stageNames[] = { "Windup", "Channel", "Cast" };
-			for (size_t i = 0; i < 3; ++i)
-			{
-				const SkillStageData& stage = *stages[i];
-				if (!stage.CommandLinkSkill.empty())
+				const std::string section = TrimmedSection(rawName);
+				INIBufferReader* reader = section.empty()
+					? nullptr : INI::GetSection(INI::Rules, section.c_str());
+				if (!reader)
 				{
-					ValidateSkillGraph(stage.CommandLinkSkill,
-						"CommandLink.Skill", skill->ID.c_str(), visitedSkills, warnings);
+					return false;
 				}
-				for (const SkillSpawnData& spawn : stage.Spawns)
+				std::string probe;
+				if (!reader->TryGet<std::string>("Skill.Name", probe)
+					&& !reader->TryGet<std::string>("Skill.Cast.AttachEffects", probe)
+					&& !reader->TryGet<std::string>("Skill.Cast.Weapon", probe)
+					&& !reader->TryGet<std::string>("Skill.Cast.Weapons", probe)
+					&& !reader->TryGet<std::string>("Skill.Type", probe))
 				{
-					if (!spawn.Type.empty() && !TechnoTypeClass::Find(spawn.Type.c_str()))
+					return false;
+				}
+
+				out = {};
+				out.ID = section;
+				out.NextSkill = TrimmedSection(reader->Get<std::string>("Skill.Next", ""));
+				out.LegacyCastSpawnType = TrimmedSection(reader->Get<std::string>("Skill.Cast.SpawnType", ""));
+				out.ProductionBuildingType = TrimmedSection(reader->Get<std::string>("Skill.Production.BuildingType", ""));
+				out.FactoryUnitType = TrimmedSection(reader->Get<std::string>("Skill.Factory.UnitType", ""));
+
+				auto readStage = [&](const char* stageName, StageSectionView& stageOut)
+				{
+					const std::string prefix = std::string("Skill.") + stageName + ".";
+					stageOut.CommandLinkSkill = TrimmedSection(
+						reader->Get<std::string>((prefix + "CommandLink.Skill").c_str(), ""));
+					stageOut.SpawnTypes = reader->GetList<std::string>(prefix + "SpawnTypes", {});
+				};
+				readStage("Windup", out.Windup);
+				readStage("Channel", out.Channel);
+				readStage("Cast", out.Cast);
+				return true;
+			}
+
+			bool ReadCommandSetView(const std::string& rawName, CommandSetSectionView& out) const
+			{
+				const std::string section = TrimmedSection(rawName);
+				INIBufferReader* reader = section.empty()
+					? nullptr : INI::GetSection(INI::Rules, section.c_str());
+				INILinkedBuffer* linked = reader ? reader->GetLinkedBuffer() : nullptr;
+				if (!linked)
+				{
+					return false;
+				}
+				std::string probe;
+				if (!linked->GetUnparsed("UI.Buttons", probe)
+					&& !linked->GetUnparsed("UI.Slot1", probe)
+					&& !linked->GetUnparsed("UI.Layout", probe)
+					&& !linked->GetUnparsed("UI.Collect", probe)
+					&& !linked->GetUnparsed("UI.CollectTags", probe)
+					&& !linked->GetUnparsed("UI.ShowPassenger", probe)
+					&& !linked->GetUnparsed("UI.ShowPassengers", probe)
+					&& !linked->GetUnparsed("UI.OverrideOriginal", probe)
+					&& !linked->GetUnparsed("UI.RevealToAll", probe))
+				{
+					return false;
+				}
+
+				out = {};
+				out.ID = section;
+				out.Buttons = reader->GetList<std::string>("UI.Buttons", {});
+				for (int slot = 1; slot <= 32; ++slot)
+				{
+					const std::string key = "UI.Slot" + std::to_string(slot);
+					std::string slotList = reader->Get<std::string>(key.c_str(), "");
+					if (!slotList.empty())
 					{
-						Debug::Log("[SkillValidate] Skill [%s] %s.Spawn.Type=[%s] TechnoType not found\n",
-							skill->ID.c_str(), stageNames[i], spawn.Type.c_str());
-						++warnings;
+						std::vector<std::string> ids{};
+						split(slotList, ",", &ids);
+						for (std::string& id : ids)
+						{
+							trim(id);
+							if (!id.empty())
+							{
+								out.SlotButtons.push_back(std::move(id));
+							}
+						}
 					}
 				}
-			}
-		}
-
-		void ValidateCommandSetGraph(const std::string& setName,
-			const char* referrerKind, const char* referrerId,
-			std::unordered_set<std::string>& visitedSets,
-			std::unordered_set<std::string>& visitedButtons,
-			std::unordered_set<std::string>& visitedSkills,
-			int& warnings);
-
-		void ValidateCommandButton(const std::string& btnName,
-			const char* ownerSetId,
-			std::unordered_set<std::string>& visitedSets,
-			std::unordered_set<std::string>& visitedButtons,
-			std::unordered_set<std::string>& visitedSkills,
-			int& warnings)
-		{
-			if (btnName.empty())
-			{
-				return;
-			}
-			if (!HasRulesSection(btnName))
-			{
-				Debug::Log("[SkillValidate] CommandSet [%s] references missing CommandButton section [%s]\n",
-					ownerSetId, btnName.c_str());
-				++warnings;
-				return;
+				return true;
 			}
 
-			const std::string key = uppercase(btnName);
-			if (!visitedButtons.insert(key).second)
+			bool ReadCommandButtonView(const std::string& rawName, CommandButtonSectionView& out) const
 			{
-				return;
-			}
-
-			CommandButtonData* btn = CommandSetRegistry::GetButton(btnName);
-			if (!btn)
-			{
-				Debug::Log("[SkillValidate] CommandSet [%s] failed to load CommandButton [%s]\n",
-					ownerSetId, btnName.c_str());
-				++warnings;
-				return;
-			}
-
-			if (btn->Action == CommandAction::CastSkill)
-			{
-				if (btn->Skill.empty())
+				const std::string section = TrimmedSection(rawName);
+				INIBufferReader* reader = section.empty()
+					? nullptr : INI::GetSection(INI::Rules, section.c_str());
+				if (!reader)
 				{
-					Debug::Log("[SkillValidate] CommandButton [%s] Action=CastSkill has empty Skill=\n",
-						btn->ID.c_str());
-					++warnings;
+					return false;
+				}
+				std::string probe;
+				if (!reader->TryGet<std::string>("UI.Action", probe)
+					&& !reader->TryGet<std::string>("UI.Skill", probe)
+					&& !reader->TryGet<std::string>("UI.Icon", probe)
+					&& !reader->TryGet<std::string>("UI.IconPCX", probe)
+					&& !reader->TryGet<std::string>("UI.UIName", probe)
+					&& !reader->TryGet<std::string>("UI.Text", probe)
+					&& !reader->TryGet<std::string>("UI.Info", probe)
+					&& !reader->TryGet<std::string>("UI.Info.Counter.Watch", probe)
+					&& !reader->TryGet<std::string>("UI.Info.Stack.Watch", probe)
+					&& !reader->TryGet<std::string>("UI.Info.Duration.Watch", probe)
+					&& !reader->TryGet<std::string>("UI.Info.InitDelay.Watch", probe))
+				{
+					return false;
+				}
+
+				out = {};
+				out.ID = section;
+				const std::string action = uppercase(reader->Get<std::string>("UI.Action", "CastSkill"));
+				if (action == "CASTSKILL" || action == "CAST" || action.empty())
+				{
+					out.Action = ButtonActionKind::CastSkill;
+				}
+				else if (action == "OPENSET" || action == "OPEN")
+				{
+					out.Action = ButtonActionKind::OpenSet;
 				}
 				else
 				{
-					ValidateSkillGraph(btn->Skill, "CommandButton", btn->ID.c_str(),
-						visitedSkills, warnings);
+					out.Action = ButtonActionKind::Other;
 				}
+				out.Skill = TrimmedSection(reader->Get<std::string>("UI.Skill", ""));
+				out.CommandSet = TrimmedSection(reader->Get<std::string>("UI.CommandSet", ""));
+				return true;
 			}
-			else if (btn->Action == CommandAction::OpenSet)
-			{
-				if (btn->CommandSet.empty())
-				{
-					Debug::Log("[SkillValidate] CommandButton [%s] Action=OpenSet has empty CommandSet=\n",
-						btn->ID.c_str());
-					++warnings;
-				}
-				else
-				{
-					ValidateCommandSetGraph(btn->CommandSet, "CommandButton", btn->ID.c_str(),
-						visitedSets, visitedButtons, visitedSkills, warnings);
-				}
-			}
-		}
 
-		void ValidateCommandSetGraph(const std::string& setName,
-			const char* referrerKind, const char* referrerId,
-			std::unordered_set<std::string>& visitedSets,
-			std::unordered_set<std::string>& visitedButtons,
-			std::unordered_set<std::string>& visitedSkills,
-			int& warnings)
-		{
-			if (setName.empty())
+			template <typename Fn>
+			void ForEachTechnoSection(Fn&& fn) const
 			{
-				return;
+				if (!TechnoTypeClass::Array)
+				{
+					return;
+				}
+				for (int i = 0; i < TechnoTypeClass::Array->Count; ++i)
+				{
+					const TechnoTypeClass* type = TechnoTypeClass::Array->Items[i];
+					if (!type || !type->ID[0])
+					{
+						continue;
+					}
+					INIBufferReader* reader = INI::GetSection(INI::Rules, type->ID);
+					INILinkedBuffer* linked = reader ? reader->GetLinkedBuffer() : nullptr;
+					if (!linked)
+					{
+						continue;
+					}
+					std::string probe;
+					const bool hasAnySkillKey =
+						linked->GetUnparsed("Skills", probe)
+						|| linked->GetUnparsed("Occupy.Skills", probe)
+						|| linked->GetUnparsed("Occupy.EliteSkills", probe)
+						|| linked->GetUnparsed("Passenger.Skills", probe)
+						|| linked->GetUnparsed("Passenger.EliteSkills", probe)
+						|| linked->GetUnparsed("UI.CommandSets", probe);
+					if (!hasAnySkillKey)
+					{
+						continue;
+					}
+
+					TechnoRefsView refs{};
+					refs.ID = type->ID;
+					refs.Skills = reader->GetList<std::string>("Skills", {});
+					refs.OccupySkills = reader->GetList<std::string>("Occupy.Skills", {});
+					refs.OccupyEliteSkills = reader->GetList<std::string>("Occupy.EliteSkills", {});
+					refs.PassengerSkills = reader->GetList<std::string>("Passenger.Skills", {});
+					refs.PassengerEliteSkills = reader->GetList<std::string>("Passenger.EliteSkills", {});
+					refs.CommandSets = reader->GetList<std::string>("UI.CommandSets", {});
+					fn(refs);
+				}
 			}
-			if (!HasRulesSection(setName))
+		};
+
+		void LogIssue(const ValidationIssue& issue)
+		{
+			switch (issue.Kind)
 			{
+			case IssueKind::MissingSkillSection:
+				Debug::Log("[SkillValidate] %s [%s] references missing Skill section [%s]\n",
+					issue.ReferrerKind.c_str(), issue.ReferrerId.c_str(), issue.Target.c_str());
+				break;
+			case IssueKind::InvalidSkillSection:
+				Debug::Log("[SkillValidate] %s [%s] references non-Skill section [%s]\n",
+					issue.ReferrerKind.c_str(), issue.ReferrerId.c_str(), issue.Target.c_str());
+				break;
+			case IssueKind::MissingCommandSetSection:
 				Debug::Log("[SkillValidate] %s [%s] references missing CommandSet section [%s]\n",
-					referrerKind, referrerId, setName.c_str());
-				++warnings;
-				return;
-			}
-
-			const std::string key = uppercase(setName);
-			if (!visitedSets.insert(key).second)
-			{
-				return;
-			}
-
-			CommandSetData* set = CommandSetRegistry::GetOrRegister(setName);
-			if (!set)
-			{
-				Debug::Log("[SkillValidate] %s [%s] failed to load CommandSet [%s]\n",
-					referrerKind, referrerId, setName.c_str());
-				++warnings;
-				return;
-			}
-
-			for (const std::string& btnName : set->Buttons)
-			{
-				ValidateCommandButton(btnName, set->ID.c_str(),
-					visitedSets, visitedButtons, visitedSkills, warnings);
-			}
-			for (const auto& [slot, choices] : set->SlotButtons)
-			{
-				(void)slot;
-				for (const std::string& btnName : choices)
-				{
-					ValidateCommandButton(btnName, set->ID.c_str(),
-						visitedSets, visitedButtons, visitedSkills, warnings);
-				}
+					issue.ReferrerKind.c_str(), issue.ReferrerId.c_str(), issue.Target.c_str());
+				break;
+			case IssueKind::InvalidCommandSetSection:
+				Debug::Log("[SkillValidate] %s [%s] references non-CommandSet section [%s]\n",
+					issue.ReferrerKind.c_str(), issue.ReferrerId.c_str(), issue.Target.c_str());
+				break;
+			case IssueKind::MissingCommandButtonSection:
+				Debug::Log("[SkillValidate] %s [%s] references missing CommandButton section [%s]\n",
+					issue.ReferrerKind.c_str(), issue.ReferrerId.c_str(), issue.Target.c_str());
+				break;
+			case IssueKind::InvalidCommandButtonSection:
+				Debug::Log("[SkillValidate] %s [%s] references non-CommandButton section [%s]\n",
+					issue.ReferrerKind.c_str(), issue.ReferrerId.c_str(), issue.Target.c_str());
+				break;
+			case IssueKind::EmptyButtonSkill:
+				Debug::Log("[SkillValidate] CommandButton [%s] Action=CastSkill has empty UI.Skill=\n",
+					issue.ReferrerId.c_str());
+				break;
+			case IssueKind::EmptyButtonCommandSet:
+				Debug::Log("[SkillValidate] CommandButton [%s] Action=OpenSet has empty UI.CommandSet=\n",
+					issue.ReferrerId.c_str());
+				break;
+			case IssueKind::MissingSpawnTechnoType:
+				Debug::Log("[SkillValidate] Skill [%s] %s=[%s] TechnoType not found\n",
+					issue.ReferrerId.c_str(), issue.ReferrerKind.c_str(), issue.Target.c_str());
+				break;
+			case IssueKind::MissingProductionBuildingType:
+				Debug::Log("[SkillValidate] Skill [%s] Production.BuildingType=[%s] BuildingType not found\n",
+					issue.ReferrerId.c_str(), issue.Target.c_str());
+				break;
+			case IssueKind::MissingFactoryUnitType:
+				Debug::Log("[SkillValidate] Skill [%s] Factory.UnitType=[%s] TechnoType not found\n",
+					issue.ReferrerId.c_str(), issue.Target.c_str());
+				break;
 			}
 		}
 	}
 
 	int ValidateLoadedRules(const std::vector<std::string>& defaultPassengerSets)
 	{
-		int warnings = 0;
-		std::unordered_set<std::string> visitedSets{};
-		std::unordered_set<std::string> visitedButtons{};
-		std::unordered_set<std::string> visitedSkills{};
-
-		for (const std::string& setName : defaultPassengerSets)
-		{
-			ValidateCommandSetGraph(setName, "SkillUI", "DefaultPassengerSets",
-				visitedSets, visitedButtons, visitedSkills, warnings);
-		}
-
-		if (TechnoTypeClass::Array)
-		{
-			for (int i = 0; i < TechnoTypeClass::Array->Count; ++i)
+		const ReadOnlyIniRuleSource source{};
+		const int warnings = ValidateRuleGraph(source, defaultPassengerSets,
+			[](const ValidationIssue& issue)
 			{
-				TechnoTypeClass* type = TechnoTypeClass::Array->Items[i];
-				if (!type)
-				{
-					continue;
-				}
-				TechnoTypeExt::TypeData* td =
-					GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(type);
-				if (!td)
-				{
-					continue;
-				}
-
-				auto checkSkills = [&](const std::vector<std::string>& list, const char* tag)
-				{
-					for (const std::string& s : list)
-					{
-						ValidateSkillGraph(s, tag, type->ID, visitedSkills, warnings);
-					}
-				};
-				checkSkills(td->Skills, "TechnoType.Skills");
-				checkSkills(td->OccupySkills, "TechnoType.Occupy.Skills");
-				checkSkills(td->OccupyEliteSkills, "TechnoType.Occupy.EliteSkills");
-				checkSkills(td->PassengerSkills, "TechnoType.Passenger.Skills");
-				checkSkills(td->PassengerEliteSkills, "TechnoType.Passenger.EliteSkills");
-
-				for (const std::string& setName : td->CommandSets)
-				{
-					ValidateCommandSetGraph(setName, "TechnoType.UI.CommandSets", type->ID,
-						visitedSets, visitedButtons, visitedSkills, warnings);
-				}
-			}
-		}
-
+				LogIssue(issue);
+			});
 		if (warnings > 0)
 		{
 			Debug::Log("[SkillValidate] completed with %d configuration warning(s)\n", warnings);

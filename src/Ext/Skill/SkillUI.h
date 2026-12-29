@@ -18,6 +18,7 @@
 
 #include <Common/EventSystems/EventSystem.h>
 #include <Ext/Skill/CommandUI.h>
+#include <Ext/Skill/SkillLogicCore.h>
 #include <Ext/Skill/SkillTypeData.h>
 #include <Ext/Skill/SkillUiBus.h>
 
@@ -35,31 +36,10 @@ struct SkillClockState
 	bool Production = false;
 };
 
-struct SkillInputSnapshot
+struct SkillInputSnapshot : SkillLogic::InputSnapshotCore
 {
-	bool MouseAllowed = false;
-	bool KeyboardAllowed = false;
-	bool InRenderTick = false;
-
-	bool LeftDown = false;
-	bool LeftPressed = false;
-	bool RightDown = false;
-	bool ShiftDown = false;
-	bool CtrlDown = false;
-	bool AltDown = false;
-	bool EscDown = false;
-	bool FocusDown = false;
-	bool FocusPressed = false;
-	bool TabDown[4]{};
-	bool TabPressed[4]{};
-	int LastActiveSidebarTab = -1;
-
-	uint8_t KeyDown[256]{};
-	uint8_t KeyFrameState[256]{}; // 0=unsampled, 1=up, 2=held, 3=rising-edge
-
 	void Reset();
 	void SampleFrame(int focusVk);
-	void EndFrame() { this->InRenderTick = false; }
 	bool ConsumeKeyPressed(int vk);
 	bool IsShiftHeld() const;
 

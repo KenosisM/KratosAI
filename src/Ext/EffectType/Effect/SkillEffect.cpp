@@ -17,6 +17,10 @@ namespace
 		{
 			return nullptr;
 		}
+		if (SkillStatus* cached = SkillStatus::From(techno))
+		{
+			return cached;
+		}
 		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(techno);
 		return ext ? ext->GetScript<SkillStatus>() : nullptr;
 	}

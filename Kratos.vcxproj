@@ -529,6 +529,7 @@
     <ClInclude Include="src\Ext\Skill\SkillUIInternal.h" />
     <ClInclude Include="src\Ext\Skill\SkillUiBus.h" />
     <ClInclude Include="src\Ext\Skill\SkillValidate.h" />
+    <ClInclude Include="src\Ext\Skill\SkillValidateCore.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="src\version.rc" />

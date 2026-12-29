@@ -192,61 +192,81 @@ namespace SkillLogic
 		return instances > 1 ? instances : 0;
 	}
 
+	template <typename Accessor>
 	inline int ComputeEffectiveChargeCount(
-		const ChannelRuleSpec& spec, std::span<const ChannelStateView> channels) noexcept
+		const ChannelRuleSpec& spec, int channelCount, Accessor&& getChannel) noexcept
 	{
-		if (channels.empty())
+		if (channelCount <= 0)
 		{
 			return 0;
 		}
 		if (spec.MaxCharges > 0)
 		{
 			int total = 0;
-			for (const ChannelStateView& ch : channels)
+			for (int i = 0; i < channelCount; ++i)
 			{
-				total += std::max(0, ch.ChargeCount);
+				total += std::max(0, getChannel(i).ChargeCount);
 			}
 			return total;
 		}
-		if (channels.size() > 1 && !spec.IsProduction)
+		if (channelCount > 1 && !spec.IsProduction)
 		{
 			int ready = 0;
-			for (const ChannelStateView& ch : channels)
+			for (int i = 0; i < channelCount; ++i)
 			{
-				if (ch.Cooldown <= 0)
+				if (getChannel(i).Cooldown <= 0)
 				{
 					++ready;
 				}
 			}
 			return ready;
 		}
-		return channels.front().ChargeCount;
+		return getChannel(0).ChargeCount;
 	}
 
-	inline int FindFirstReadyChannel(
+	inline int ComputeEffectiveChargeCount(
 		const ChannelRuleSpec& spec, std::span<const ChannelStateView> channels) noexcept
 	{
-		for (size_t i = 0; i < channels.size(); ++i)
+		return ComputeEffectiveChargeCount(
+			spec, static_cast<int>(channels.size()),
+			[&](int i) noexcept -> const ChannelStateView& { return channels[static_cast<size_t>(i)]; });
+	}
+
+	template <typename Accessor>
+	inline int FindFirstReadyChannel(
+		const ChannelRuleSpec& spec, int channelCount, Accessor&& getChannel) noexcept
+	{
+		for (int i = 0; i < channelCount; ++i)
 		{
-			if (IsChannelReady(spec, channels[i].Cooldown, channels[i].ChargeCount))
+			const ChannelStateView ch = getChannel(i);
+			if (IsChannelReady(spec, ch.Cooldown, ch.ChargeCount))
 			{
-				return static_cast<int>(i);
+				return i;
 			}
 		}
 		return -1;
 	}
 
-	inline ClockSummary ComputeEffectiveClockState(
+	inline int FindFirstReadyChannel(
 		const ChannelRuleSpec& spec, std::span<const ChannelStateView> channels) noexcept
 	{
+		return FindFirstReadyChannel(
+			spec, static_cast<int>(channels.size()),
+			[&](int i) noexcept -> const ChannelStateView& { return channels[static_cast<size_t>(i)]; });
+	}
+
+	template <typename Accessor>
+	inline ClockSummary ComputeEffectiveClockState(
+		const ChannelRuleSpec& spec, int channelCount, Accessor&& getChannel) noexcept
+	{
 		ClockSummary summary{};
-		if (channels.empty())
+		if (channelCount <= 0)
 		{
 			return summary;
 		}
 		if (spec.IsProduction)
 		{
-			summary.BlockingCooldown = channels.front().Cooldown;
+			summary.BlockingCooldown = getChannel(0).Cooldown;
 			return summary;
 		}
 
@@ -254,8 +274,9 @@ namespace SkillLogic
 		{
 			summary.RechargeDuration = std::max(1, spec.ChargeTime);
 			int soonestRecharge = 0;
-			for (const ChannelStateView& ch : channels)
+			for (int i = 0; i < channelCount; ++i)
 			{
+				const ChannelStateView ch = getChannel(i);
 				if (ch.ChargeCount < spec.MaxCharges && ch.RechargeTimer > 0)
 				{
 					soonestRecharge = (soonestRecharge <= 0)
@@ -265,11 +286,12 @@ namespace SkillLogic
 			}
 			summary.RechargeRemain = soonestRecharge;
 
-			if (FindFirstReadyChannel(spec, channels) < 0)
+			if (FindFirstReadyChannel(spec, channelCount, getChannel) < 0)
 			{
 				int minBlock = 0;
-				for (const ChannelStateView& ch : channels)
+				for (int i = 0; i < channelCount; ++i)
 				{
+					const ChannelStateView ch = getChannel(i);
 					if (ch.ChargeCount > 0 && ch.Cooldown > 0)
 					{
 						minBlock = (minBlock <= 0)
@@ -282,17 +304,18 @@ namespace SkillLogic
 			return summary;
 		}
 
-		if (channels.size() > 1)
+		if (channelCount > 1)
 		{
 			summary.RechargeDuration = std::max(1, spec.Cooldown);
 			int soonestCooldown = 0;
-			for (const ChannelStateView& ch : channels)
+			for (int i = 0; i < channelCount; ++i)
 			{
-				if (ch.Cooldown > 0)
+				const int cd = getChannel(i).Cooldown;
+				if (cd > 0)
 				{
 					soonestCooldown = (soonestCooldown <= 0)
-						? ch.Cooldown
-						: std::min(soonestCooldown, ch.Cooldown);
+						? cd
+						: std::min(soonestCooldown, cd);
 				}
 			}
 			summary.RechargeRemain = soonestCooldown;
@@ -300,9 +323,233 @@ namespace SkillLogic
 			return summary;
 		}
 
-		summary.BlockingCooldown = channels.front().Cooldown;
+		summary.BlockingCooldown = getChannel(0).Cooldown;
 		return summary;
 	}
+
+	inline ClockSummary ComputeEffectiveClockState(
+		const ChannelRuleSpec& spec, std::span<const ChannelStateView> channels) noexcept
+	{
+		return ComputeEffectiveClockState(
+			spec, static_cast<int>(channels.size()),
+			[&](int i) noexcept -> const ChannelStateView& { return channels[static_cast<size_t>(i)]; });
+	}
+
+	// --- PendingCastPhase pure transition rules ---
+
+	enum class AimingStepAction : uint8_t
+	{
+		Retreat = 0,
+		RepositionToRange,
+		KeepAiming,
+		ReadyToExecute
+	};
+
+	enum class RetreatingStepAction : uint8_t
+	{
+		ContinueRetreat = 0,
+		WaitFinishMove,
+		TransitionToRangeMove
+	};
+
+	inline constexpr bool IsChannelingPhase(
+		PendingCastPhase phase, uint64_t pendingSkillId, uint64_t querySkillId) noexcept
+	{
+		return phase == PendingCastPhase::Channel
+			&& (querySkillId == 0 || pendingSkillId == querySkillId);
+	}
+
+	inline constexpr PendingCastPhase SelectOutOfRangeApproachPhase(
+		bool isTooClose, bool approachTargetFlag, uint8_t targetKind) noexcept
+	{
+		if (isTooClose)
+		{
+			return PendingCastPhase::Retreating;
+		}
+		if (approachTargetFlag && targetKind == 2)
+		{
+			return PendingCastPhase::EngineApproach;
+		}
+		return PendingCastPhase::RangeApproach;
+	}
+
+	inline constexpr AimingStepAction EvaluateAimingPhaseStep(
+		bool isTooClose, bool isInRange, bool isAimingReady) noexcept
+	{
+		if (isTooClose)
+		{
+			return AimingStepAction::Retreat;
+		}
+		if (!isInRange)
+		{
+			return AimingStepAction::RepositionToRange;
+		}
+		return isAimingReady
+			? AimingStepAction::ReadyToExecute
+			: AimingStepAction::KeepAiming;
+	}
+
+	inline constexpr RetreatingStepAction EvaluateRetreatingPhaseStep(
+		bool isTooClose, bool isStillMoving) noexcept
+	{
+		if (isTooClose)
+		{
+			return RetreatingStepAction::ContinueRetreat;
+		}
+		return isStillMoving
+			? RetreatingStepAction::WaitFinishMove
+			: RetreatingStepAction::TransitionToRangeMove;
+	}
+
+	// --- Per-frame input snapshot state machine (engine/Win32-independent) ---
+
+	struct InputSnapshotCore
+	{
+		static constexpr int VkLButton = 0x01;
+		static constexpr int VkRButton = 0x02;
+		static constexpr int VkShift = 0x10;
+		static constexpr int VkControl = 0x11;
+		static constexpr int VkMenu = 0x12;
+		static constexpr int VkEscape = 0x1B;
+
+		bool MouseAllowed = false;
+		bool KeyboardAllowed = false;
+		bool PrevMouseAllowed = false;
+		bool PrevKeyboardAllowed = false;
+		bool JustEnabledKeyboard = false;
+		bool InRenderTick = false;
+
+		bool LeftDown = false;
+		bool LeftPressed = false;
+		bool RightDown = false;
+		bool ShiftDown = false;
+		bool CtrlDown = false;
+		bool AltDown = false;
+		bool EscDown = false;
+		bool FocusDown = false;
+		bool FocusPressed = false;
+		bool TabDown[4]{};
+		bool TabPressed[4]{};
+		int LastActiveSidebarTab = -1;
+
+		uint8_t KeyDown[256]{};
+		uint8_t KeyObserved[256]{};
+		uint8_t KeyFrameState[256]{}; // 0=unsampled, 1=up, 2=held, 3=rising-edge
+
+		void ResetAll() noexcept
+		{
+			*this = InputSnapshotCore{};
+		}
+
+		// Called across scenario clear / savegame load: clears transient per-frame
+		// edges without losing held-key history or LastActiveSidebarTab, and forces
+		// the next active frame to sync hardware state without emitting fake edges.
+		void OnScenarioClear() noexcept
+		{
+			this->MouseAllowed = false;
+			this->KeyboardAllowed = false;
+			this->PrevMouseAllowed = false;
+			this->PrevKeyboardAllowed = false;
+			this->JustEnabledKeyboard = false;
+			this->InRenderTick = false;
+			this->LeftPressed = false;
+			this->EscDown = false;
+			this->FocusPressed = false;
+			for (int i = 0; i < 4; ++i)
+			{
+				this->TabPressed[i] = false;
+			}
+			std::fill(std::begin(this->KeyFrameState), std::end(this->KeyFrameState), uint8_t(0));
+		}
+
+		void EndFrame() noexcept
+		{
+			this->InRenderTick = false;
+		}
+
+		template <typename KeyQueryFn>
+		void SampleFrame(int focusVk, bool mouseAllowed, bool keyboardAllowed, KeyQueryFn&& isKeyDown)
+		{
+			static constexpr int kTabKeys[4] = { 'Q', 'W', 'E', 'R' };
+
+			const bool mouseJustEnabled = mouseAllowed && !this->PrevMouseAllowed;
+			const bool keyboardJustEnabled = keyboardAllowed && !this->PrevKeyboardAllowed;
+
+			this->InRenderTick = true;
+			this->MouseAllowed = mouseAllowed;
+			this->KeyboardAllowed = keyboardAllowed;
+			this->PrevMouseAllowed = mouseAllowed;
+			this->PrevKeyboardAllowed = keyboardAllowed;
+			this->JustEnabledKeyboard = keyboardJustEnabled;
+
+			const bool nowLeft = isKeyDown(VkLButton);
+			this->LeftPressed = mouseAllowed && !mouseJustEnabled && nowLeft && !this->LeftDown;
+			this->LeftDown = nowLeft;
+
+			this->RightDown = isKeyDown(VkRButton);
+			this->ShiftDown = isKeyDown(VkShift);
+			this->CtrlDown = isKeyDown(VkControl);
+			this->AltDown = isKeyDown(VkMenu);
+			this->EscDown = keyboardAllowed && isKeyDown(VkEscape);
+
+			const bool nowFocus = (focusVk > 0 && focusVk < 256) ? isKeyDown(focusVk) : false;
+			this->FocusPressed = keyboardAllowed && !keyboardJustEnabled && nowFocus && !this->FocusDown;
+			this->FocusDown = nowFocus;
+
+			for (int tab = 0; tab < 4; ++tab)
+			{
+				const bool nowTab = isKeyDown(kTabKeys[tab]);
+				this->TabPressed[tab] = keyboardAllowed && !keyboardJustEnabled
+					&& nowTab && !this->TabDown[tab];
+				this->TabDown[tab] = nowTab;
+			}
+
+			std::fill(std::begin(this->KeyFrameState), std::end(this->KeyFrameState), uint8_t(0));
+			for (int vk = 1; vk < 256; ++vk)
+			{
+				if (this->KeyObserved[vk] != 0 || this->KeyDown[vk] != 0)
+				{
+					const bool down = isKeyDown(vk);
+					const bool prev = (this->KeyDown[vk] != 0) || (keyboardJustEnabled && down);
+					this->KeyDown[vk] = down ? 1 : 0;
+					if (keyboardAllowed)
+					{
+						this->KeyFrameState[vk] = (down && !prev) ? 3 : (down ? 2 : 1);
+					}
+				}
+			}
+		}
+
+		template <typename KeyQueryFn>
+		bool ConsumeKeyPressed(int vk, KeyQueryFn&& isKeyDown)
+		{
+			if (vk <= 0 || vk >= 256)
+			{
+				return false;
+			}
+			this->KeyObserved[vk] = 1;
+			if (!this->KeyboardAllowed)
+			{
+				this->KeyDown[vk] = isKeyDown(vk) ? 1 : 0;
+				return false;
+			}
+			if (this->KeyFrameState[vk] == 0)
+			{
+				const bool down = isKeyDown(vk);
+				const bool prev = (this->KeyDown[vk] != 0) || (this->JustEnabledKeyboard && down);
+				this->KeyDown[vk] = down ? 1 : 0;
+				this->KeyFrameState[vk] = (down && !prev) ? 3 : (down ? 2 : 1);
+			}
+			if (this->KeyFrameState[vk] == 3)
+			{
+				this->KeyFrameState[vk] = 2;
+				return true;
+			}
+			return false;
+		}
+	};
+
+	// --- Screen anchor & fixed-capacity grid geometry ---
 
 	inline bool EqualsIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept
 	{

@@ -492,8 +492,9 @@ int SkillStatus::GetEffectiveChargeCount(const SkillTypeData* data,
 	{
 		return 0;
 	}
-	const auto views = BuildChannelViews(runtime);
-	return SkillLogic::ComputeEffectiveChargeCount(MakeChannelRuleSpec(data), views);
+	return SkillLogic::ComputeEffectiveChargeCount(
+		MakeChannelRuleSpec(data), runtime.InstanceCount(),
+		[&](int i) noexcept { return ReadChannelStateView(runtime, i); });
 }
 
 void SkillStatus::GetEffectiveClockState(const SkillTypeData* data,
@@ -507,9 +508,10 @@ void SkillStatus::GetEffectiveClockState(const SkillTypeData* data,
 		outRechargeDuration = 0;
 		return;
 	}
-	const auto views = BuildChannelViews(runtime);
 	const SkillLogic::ClockSummary summary =
-		SkillLogic::ComputeEffectiveClockState(MakeChannelRuleSpec(data), views);
+		SkillLogic::ComputeEffectiveClockState(
+			MakeChannelRuleSpec(data), runtime.InstanceCount(),
+			[&](int i) noexcept { return ReadChannelStateView(runtime, i); });
 	outBlockingCooldown = summary.BlockingCooldown;
 	outRechargeRemain = summary.RechargeRemain;
 	outRechargeDuration = summary.RechargeDuration;
@@ -522,8 +524,9 @@ int SkillStatus::FindReadyChannelIndex(const SkillTypeData* data,
 	{
 		return -1;
 	}
-	const auto views = BuildChannelViews(runtime);
-	return SkillLogic::FindFirstReadyChannel(MakeChannelRuleSpec(data), views);
+	return SkillLogic::FindFirstReadyChannel(
+		MakeChannelRuleSpec(data), runtime.InstanceCount(),
+		[&](int i) noexcept { return ReadChannelStateView(runtime, i); });
 }
 
 int SkillStatus::ReservedCharges(uint64_t skillId) const
@@ -1329,9 +1332,7 @@ void SkillStatus::OnMoneyChanged(HouseClass* house, int oldValue, int newValue)
 		{
 			continue;
 		}
-		TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-		SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-		if (status)
+		if (SkillStatus* status = SkillStatus::From(unit))
 		{
 			status->CheckCostReports(newValue);
 		}

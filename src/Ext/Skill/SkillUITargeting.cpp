@@ -609,8 +609,7 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 			{
 				continue;
 			}
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillStatus* status = SkillStatus::From(unit);
 			if (status && status->HasSkill(button->Button->SkillId))
 			{
 				statuses.push_back(status);
@@ -1641,8 +1640,7 @@ void SkillUIManager::ProcessTargetingInput()
 				: static_cast<AbstractClass*>(pCell));
 		for (TechnoClass* unit : casters)
 		{
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
+			SkillStatus* status = SkillStatus::From(unit);
 			const bool eligible = queueable && data
 				? (status && status->CanEnqueueCast(data))
 				: IsEligibleCaster(status, this->TargetingSkill);

@@ -1287,17 +1287,16 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 		this->Pending.AutoCast = autoCast;
 		this->Pending.Ctx = { this->Ctx.Channel, this->Ctx.Slot, this->IsManualForceFireActive() };
 
-		// MinRange takes priority over any approach mode: back off first.
-		if (this->IsTooCloseForSkill(data, cell, data->MinRange))
+		this->Pending.Phase = SkillLogic::SelectOutOfRangeApproachPhase(
+			this->IsTooCloseForSkill(data, cell, data->MinRange),
+			data->ApproachTarget, targetKind);
+		if (this->Pending.Phase == PendingCastPhase::Retreating)
 		{
-			this->Pending.Phase = PendingCastPhase::Retreating;
 			this->MoveAwayFromTarget(cell, data->MinRange + 1);
 			return;
 		}
-
-		if (data->ApproachTarget && targetKind == 2)
+		if (this->Pending.Phase == PendingCastPhase::EngineApproach)
 		{
-			this->Pending.Phase = PendingCastPhase::EngineApproach;
 			AbstractClass* approachTarget = target.As_Object();
 			if (!approachTarget || !this->StartEngineApproach(approachTarget))
 			{
@@ -1306,7 +1305,6 @@ void SkillStatus::RequestCast(uint64_t skillId, uint8_t targetKind, CellStruct c
 			return;
 		}
 
-		this->Pending.Phase = PendingCastPhase::RangeApproach;
 		AbstractClass* moveDest = nullptr;
 		if (targetKind == 2)
 		{
@@ -1714,8 +1712,8 @@ void SkillStatus::CancelPendingCast(bool report, bool keepReadyContext)
 
 bool SkillStatus::IsChanneling(uint64_t skillId) const
 {
-	return this->Pending.Phase == PendingCastPhase::Channel
-		&& (skillId == 0 || this->Pending.SkillId == skillId);
+	return SkillLogic::IsChannelingPhase(
+		this->Pending.Phase, this->Pending.SkillId, skillId);
 }
 
 bool SkillStatus::KillChanneling(const SkillChannelingFilter& filter)
@@ -3075,31 +3073,38 @@ void SkillStatus::ProcessPendingCast()
 
 	case PendingCastPhase::Aiming:
 	{
-		if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
+		const bool tooClose = this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange);
+		const bool inRange = !tooClose
+			&& this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange);
+		if (inRange)
 		{
+			this->UpdateAim(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target);
+		}
+		const auto step = SkillLogic::EvaluateAimingPhaseStep(
+			tooClose, inRange,
+			inRange && this->IsAimingReady(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target));
+		switch (step)
+		{
+		case SkillLogic::AimingStepAction::Retreat:
 			this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange + 1);
 			return;
-		}
-
-		if (!this->IsInRangeForSkill(data, this->Pending.Cell, data->Range, data->MinRange))
-		{
+		case SkillLogic::AimingStepAction::RepositionToRange:
 			this->Pending.Phase = PendingCastPhase::RangeMove;
 			this->MoveToRange(this->Pending.Cell, data->Range);
 			return;
-		}
-
-		this->UpdateAim(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target);
-		if (!this->IsAimingReady(data, this->Pending.Kind, this->Pending.Cell, this->Pending.Target))
+		case SkillLogic::AimingStepAction::KeepAiming:
+			return;
+		case SkillLogic::AimingStepAction::ReadyToExecute:
 		{
+			const PendingCastData pending = this->Pending;
+			this->CancelPendingCast(true, true);
+			this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
+			if (!this->Pending.IsActive())
+			{
+				this->ReadyTicket.Reset();
+			}
 			return;
 		}
-
-		const PendingCastData pending = this->Pending;
-		this->CancelPendingCast(true, true);
-		this->ExecuteCast(pending.SkillId, pending.Kind, pending.Cell, pending.Target, pending.AutoCast);
-		if (!this->Pending.IsActive())
-		{
-			this->ReadyTicket.Reset();
 		}
 		return;
 	}
@@ -3107,15 +3112,19 @@ void SkillStatus::ProcessPendingCast()
 	case PendingCastPhase::Retreating:
 	{
 		FootClass* foot = abstract_cast<FootClass*>(this->pTechno);
-		if (this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange))
+		const bool stillMoving = foot && (foot->CurrentMission == Mission::Move || foot->Destination);
+		const auto step = SkillLogic::EvaluateRetreatingPhaseStep(
+			this->IsTooCloseForSkill(data, this->Pending.Cell, data->MinRange),
+			stillMoving);
+		if (step == SkillLogic::RetreatingStepAction::ContinueRetreat)
 		{
-			if (!foot || (foot->CurrentMission != Mission::Move && !foot->Destination))
+			if (!stillMoving)
 			{
 				this->MoveAwayFromTarget(this->Pending.Cell, data->MinRange + 1);
 			}
 			return;
 		}
-		if (foot && (foot->CurrentMission == Mission::Move || foot->Destination))
+		if (step == SkillLogic::RetreatingStepAction::WaitFinishMove)
 		{
 			return;
 		}

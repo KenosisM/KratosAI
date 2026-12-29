@@ -888,8 +888,7 @@ void SkillUIManager::DrawRangeCircles()
 		{
 			for (TechnoClass* unit : this->ButtonUnits(hoveredButton))
 			{
-				TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-				SkillStatus* unitStatus = ext ? ext->GetScript<SkillStatus>() : nullptr;
+				SkillStatus* unitStatus = SkillStatus::From(unit);
 				if (unitStatus && unitStatus->HasSkill(hoveredButton->Button->SkillId))
 				{
 					units.push_back(unit);
@@ -999,9 +998,7 @@ void SkillUIManager::DrawRangeCircles()
 		CoordStruct center = unit->GetCoords();
 		if (skill->UseRecordedPointForRange)
 		{
-			TechnoExt::ExtData* ext = TechnoExt::ExtMap.Find(unit);
-			SkillStatus* status = ext ? ext->GetScript<SkillStatus>() : nullptr;
-			if (status)
+			if (SkillStatus* status = SkillStatus::From(unit))
 			{
 				status->GetRecordedPointCoords(center);
 			}

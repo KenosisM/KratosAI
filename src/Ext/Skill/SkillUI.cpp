@@ -1006,7 +1006,7 @@ void SkillUIManager::InitClear()
 	ClearLiveUnitIndex();
 	ResetRangeCircleGeometryCache();
 	this->RetiredUnits.clear();
-	this->Input.Reset();
+	this->Input.OnScenarioClear();
 	this->ClearAllClientCasterReservations();
 	this->ResetTargetingState();
 	SkillStatus::ClearReportCaches();
@@ -1246,69 +1246,21 @@ bool SkillInputSnapshot::IsForceFireKeyDownNow()
 
 void SkillInputSnapshot::Reset()
 {
-	*this = SkillInputSnapshot{};
+	this->ResetAll();
 }
 
 void SkillInputSnapshot::SampleFrame(int focusVk)
 {
-	static constexpr int kTabKeys[4] = { 'Q', 'W', 'E', 'R' };
-
-	this->InRenderTick = true;
-	this->MouseAllowed = SkillUIManager::IsGameplayMouseAllowed();
-	this->KeyboardAllowed = this->MouseAllowed && !MessageListClass::Instance->IsEdit;
-
-	const bool nowLeft = IsKeyDownNow(VK_LBUTTON);
-	this->LeftPressed = this->MouseAllowed && nowLeft && !this->LeftDown;
-	this->LeftDown = nowLeft;
-
-	this->RightDown = IsRightMouseDownNow();
-	this->ShiftDown = IsKeyDownNow(VK_SHIFT);
-	this->CtrlDown = IsKeyDownNow(VK_CONTROL);
-	this->AltDown = IsKeyDownNow(VK_MENU);
-	this->EscDown = this->KeyboardAllowed && IsKeyDownNow(VK_ESCAPE);
-
-	const bool nowFocus = IsKeyDownNow(focusVk);
-	this->FocusPressed = this->KeyboardAllowed && nowFocus && !this->FocusDown;
-	this->FocusDown = nowFocus;
-
-	for (int tab = 0; tab < 4; ++tab)
-	{
-		const bool nowTab = IsKeyDownNow(kTabKeys[tab]);
-		this->TabPressed[tab] = this->KeyboardAllowed && nowTab && !this->TabDown[tab];
-		this->TabDown[tab] = nowTab;
-	}
-
-	std::fill(std::begin(this->KeyFrameState), std::end(this->KeyFrameState), uint8_t(0));
-	for (int vk = 1; vk < 256; ++vk)
-	{
-		if (this->KeyDown[vk] != 0)
-		{
-			const bool down = IsKeyDownNow(vk);
-			this->KeyDown[vk] = down ? 1 : 0;
-			this->KeyFrameState[vk] = down ? 2 : 1;
-		}
-	}
+	const bool mouseAllowed = SkillUIManager::IsGameplayMouseAllowed();
+	const bool keyboardAllowed = mouseAllowed && !MessageListClass::Instance->IsEdit;
+	SkillLogic::InputSnapshotCore::SampleFrame(
+		focusVk, mouseAllowed, keyboardAllowed, &SkillInputSnapshot::IsKeyDownNow);
 }
 
 bool SkillInputSnapshot::ConsumeKeyPressed(int vk)
 {
-	if (!this->KeyboardAllowed || vk <= 0 || vk >= 256)
-	{
-		return false;
-	}
-	if (this->KeyFrameState[vk] == 0)
-	{
-		const bool down = IsKeyDownNow(vk);
-		const bool prev = this->KeyDown[vk] != 0;
-		this->KeyDown[vk] = down ? 1 : 0;
-		this->KeyFrameState[vk] = (down && !prev) ? 3 : (down ? 2 : 1);
-	}
-	if (this->KeyFrameState[vk] == 3)
-	{
-		this->KeyFrameState[vk] = 2;
-		return true;
-	}
-	return false;
+	return SkillLogic::InputSnapshotCore::ConsumeKeyPressed(
+		vk, &SkillInputSnapshot::IsKeyDownNow);
 }
 
 bool SkillInputSnapshot::IsShiftHeld() const

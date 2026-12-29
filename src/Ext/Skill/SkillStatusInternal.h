@@ -111,17 +111,11 @@ namespace SkillStatusDetail
 		};
 	}
 
-	inline std::vector<SkillLogic::ChannelStateView> BuildChannelViews(const SkillRuntime& runtime)
+	inline SkillLogic::ChannelStateView ReadChannelStateView(
+		const SkillRuntime& runtime, int index) noexcept
 	{
-		const int count = runtime.InstanceCount();
-		std::vector<SkillLogic::ChannelStateView> views{};
-		views.reserve(static_cast<size_t>(count));
-		for (int i = 0; i < count; ++i)
-		{
-			const SkillRuntimeChannel& ch = runtime.Ch(i);
-			views.push_back({ ch.Cooldown, ch.ChargeCount, ch.RechargeTimer });
-		}
-		return views;
+		const SkillRuntimeChannel& ch = runtime.Ch(index);
+		return { ch.Cooldown, ch.ChargeCount, ch.RechargeTimer };
 	}
 
 	inline bool ChannelHasTimerWork(int cooldown, int chargeCount, int rechargeTimer,
