@@ -76,6 +76,63 @@ void SkillUIManager::ClearClientCasterReservation(DWORD unitId, uint64_t skillId
 void SkillUIManager::ClearAllClientCasterReservations()
 {
 	this->ClientReservations.clear();
+	this->PendingProductionAdds.clear();
+}
+
+int SkillUIManager::PendingProductionAddCount(DWORD unitId, uint64_t skillId) const
+{
+	if (!unitId || !skillId || this->PendingProductionAdds.empty())
+	{
+		return 0;
+	}
+	const uint64_t key = MakeClientReservationKey(unitId, skillId);
+	auto it = this->PendingProductionAdds.find(key);
+	if (it == this->PendingProductionAdds.end())
+	{
+		return 0;
+	}
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	if (frame < it->second.Frame || frame - it->second.Frame > 12)
+	{
+		this->PendingProductionAdds.erase(it);
+		return 0;
+	}
+	return std::max(0, it->second.Count);
+}
+
+void SkillUIManager::ReservePendingProductionAdd(const TechnoClass* unit, uint64_t skillId)
+{
+	if (!unit || !unit->UniqueID || !skillId)
+	{
+		return;
+	}
+	const int frame = static_cast<int>(Unsorted::CurrentFrame.get());
+	const uint64_t key = MakeClientReservationKey(unit->UniqueID, skillId);
+	auto& entry = this->PendingProductionAdds[key];
+	if (frame < entry.Frame || frame - entry.Frame > 12)
+	{
+		entry.Count = 0;
+	}
+	entry.Frame = frame;
+	++entry.Count;
+}
+
+void SkillUIManager::ConsumePendingProductionAdd(DWORD unitId, uint64_t skillId)
+{
+	if (!unitId || !skillId || this->PendingProductionAdds.empty())
+	{
+		return;
+	}
+	const uint64_t key = MakeClientReservationKey(unitId, skillId);
+	auto it = this->PendingProductionAdds.find(key);
+	if (it == this->PendingProductionAdds.end())
+	{
+		return;
+	}
+	if (--it->second.Count <= 0)
+	{
+		this->PendingProductionAdds.erase(it);
+	}
 }
 
 namespace SkillUIDetail
@@ -687,34 +744,71 @@ void SkillUIManager::OnButtonClick(SkillButton* button)
 
 		const bool shiftHeld = this->Input.IsShiftHeld();
 		const int orderCount = shiftHeld ? 5 : 1;
+		const uint64_t prodSkillId = button->Button->SkillId;
 		if (skill->SelectCaster == SkillSelectCaster::Nearest)
 		{
-			SkillStatus* leastBusy = nullptr;
-			int leastTime = INT_MAX;
+			std::vector<SkillLogic::NearestProductionCandidate> candidates{};
+			candidates.reserve(statuses.size());
 			for (SkillStatus* status : statuses)
 			{
+				SkillLogic::NearestProductionCandidate cand{};
 				if (!status || !status->pTechno
-					|| !status->CanCast(button->Button->SkillId)
+					|| !status->CanCast(prodSkillId)
 					|| status->HasPausedProduction(skill->QueueName))
 				{
+					cand.Eligible = false;
+					candidates.push_back(cand);
 					continue;
 				}
-				const int remaining = status->GetProductionQueueRemainingTime(
-					skill->QueueName);
-				if (!leastBusy || remaining < leastTime)
+				const DWORD unitId = status->pTechno->UniqueID;
+				int reservedQueueFrames = 0;
+				for (const auto& [ownedSkillId, rt] : status->GetRuntimes())
 				{
-					leastBusy = status;
-					leastTime = remaining;
+					const SkillTypeData* ownedData = rt.Data
+						? rt.Data : SkillTypeRegistry::Get(ownedSkillId);
+					if (!ownedData || ownedData->QueueName != skill->QueueName)
+					{
+						continue;
+					}
+					const int pendingForSkill = this->PendingProductionAddCount(
+						unitId, ownedSkillId);
+					if (pendingForSkill > 0)
+					{
+						reservedQueueFrames += pendingForSkill
+							* std::max(1, status->GetProductionDuration(ownedSkillId));
+					}
 				}
+				cand.Eligible = true;
+				cand.RemainingFrames = status->GetProductionQueueRemainingTime(skill->QueueName)
+					+ reservedQueueFrames;
+				cand.OrderStepFrames = std::max(1, status->GetProductionDuration(prodSkillId));
+				if (skill->MaxCharges > 0)
+				{
+					const SkillRuntime* rt = status->GetRuntime(prodSkillId);
+					const int maxCharges = rt
+						? status->GetEffectiveChargeCount(skill, *rt) : 0;
+					const int currentUsed = status->GetProductionReadyCount(prodSkillId)
+						+ status->GetProductionOrderCount(prodSkillId)
+						+ (status->IsProductionActive(prodSkillId) ? 1 : 0)
+						+ this->PendingProductionAddCount(unitId, prodSkillId);
+					cand.MaxAdditionalOrders = std::max(0, maxCharges - currentUsed);
+					if (cand.MaxAdditionalOrders <= 0)
+					{
+						cand.Eligible = false;
+					}
+				}
+				candidates.push_back(cand);
 			}
-			if (leastBusy)
+
+			std::vector<int> dispatchOrder{};
+			SkillLogic::DistributeNearestProductionOrders(
+				candidates, orderCount, dispatchOrder);
+			for (int chosenIdx : dispatchOrder)
 			{
-				for (int i = 0; i < orderCount; ++i)
-				{
-					SkillCommandEvent::Raise(leastBusy->pTechno,
-						button->Button->SkillId,
-						SkillCommandEvent::Command::ProductionAdd);
-				}
+				SkillStatus* chosen = statuses[static_cast<size_t>(chosenIdx)];
+				this->ReservePendingProductionAdd(chosen->pTechno, prodSkillId);
+				SkillCommandEvent::Raise(chosen->pTechno, prodSkillId,
+					SkillCommandEvent::Command::ProductionAdd);
 			}
 		}
 		else

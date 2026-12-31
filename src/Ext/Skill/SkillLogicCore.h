@@ -19,6 +19,15 @@ enum class PendingCastPhase : uint8_t
 	Cast
 };
 
+enum class SuperAnimStage : uint8_t
+{
+	None = 0,
+	One = 1,
+	Two = 2,
+	Three = 3,
+	Four = 4
+};
+
 struct SkillReadyTicketBase
 {
 	uint64_t OwnerProductionId = 0;
@@ -672,5 +681,174 @@ namespace SkillLogic
 
 		outAnchorWidth = std::max(0, refCols * (bw + sp) - sp);
 		outAnchorHeight = std::max(0, refRows * (bh + sp) - sp);
+	}
+
+	struct NearestProductionCandidate
+	{
+		bool Eligible = false;
+		int RemainingFrames = 0;
+		int OrderStepFrames = 1;
+		int MaxAdditionalOrders = 0x7FFFFFFF;
+		int AssignedOrders = 0;
+	};
+
+	// Distributes `orderCount` (e.g. 5 on Shift+click) sequentially across
+	// eligible casters as if the player clicked `orderCount` times one by one,
+	// picking the caster with the lowest projected remaining queue time on each
+	// step (and respecting per-caster charge/order capacity limits).
+	inline void DistributeNearestProductionOrders(
+		std::vector<NearestProductionCandidate>& candidates,
+		int orderCount,
+		std::vector<int>& outDispatchIndices)
+	{
+		outDispatchIndices.clear();
+		if (orderCount <= 0 || candidates.empty())
+		{
+			return;
+		}
+		outDispatchIndices.reserve(static_cast<size_t>(orderCount));
+		for (int step = 0; step < orderCount; ++step)
+		{
+			int bestIdx = -1;
+			long long bestProjectedFrames = 0;
+			int bestAssigned = 0;
+			for (size_t i = 0; i < candidates.size(); ++i)
+			{
+				const NearestProductionCandidate& c = candidates[i];
+				if (!c.Eligible || c.AssignedOrders >= c.MaxAdditionalOrders)
+				{
+					continue;
+				}
+				const int stepDur = std::max(1, c.OrderStepFrames);
+				const long long projected = static_cast<long long>(std::max(0, c.RemainingFrames))
+					+ static_cast<long long>(c.AssignedOrders) * static_cast<long long>(stepDur);
+				if (bestIdx < 0
+					|| projected < bestProjectedFrames
+					|| (projected == bestProjectedFrames && c.AssignedOrders < bestAssigned))
+				{
+					bestIdx = static_cast<int>(i);
+					bestProjectedFrames = projected;
+					bestAssigned = c.AssignedOrders;
+				}
+			}
+			if (bestIdx < 0)
+			{
+				break;
+			}
+			++candidates[static_cast<size_t>(bestIdx)].AssignedOrders;
+			outDispatchIndices.push_back(bestIdx);
+		}
+	}
+
+	// Resolves the remaining-frame threshold at which a building transitions
+	// into its charged SuperAnim state (One -> Two -> Three).
+	// Precedence:
+	//   1) Skill.SuperAnim.ChargedDuration (>= 0, in frames)
+	//   2) Skill.SuperAnim.ChargedAnimTime (>= 0.0, in minutes, 1.0 = 900 frames)
+	//   3) [BuildingType] ChargedAnimTime (0.0..990.0 minutes; vanilla default is 999.0)
+	//   4) 0 frames (transition only when skill is ready)
+	inline int ResolveSuperAnimChargedThresholdFrames(
+		int skillChargedDuration,
+		double skillChargedAnimTimeMinutes,
+		float buildingChargedAnimTimeMinutes) noexcept
+	{
+		if (skillChargedDuration >= 0)
+		{
+			return skillChargedDuration;
+		}
+		if (skillChargedAnimTimeMinutes >= 0.0)
+		{
+			return std::max(0, static_cast<int>(skillChargedAnimTimeMinutes * 900.0 + 0.5));
+		}
+		if (buildingChargedAnimTimeMinutes >= 0.0f && buildingChargedAnimTimeMinutes <= 990.0f)
+		{
+			return std::max(0, static_cast<int>(
+				static_cast<double>(buildingChargedAnimTimeMinutes) * 900.0 + 0.5));
+		}
+		return 0;
+	}
+
+	// Pure 4-stage SuperAnim state machine matching vanilla YR SuperAnim..SuperAnimFour:
+	//   One   (BANIM_SUPER_ONE)   : uncharged / charging loop
+	//   Two   (BANIM_SUPER_TWO)   : one-shot opening transition (One -> Three)
+	//   Three (BANIM_SUPER_THREE) : charged / ready loop
+	//   Four  (BANIM_SUPER_FOUR)  : one-shot closing transition (Three -> One)
+	inline constexpr SuperAnimStage ComputeSuperAnimNextStage(
+		SuperAnimStage current,
+		bool wantCharged,
+		bool hasOne,
+		bool hasTwo,
+		bool hasThree,
+		bool hasFour,
+		bool transitionAnimFinished) noexcept
+	{
+		switch (current)
+		{
+		case SuperAnimStage::None:
+			if (wantCharged)
+			{
+				return hasThree ? SuperAnimStage::Three
+					: (hasTwo ? SuperAnimStage::Two
+						: (hasOne ? SuperAnimStage::One : SuperAnimStage::None));
+			}
+			return hasOne ? SuperAnimStage::One
+				: (hasThree ? SuperAnimStage::Three : SuperAnimStage::None);
+
+		case SuperAnimStage::One:
+			if (wantCharged)
+			{
+				if (hasTwo)
+				{
+					return SuperAnimStage::Two;
+				}
+				if (hasThree)
+				{
+					return SuperAnimStage::Three;
+				}
+			}
+			return hasOne ? SuperAnimStage::One : SuperAnimStage::None;
+
+		case SuperAnimStage::Two:
+			if (!wantCharged)
+			{
+				return hasFour ? SuperAnimStage::Four
+					: (hasOne ? SuperAnimStage::One : SuperAnimStage::None);
+			}
+			if (transitionAnimFinished || !hasTwo)
+			{
+				return hasThree ? SuperAnimStage::Three
+					: (hasOne ? SuperAnimStage::One : SuperAnimStage::None);
+			}
+			return SuperAnimStage::Two;
+
+		case SuperAnimStage::Three:
+			if (!wantCharged)
+			{
+				if (hasFour)
+				{
+					return SuperAnimStage::Four;
+				}
+				if (hasOne)
+				{
+					return SuperAnimStage::One;
+				}
+			}
+			return hasThree ? SuperAnimStage::Three
+				: (hasOne ? SuperAnimStage::One : SuperAnimStage::None);
+
+		case SuperAnimStage::Four:
+			if (wantCharged)
+			{
+				return hasTwo ? SuperAnimStage::Two
+					: (hasThree ? SuperAnimStage::Three
+						: (hasOne ? SuperAnimStage::One : SuperAnimStage::None));
+			}
+			if (transitionAnimFinished || !hasFour)
+			{
+				return hasOne ? SuperAnimStage::One : SuperAnimStage::None;
+			}
+			return SuperAnimStage::Four;
+		}
+		return SuperAnimStage::None;
 	}
 }

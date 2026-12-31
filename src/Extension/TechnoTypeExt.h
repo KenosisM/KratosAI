@@ -51,6 +51,7 @@ public:
 		std::vector<std::string> OccupyEliteSkills{};
 		std::vector<std::string> PassengerSkills{};
 		std::vector<std::string> PassengerEliteSkills{};
+		std::string SuperAnimSkill{};
 
 		// Kratos - 碾压等级（-1 = 未设置，按军衔向下一档回退）
 		// 作为碾压者时的等级
@@ -114,6 +115,7 @@ public:
 			OccupyEliteSkills = reader->GetList<std::string>("Occupy.EliteSkills", std::vector<std::string>{});
 			PassengerSkills = reader->GetList<std::string>("Passenger.Skills", std::vector<std::string>{});
 			PassengerEliteSkills = reader->GetList<std::string>("Passenger.EliteSkills", std::vector<std::string>{});
+			SuperAnimSkill = reader->Get("SuperAnim.Skill", reader->Get("Skill.SuperAnim", SuperAnimSkill));
 
 			// 碾压等级
 			CrushLevel = reader->Get("CrushLevel", CrushLevel);

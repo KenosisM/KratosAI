@@ -458,6 +458,137 @@ static void TestRuleValidatorReadOnlyDedupAndCoverage()
 	EXPECT_EQ(cmdLinkCount, 1);
 }
 
+static void TestNearestProductionShiftOrderDistribution()
+{
+	using SkillLogic::NearestProductionCandidate;
+	using SkillLogic::DistributeNearestProductionOrders;
+
+	// 1. User scenario: 3 idle HTNKs + 1 Shift+click (5 orders) -> [2, 2, 1]
+	{
+		std::vector<NearestProductionCandidate> casters(3);
+		for (auto& c : casters)
+		{
+			c.Eligible = true;
+			c.RemainingFrames = 0;
+			c.OrderStepFrames = 100;
+		}
+		std::vector<int> dispatched{};
+		DistributeNearestProductionOrders(casters, 5, dispatched);
+		EXPECT_EQ(static_cast<int>(dispatched.size()), 5);
+		EXPECT_EQ(casters[0].AssignedOrders, 2);
+		EXPECT_EQ(casters[1].AssignedOrders, 2);
+		EXPECT_EQ(casters[2].AssignedOrders, 1);
+
+		// Second Shift+click after applying first batch -> [4, 3, 3]
+		for (auto& c : casters)
+		{
+			c.RemainingFrames += c.AssignedOrders * c.OrderStepFrames;
+			c.AssignedOrders = 0;
+		}
+		DistributeNearestProductionOrders(casters, 5, dispatched);
+		EXPECT_EQ(static_cast<int>(dispatched.size()), 5);
+		EXPECT_EQ(casters[0].RemainingFrames + casters[0].AssignedOrders * 100, 400);
+		EXPECT_EQ(casters[1].RemainingFrames + casters[1].AssignedOrders * 100, 300);
+		EXPECT_EQ(casters[2].RemainingFrames + casters[2].AssignedOrders * 100, 300);
+	}
+
+	// 2. Duration=0 instant-tick production skills still round-robin [2, 2, 1]
+	{
+		std::vector<NearestProductionCandidate> casters(3);
+		for (auto& c : casters)
+		{
+			c.Eligible = true;
+			c.RemainingFrames = 0;
+			c.OrderStepFrames = 0;
+		}
+		std::vector<int> dispatched{};
+		DistributeNearestProductionOrders(casters, 5, dispatched);
+		EXPECT_EQ(casters[0].AssignedOrders, 2);
+		EXPECT_EQ(casters[1].AssignedOrders, 2);
+		EXPECT_EQ(casters[2].AssignedOrders, 1);
+	}
+
+	// 3. Per-caster charge/order cap spillover
+	{
+		std::vector<NearestProductionCandidate> casters(3);
+		casters[0] = { true, 0, 50, 1, 0 };
+		casters[1] = { true, 0, 50, 2, 0 };
+		casters[2] = { true, 0, 50, 1, 0 };
+		std::vector<int> dispatched{};
+		DistributeNearestProductionOrders(casters, 5, dispatched);
+		EXPECT_EQ(static_cast<int>(dispatched.size()), 4);
+		EXPECT_EQ(casters[0].AssignedOrders, 1);
+		EXPECT_EQ(casters[1].AssignedOrders, 2);
+		EXPECT_EQ(casters[2].AssignedOrders, 1);
+	}
+}
+
+void TestBuildingSuperAnimFourStageTransitions()
+{
+	using namespace SkillLogic;
+
+	// 1. Charged threshold resolution precedence:
+	//    Skill.ChargedDuration > Skill.ChargedAnimTime > BuildingType.ChargedAnimTime > 0
+	EXPECT_EQ(ResolveSuperAnimChargedThresholdFrames(120, 1.0, 2.0f), 120);
+	EXPECT_EQ(ResolveSuperAnimChargedThresholdFrames(-1, 0.5, 2.0f), 450);
+	EXPECT_EQ(ResolveSuperAnimChargedThresholdFrames(-1, -1.0, 1.0f), 900);
+	// Vanilla BuildingTypeClass default ChargedAnimTime is 999.0f (unset) -> 0 frames
+	EXPECT_EQ(ResolveSuperAnimChargedThresholdFrames(-1, -1.0, 999.0f), 0);
+
+	// 2. Full 4-stage lifecycle: None -> One -> Two -> Three -> Four -> One
+	SuperAnimStage stage = SuperAnimStage::None;
+	stage = ComputeSuperAnimNextStage(stage, false, true, true, true, true, false);
+	EXPECT_EQ(static_cast<int>(stage), static_cast<int>(SuperAnimStage::One));
+
+	// Still above threshold -> stays One
+	stage = ComputeSuperAnimNextStage(stage, false, true, true, true, true, false);
+	EXPECT_EQ(static_cast<int>(stage), static_cast<int>(SuperAnimStage::One));
+
+	// Crosses ChargedDuration threshold -> enters opening transition Two
+	stage = ComputeSuperAnimNextStage(stage, true, true, true, true, true, false);
+	EXPECT_EQ(static_cast<int>(stage), static_cast<int>(SuperAnimStage::Two));
+
+	// While Two one-shot is still playing -> stays Two
+	stage = ComputeSuperAnimNextStage(stage, true, true, true, true, true, false);
+	EXPECT_EQ(static_cast<int>(stage), static_cast<int>(SuperAnimStage::Two));
+
+	// Two one-shot finishes -> enters charged loop Three
+	stage = ComputeSuperAnimNextStage(stage, true, true, true, true, true, true);
+	EXPECT_EQ(static_cast<int>(stage), static_cast<int>(SuperAnimStage::Three));
+
+	// Skill fires / consumes charge (wantCharged becomes false) -> enters closing Four
+	stage = ComputeSuperAnimNextStage(stage, false, true, true, true, true, false);
+	EXPECT_EQ(static_cast<int>(stage), static_cast<int>(SuperAnimStage::Four));
+
+	// Four one-shot finishes -> returns to charging loop One
+	stage = ComputeSuperAnimNextStage(stage, false, true, true, true, true, true);
+	EXPECT_EQ(static_cast<int>(stage), static_cast<int>(SuperAnimStage::One));
+
+	// 3. Initial start already charged (GrandOpening ready) -> jumps straight to Three
+	EXPECT_EQ(
+		static_cast<int>(ComputeSuperAnimNextStage(
+			SuperAnimStage::None, true, true, true, true, true, false)),
+		static_cast<int>(SuperAnimStage::Three));
+
+	// 4. 2-stage building without Two/Four transitions -> One <-> Three directly
+	SuperAnimStage twoStage = ComputeSuperAnimNextStage(
+		SuperAnimStage::One, true, true, false, true, false, false);
+	EXPECT_EQ(static_cast<int>(twoStage), static_cast<int>(SuperAnimStage::Three));
+	twoStage = ComputeSuperAnimNextStage(
+		twoStage, false, true, false, true, false, false);
+	EXPECT_EQ(static_cast<int>(twoStage), static_cast<int>(SuperAnimStage::One));
+
+	// 5. Mid-transition reversals (Two interrupted -> Four; Four interrupted -> Two)
+	EXPECT_EQ(
+		static_cast<int>(ComputeSuperAnimNextStage(
+			SuperAnimStage::Two, false, true, true, true, true, false)),
+		static_cast<int>(SuperAnimStage::Four));
+	EXPECT_EQ(
+		static_cast<int>(ComputeSuperAnimNextStage(
+			SuperAnimStage::Four, true, true, true, true, true, false)),
+		static_cast<int>(SuperAnimStage::Two));
+}
+
 int main()
 {
 	auto runSuite = [](const char* name, void(*fn)())
@@ -487,6 +618,8 @@ int main()
 	runSuite("InputSnapshotChatAndFocusReturn", &TestInputSnapshotChatAndFocusReturn);
 	runSuite("InputSnapshotScenarioClearAndLoad", &TestInputSnapshotScenarioClearAndLoad);
 	runSuite("RuleValidatorReadOnlyDedupAndCoverage", &TestRuleValidatorReadOnlyDedupAndCoverage);
+	runSuite("NearestProductionShiftOrderDistribution", &TestNearestProductionShiftOrderDistribution);
+	runSuite("BuildingSuperAnimFourStageTransitions", &TestBuildingSuperAnimFourStageTransitions);
 
 	if (g_Failures != 0)
 	{

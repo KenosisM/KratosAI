@@ -310,6 +310,14 @@ public:
 	void TriggerFactoryDoor(BuildingClass* factory, uint64_t skillId, const SkillTypeData* data);
 	void UpdateFactoryDoors();
 	bool ShouldHideFactoryPart(TechnoClass* building, bool bib) const;
+	void RefreshSuperAnimWatchState();
+	void UpdateBuildingSuperAnim();
+	void StopBuildingSuperAnim(BuildingClass* building = nullptr);
+	bool ControlsBuildingSuperAnim() const noexcept
+	{
+		return this->SuperAnimCandidateCount > 0;
+	}
+	static bool BuildingControlsSuperAnim(const BuildingClass* building);
 	void AddProductionOrder(uint64_t skillId, bool announce = true);
 	void SuspendProduction(uint64_t skillId, bool manual);
 	void ResumeProduction(uint64_t skillId);
@@ -406,6 +414,38 @@ public:
 		AnimClass* UnderAnim = nullptr;
 		AnimClass* OverAnim = nullptr;
 		bool Active = false;
+	};
+
+	struct BuildingSuperAnimRuntime
+	{
+		uint64_t ActiveSkillId = 0;
+		uint8_t Stage = 0; // SuperAnimStage
+		bool OfflineStopped = false;
+		bool OfflinePaused = false;
+		bool HidIdleAnim = false;
+
+		template <typename T>
+		bool Serialize(T& stream)
+		{
+			return stream
+				.Process(this->ActiveSkillId)
+				.Process(this->Stage)
+				.Process(this->OfflineStopped)
+				.Process(this->OfflinePaused)
+				.Process(this->HidIdleAnim)
+				.Success();
+		}
+
+		bool Load(ExStreamReader& stream, bool registerForChange)
+		{
+			(void)registerForChange;
+			return this->Serialize(stream);
+		}
+
+		bool Save(ExStreamWriter& stream) const
+		{
+			return const_cast<BuildingSuperAnimRuntime*>(this)->Serialize(stream);
+		}
 	};
 
 	struct FactoryPendingSpawn
@@ -636,6 +676,8 @@ public:
 	std::map<DWORD, FactoryRuntime> FactoryRuntimes{};
 	std::vector<FactoryPendingSpawn> FactoryPendingSpawns{};
 	std::map<DWORD, FactoryDoorRuntime> FactoryDoors{};
+	BuildingSuperAnimRuntime SuperAnimState{};
+	int SuperAnimCandidateCount = 0;
 	std::map<std::string, std::deque<uint64_t>> ProductionQueues{};
 	PendingCastData Pending{};
 	RecordedClickPoint RecordedPoint{};
@@ -669,6 +711,7 @@ public:
 			.Process(this->CastQueueCursors)
 			.Process(this->FactoryPendingSpawns)
 			.Process(this->FactoryRuntimes)
+			.Process(this->SuperAnimState)
 			.Process(this->ActionElapsed)
 			.Process(this->ActionStartFrame)
 			.Process(this->ActionFramesPerFacing)
@@ -754,6 +797,8 @@ private:
 	bool ResolveAutoWeaponOrigin(const SkillEffectSettings& cfg,
 		CoordStruct& outFireFLH, CoordStruct& outSourcePos) const;
 	bool HasBaseCommandSet(const std::string& commandSet);
+	const SkillRuntime* SelectDrivingSuperAnimRuntime(const SkillTypeData*& outData) const;
+	int ComputeSuperAnimRemainingFrames(const SkillTypeData* data, const SkillRuntime& runtime) const;
 	void RebuildRuntimes();
 	void RebindAfterLoad();
 	bool CheckPreconditions(const SkillTypeData* data);

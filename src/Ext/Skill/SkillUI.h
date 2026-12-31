@@ -693,6 +693,10 @@ public:
 	void ClearClientCasterReservation(DWORD unitId, uint64_t skillId);
 	void ClearAllClientCasterReservations();
 
+	int PendingProductionAddCount(DWORD unitId, uint64_t skillId) const;
+	void ReservePendingProductionAdd(const TechnoClass* unit, uint64_t skillId);
+	void ConsumePendingProductionAdd(DWORD unitId, uint64_t skillId);
+
 
 private:
 	friend class SkillButton;
@@ -727,6 +731,7 @@ private:
 		int Count = 0;
 	};
 	mutable std::unordered_map<uint64_t, ClientCasterReservation> ClientReservations{};
+	mutable std::unordered_map<uint64_t, ClientCasterReservation> PendingProductionAdds{};
 	std::vector<SkillButton*> ButtonsForSkill(uint64_t skillId) const;
 	std::vector<SkillButton*> ButtonsForUnit(TechnoClass* unit) const;
 	std::vector<TechnoClass*> ButtonUnits(SkillButton* button) const;

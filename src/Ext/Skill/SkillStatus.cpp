@@ -113,6 +113,7 @@ void SkillStatus::RefreshComponentActivity()
 		|| !this->FactoryDoors.empty()
 		|| !this->FactoryPendingSpawns.empty()
 		|| !this->FactoryRuntimes.empty()
+		|| this->SuperAnimCandidateCount > 0
 		|| this->ActionActive
 		|| this->ActionOneShot;
 	if (active)
@@ -345,11 +346,22 @@ void SkillStatus::OnUpdate()
 #endif
 	if (this->pTechno && this->pTechno->InLimbo)
 	{
+		if (this->SuperAnimState.Stage != 0
+			|| this->SuperAnimState.OfflineStopped
+			|| this->SuperAnimState.OfflinePaused
+			|| this->SuperAnimState.HidIdleAnim)
+		{
+			this->StopBuildingSuperAnim();
+		}
 		this->RefreshLimboTimerWatcher();
 		perfFinish();
 		return;
 	}
 	this->UpdateFactoryRuntime();
+	if (this->SuperAnimCandidateCount > 0)
+	{
+		this->UpdateBuildingSuperAnim();
+	}
 
 	if (!this->HasPendingWork())
 	{
@@ -385,6 +397,10 @@ void SkillStatus::OnUpdate()
 	UpdateProductions();
 	ProcessPendingCast();
 	ProcessAutoCast();
+	if (this->SuperAnimCandidateCount > 0)
+	{
+		this->UpdateBuildingSuperAnim();
+	}
 	this->RefreshLimboTimerWatcher();
 
 	perfFinish();
@@ -831,6 +847,13 @@ void SkillStatus::OnRemove()
 {
 	if (this->pTechno)
 	{
+		if (this->SuperAnimState.Stage != 0
+			|| this->SuperAnimState.OfflineStopped
+			|| this->SuperAnimState.OfflinePaused
+			|| this->SuperAnimState.HidIdleAnim)
+		{
+			this->StopBuildingSuperAnim();
+		}
 		SkillUiReport::MoneyWatchers.erase(this->pTechno->UniqueID);
 		const bool wasLimbo = this->LastLimbo;
 		this->LastLimbo = true;
@@ -886,6 +909,8 @@ void SkillStatus::Clean()
 	this->FactoryDoors.clear();
 	this->FactoryRuntimes.clear();
 	this->FactoryPendingSpawns.clear();
+	this->SuperAnimState = {};
+	this->SuperAnimCandidateCount = 0;
 	this->Productions.clear();
 	this->ProductionQueues.clear();
 	this->Pending = {};
@@ -973,6 +998,7 @@ void SkillStatus::RebuildRuntimes()
 	}
 	this->UpdateCostWatchers();
 	this->RefreshLimboTimerWatcher();
+	this->RefreshSuperAnimWatchState();
 	this->RefreshComponentActivity();
 }
 
@@ -1118,6 +1144,7 @@ void SkillStatus::RebindAfterLoad()
 	}
 	this->UpdateCostWatchers();
 	this->RefreshLimboTimerWatcher();
+	this->RefreshSuperAnimWatchState();
 	this->RefreshComponentActivity();
 }
 
@@ -1387,6 +1414,7 @@ bool SkillStatus::GrantSkill(const std::string& skill)
 		{
 			++this->AutoCastEnabledCount;
 		}
+		this->RefreshSuperAnimWatchState();
 		this->RefreshComponentActivity();
 		if (this->pTechno)
 		{
@@ -1473,6 +1501,7 @@ bool SkillStatus::RevokeSkill(uint64_t skillId)
 	}
 	this->UpdateCostWatchers();
 	this->RefreshLimboTimerWatcher();
+	this->RefreshSuperAnimWatchState();
 	this->RefreshComponentActivity();
 	return existed;
 }
@@ -1495,6 +1524,7 @@ bool SkillStatus::RestoreSkill(uint64_t skillId, const SkillRuntime& runtime)
 	{
 		++this->AutoCastEnabledCount;
 	}
+	this->RefreshSuperAnimWatchState();
 	this->RefreshComponentActivity();
 	if (this->pTechno)
 	{
@@ -1569,6 +1599,7 @@ bool SkillStatus::AddSkillInstance(const std::string& skill,
 			++this->AutoCastEnabledCount;
 		}
 		this->InvalidateWorkCache();
+		this->RefreshSuperAnimWatchState();
 		this->RefreshComponentActivity();
 		if (this->pTechno)
 		{
@@ -1585,6 +1616,7 @@ bool SkillStatus::AddSkillInstance(const std::string& skill,
 			data, source, sourceUnitId, sourceEffectId,
 			slotHint >= 0 ? slotHint : oldCount, oldCount));
 		this->InvalidateWorkCache();
+		this->RefreshSuperAnimWatchState();
 		this->RefreshComponentActivity();
 		this->ReportUiChange(data->Id, SkillUiChangeKind::ChargeGain,
 			oldCount, runtime.InstanceCount(), "stack-skill-instance", false);
@@ -1656,6 +1688,7 @@ bool SkillStatus::RemoveSkillInstancesBySourceUnit(DWORD sourceUnitId)
 		this->InvalidateWorkCache();
 		this->UpdateCostWatchers();
 		this->RefreshLimboTimerWatcher();
+		this->RefreshSuperAnimWatchState();
 		this->RefreshComponentActivity();
 	}
 	return changed;
@@ -1723,6 +1756,7 @@ void SkillStatus::RemoveSkillInstancesByChannelSource(SkillChannelSource source)
 		this->InvalidateWorkCache();
 		this->UpdateCostWatchers();
 		this->RefreshLimboTimerWatcher();
+		this->RefreshSuperAnimWatchState();
 		this->RefreshComponentActivity();
 	}
 }
@@ -1878,6 +1912,7 @@ void SkillStatus::RecomputeSkillEffectStack(uint64_t skillId)
 		this->InvalidateWorkCache();
 		this->UpdateCostWatchers();
 		this->RefreshLimboTimerWatcher();
+		this->RefreshSuperAnimWatchState();
 		this->RefreshComponentActivity();
 		this->ReportUiChange(skillId,
 			newCount > oldCount ? SkillUiChangeKind::ChargeGain : SkillUiChangeKind::ChargeChange,
@@ -2156,6 +2191,25 @@ bool SkillStatus::CheckPrerequisites(
 	{
 		return false;
 	}
+	auto hasActiveBuilding = [&](BuildingTypeClass* type) -> bool
+	{
+		if (!type || !house)
+		{
+			return false;
+		}
+		if (!type->DontScore)
+		{
+			return house->CountOwnedAndPresent(type) > 0;
+		}
+		for (BuildingClass* building : house->Buildings)
+		{
+			if (building && building->Type == type && building->IsAlive && !building->InLimbo)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
 	auto ownsSpecific = [&](BuildingTypeClass* type) -> bool
 	{
 		if (!type || !house)
@@ -2165,13 +2219,13 @@ bool SkillStatus::CheckPrerequisites(
 		if (type->PowersUpBuilding[0])
 		{
 			BuildingTypeClass* core = BuildingTypeClass::Find(type->PowersUpBuilding);
-			if (!core || house->CountOwnedNow(core) <= 0)
+			if (!core || !hasActiveBuilding(core))
 			{
 				return false;
 			}
 			for (BuildingClass* building : house->Buildings)
 			{
-				if (!building || building->Type != core)
+				if (!building || building->Type != core || !building->IsAlive || building->InLimbo)
 				{
 					continue;
 				}
@@ -2185,7 +2239,7 @@ bool SkillStatus::CheckPrerequisites(
 			}
 			return false;
 		}
-		return house->CountOwnedNow(type) > 0;
+		return hasActiveBuilding(type);
 	};
 	auto ownsGeneric = [&](int generic) -> bool
 	{
@@ -2212,7 +2266,7 @@ bool SkillStatus::CheckPrerequisites(
 			}
 		}
 		if (generic == -6 && rules->PrerequisiteProcAlternate
-			&& house->CountOwnedNow(rules->PrerequisiteProcAlternate) > 0)
+			&& house->CountOwnedAndPresent(rules->PrerequisiteProcAlternate) > 0)
 		{
 			return true;
 		}
@@ -2296,6 +2350,26 @@ bool SkillStatus::CheckSkillPrerequisites(const SkillTypeData* data)
 		return false;
 	}
 
+	auto hasActiveBuilding = [&](BuildingTypeClass* type) -> bool
+	{
+		if (!type)
+		{
+			return false;
+		}
+		if (!type->DontScore)
+		{
+			return house->CountOwnedAndPresent(type) > 0;
+		}
+		for (BuildingClass* building : house->Buildings)
+		{
+			if (building && building->Type == type && building->IsAlive && !building->InLimbo)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
 	auto ownsSpecific = [&](BuildingTypeClass* type, BuildingTypeClass* coreHint) -> bool
 	{
 		if (!type)
@@ -2306,13 +2380,13 @@ bool SkillStatus::CheckSkillPrerequisites(const SkillTypeData* data)
 		{
 			BuildingTypeClass* core = coreHint
 				? coreHint : BuildingTypeClass::Find(type->PowersUpBuilding);
-			if (!core || house->CountOwnedNow(core) <= 0)
+			if (!core || !hasActiveBuilding(core))
 			{
 				return false;
 			}
 			for (BuildingClass* building : house->Buildings)
 			{
-				if (!building || building->Type != core)
+				if (!building || building->Type != core || !building->IsAlive || building->InLimbo)
 				{
 					continue;
 				}
@@ -2326,7 +2400,7 @@ bool SkillStatus::CheckSkillPrerequisites(const SkillTypeData* data)
 			}
 			return false;
 		}
-		return house->CountOwnedNow(type) > 0;
+		return hasActiveBuilding(type);
 	};
 
 	auto ownsGeneric = [&](int generic) -> bool
@@ -2354,7 +2428,7 @@ bool SkillStatus::CheckSkillPrerequisites(const SkillTypeData* data)
 			}
 		}
 		if (generic == -6 && rules->PrerequisiteProcAlternate
-			&& house->CountOwnedNow(rules->PrerequisiteProcAlternate) > 0)
+			&& house->CountOwnedAndPresent(rules->PrerequisiteProcAlternate) > 0)
 		{
 			return true;
 		}
@@ -2808,6 +2882,10 @@ bool SkillStatus::Pay(const SkillTypeData* data, bool includeMoney, bool allowNe
 			this->ReportUiChange(data->Id, SkillUiChangeKind::CooldownStart,
 				0, *chCooldownPtr, "pay-cooldown");
 		}
+	}
+	if (this->SuperAnimCandidateCount > 0)
+	{
+		this->UpdateBuildingSuperAnim();
 	}
 	if (data->CostHealth != 0 || data->CostAmmo > 0
 		|| this->ResolveMoneyCost(data) != 0 || !payCounterMarks.empty())

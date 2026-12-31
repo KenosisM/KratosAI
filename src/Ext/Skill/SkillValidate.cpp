@@ -207,6 +207,8 @@ namespace SkillValidate
 						|| linked->GetUnparsed("Occupy.EliteSkills", probe)
 						|| linked->GetUnparsed("Passenger.Skills", probe)
 						|| linked->GetUnparsed("Passenger.EliteSkills", probe)
+						|| linked->GetUnparsed("SuperAnim.Skill", probe)
+						|| linked->GetUnparsed("Skill.SuperAnim", probe)
 						|| linked->GetUnparsed("UI.CommandSets", probe);
 					if (!hasAnySkillKey)
 					{
@@ -220,6 +222,8 @@ namespace SkillValidate
 					refs.OccupyEliteSkills = reader->GetList<std::string>("Occupy.EliteSkills", {});
 					refs.PassengerSkills = reader->GetList<std::string>("Passenger.Skills", {});
 					refs.PassengerEliteSkills = reader->GetList<std::string>("Passenger.EliteSkills", {});
+					refs.SuperAnimSkill = TrimmedSection(reader->Get<std::string>(
+						"SuperAnim.Skill", reader->Get<std::string>("Skill.SuperAnim", "")));
 					refs.CommandSets = reader->GetList<std::string>("UI.CommandSets", {});
 					fn(refs);
 				}

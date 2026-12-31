@@ -28,12 +28,32 @@ namespace OriginalSidebar
 	{
 		std::array<TabState, 4> Tabs{};
 		bool SidebarDirty = true;
+		bool PendingSidebarBackgroundRedraw = true;
 		int LastAnimatedCheckLogicFrame = -1;
-		uint64_t LastSyncedTooltipButtonId = 0;
-		Point2D LastSyncedTooltipMousePos{ -1, -1 };
-		int LastSyncedTooltipLogicFrame = -1;
-		std::wstring LastSyncedTooltipText{};
-		bool TooltipOwnedOnSidebar = false;
+
+		struct SidebarToolTipSnapshot
+		{
+			bool Active = false;
+			unsigned int GadgetID = 0;
+			RectangleStruct Dimension{};
+			uint64_t TextHash = 0;
+		};
+		SidebarToolTipSnapshot LastDrawnSidebarToolTip{};
+
+		uint64_t HashWideText(const wchar_t* text)
+		{
+			uint64_t h = 14695981039346656037ULL;
+			if (!text)
+			{
+				return h;
+			}
+			while (*text)
+			{
+				h ^= static_cast<uint64_t>(*text++);
+				h *= 1099511628211ULL;
+			}
+			return h;
+		}
 
 		struct CameoGeometry
 		{
@@ -108,6 +128,7 @@ namespace OriginalSidebar
 		void RequestNativeSidebarBackgroundRedraw()
 		{
 			SidebarDirty = true;
+			PendingSidebarBackgroundRedraw = true;
 			if (SidebarClass* sidebar = SidebarClass::Instance)
 			{
 				sidebar->SidebarBackgroundNeedsRedraw = true;
@@ -175,8 +196,15 @@ namespace OriginalSidebar
 		{
 			return nullptr;
 		}
+		const int rows = VisibleRows();
+		if (visibleSlot >= rows * 2)
+		{
+			return nullptr;
+		}
+		const int slotIndex = Tabs[tabIndex].TopRow * 2 + visibleSlot;
 		auto& slots = Tabs[tabIndex].Slots;
-		return visibleSlot < static_cast<int>(slots.size()) ? &slots[visibleSlot] : nullptr;
+		return (slotIndex >= 0 && slotIndex < static_cast<int>(slots.size()))
+			? &slots[slotIndex] : nullptr;
 	}
 
 
@@ -307,6 +335,15 @@ namespace OriginalSidebar
 		Tabs[tab].TopRow = next;
 		RefreshLayout();
 		RequestNativeSidebarBackgroundRedraw();
+		if (CCToolTip* toolTip = CCToolTip::Instance)
+		{
+			if (toolTip->IsActive && toolTip->CurrentToolTip
+				&& toolTip->CurrentToolTip->GadgetID >= 1000
+				&& toolTip->CurrentToolTip->GadgetID < 1060)
+			{
+				toolTip->Process();
+			}
+		}
 	}
 
 	SkillButton* ButtonAt(int tab, const Point2D& point)
@@ -421,11 +458,6 @@ namespace OriginalSidebar
 		PendingTab = -1;
 		SidebarDirty = true;
 		LastAnimatedCheckLogicFrame = -1;
-		LastSyncedTooltipButtonId = 0;
-		LastSyncedTooltipMousePos = { -1, -1 };
-		LastSyncedTooltipLogicFrame = -1;
-		LastSyncedTooltipText.clear();
-		TooltipOwnedOnSidebar = false;
 	}
 
 	void Invalidate()
@@ -439,11 +471,27 @@ namespace OriginalSidebar
 		std::array<int, 4> prevTopRows{};
 		std::array<size_t, 4> prevSlotCounts{};
 		std::array<bool, 4> prevActive{};
+		std::array<uint64_t, 4> prevSlotHashes{};
+		auto computeSlotHash = [](const std::vector<Slot>& slots) -> uint64_t
+		{
+			uint64_t h = 14695981039346656037ULL;
+			for (const Slot& slot : slots)
+			{
+				const uintptr_t ptrVal = reinterpret_cast<uintptr_t>(slot.Data);
+				h ^= static_cast<uint64_t>(ptrVal);
+				h *= 1099511628211ULL;
+				const uint64_t disabledBit = (slot.Button && slot.Button->CastDisabled) ? 1ULL : 0ULL;
+				h ^= disabledBit;
+				h *= 1099511628211ULL;
+			}
+			return h;
+		};
 		for (int i = 0; i < 4; ++i)
 		{
 			prevTopRows[i] = Tabs[i].TopRow;
 			prevSlotCounts[i] = Tabs[i].Slots.size();
 			prevActive[i] = Tabs[i].Active;
+			prevSlotHashes[i] = computeSlotHash(Tabs[i].Slots);
 		}
 
 		Reset();
@@ -495,9 +543,19 @@ namespace OriginalSidebar
 			if (activeTab >= 0 && activeTab < 4
 				&& (prevActive[activeTab] != Tabs[activeTab].Active
 					|| prevSlotCounts[activeTab] != Tabs[activeTab].Slots.size()
-					|| prevTopRows[activeTab] != Tabs[activeTab].TopRow))
+					|| prevTopRows[activeTab] != Tabs[activeTab].TopRow
+					|| prevSlotHashes[activeTab] != computeSlotHash(Tabs[activeTab].Slots)))
 			{
 				RequestNativeSidebarBackgroundRedraw();
+				if (CCToolTip* toolTip = CCToolTip::Instance)
+				{
+					if (toolTip->IsActive && toolTip->CurrentToolTip
+						&& toolTip->CurrentToolTip->GadgetID >= 1000
+						&& toolTip->CurrentToolTip->GadgetID < 1060)
+					{
+						toolTip->Process();
+					}
+				}
 			}
 		}
 	}
@@ -640,74 +698,141 @@ namespace OriginalSidebar
 			}
 		}
 	}
+	SidebarToolTipSnapshot CaptureSidebarToolTipSnapshot()
+	{
+		SidebarToolTipSnapshot snap{};
+		CCToolTip* toolTip = CCToolTip::Instance;
+		if (!toolTip || !toolTip->IsActive || !toolTip->CurrentToolTip)
+		{
+			return snap;
+		}
+		const RectangleStruct sb = DSurface::SidebarBounds();
+		const RectangleStruct& dim = toolTip->CurrentToolTipData.Dimension;
+		if (dim.Width <= 0 || dim.Height <= 0)
+		{
+			return snap;
+		}
+		const bool overlapsSidebar = (sb.X > 0)
+			? (dim.X + dim.Width > sb.X)
+			: (dim.X < sb.X + sb.Width);
+		if (!overlapsSidebar)
+		{
+			return snap;
+		}
+		snap.Active = true;
+		snap.GadgetID = toolTip->CurrentToolTip->GadgetID;
+		snap.Dimension = dim;
+		snap.TextHash = HashWideText(toolTip->CurrentToolTipData.HelpText);
+		return snap;
+	}
+
+	void PrepareSidebarDraw(SidebarClass* sidebar)
+	{
+		if (!sidebar || !sidebar->IsSidebarActive)
+		{
+			LastDrawnSidebarToolTip = {};
+			return;
+		}
+
+		const int tab = sidebar->ActiveTabIndex;
+		const bool overrideActive = (tab >= 0 && tab < 4 && TabOverrideActive(tab));
+		if (overrideActive && tab != LastRenderedActiveTab)
+		{
+			LastRenderedActiveTab = tab;
+			RefreshLayout();
+			PendingSidebarBackgroundRedraw = true;
+		}
+		else if (!overrideActive && LastRenderedActiveTab != -1)
+		{
+			LastRenderedActiveTab = -1;
+			ClearPanelSidebarFlags();
+			PendingSidebarBackgroundRedraw = true;
+		}
+
+		if (overrideActive)
+		{
+			if (CCToolTip* toolTip = CCToolTip::Instance)
+			{
+				if (toolTip->IsActive && toolTip->CurrentToolTip
+					&& toolTip->CurrentToolTip->GadgetID >= 1000
+					&& toolTip->CurrentToolTip->GadgetID < 1060)
+				{
+					const int visibleSlot = static_cast<int>(toolTip->CurrentToolTip->GadgetID) - 1000;
+					const Slot* slot = SlotAt(tab, visibleSlot);
+					const wchar_t* liveText = (slot && slot->Button && slot->Button->Button && slot->Button->LayoutVisible)
+						? slot->Button->GetTooltipText() : nullptr;
+					const uint64_t liveHash = HashWideText(liveText);
+					if (liveHash != HashWideText(toolTip->CurrentToolTipData.HelpText))
+					{
+						toolTip->Process();
+					}
+				}
+			}
+		}
+
+		if (PendingSidebarBackgroundRedraw)
+		{
+			PendingSidebarBackgroundRedraw = false;
+			sidebar->SidebarBackgroundNeedsRedraw = true;
+			sidebar->SidebarNeedsRedraw = true;
+		}
+
+		const SidebarToolTipSnapshot currentTip = CaptureSidebarToolTipSnapshot();
+		if (LastDrawnSidebarToolTip.Active)
+		{
+			const bool tipChanged = !currentTip.Active
+				|| currentTip.GadgetID != LastDrawnSidebarToolTip.GadgetID
+				|| currentTip.Dimension.X != LastDrawnSidebarToolTip.Dimension.X
+				|| currentTip.Dimension.Y != LastDrawnSidebarToolTip.Dimension.Y
+				|| currentTip.Dimension.Width != LastDrawnSidebarToolTip.Dimension.Width
+				|| currentTip.Dimension.Height != LastDrawnSidebarToolTip.Dimension.Height
+				|| currentTip.TextHash != LastDrawnSidebarToolTip.TextHash;
+			const bool cameosWillRedraw = overrideActive
+				&& (SidebarDirty
+					|| sidebar->SidebarNeedsRedraw
+					|| TabHasAnimatedVisibleSlots(tab));
+			if (tipChanged || cameosWillRedraw)
+			{
+				sidebar->SidebarBackgroundNeedsRedraw = true;
+				sidebar->SidebarNeedsRedraw = true;
+			}
+		}
+		LastDrawnSidebarToolTip = currentTip;
+	}
 }
 
-void OriginalSidebar::SyncSkillTooltip()
+// SidebarClass::Draw_It (0x6A6C30, 9 bytes: `sub esp, 24h; push ebx; mov eax, [0xB07DC8]`)
+// Must run BEFORE `IsForceCompleteRedraw` (`SidebarBackgroundNeedsRedraw`) is checked at 0x6A6C70,
+// because `SidebarClass::Draw_It` clears `SidebarBackgroundNeedsRedraw` to false at 0x6A70C0.
+DEFINE_HOOK(0x6A6C30, SidebarClass_DrawIt_PrepareOriginalSidebar, 0x9)
 {
-	CCToolTip* toolTip = CCToolTip::Instance;
-	if (!toolTip)
-	{
-		return;
-	}
-	static ToolTip tip{};
-	SkillButton* current = SkillUIManager::Instance.GetCurrentButton();
-	if (!toolTip->IsActive || !current || !current->Button || !current->SidebarSurface)
-	{
-		if (toolTip->CurrentToolTip == &tip)
-		{
-			toolTip->CurrentToolTip = nullptr;
-		}
-		if (TooltipOwnedOnSidebar)
-		{
-			TooltipOwnedOnSidebar = false;
-			LastSyncedTooltipButtonId = 0;
-			LastSyncedTooltipText.clear();
-			RequestNativeSidebarBackgroundRedraw();
-		}
-		return;
-	}
+	GET(SidebarClass*, sidebar, ECX);
+	OriginalSidebar::PrepareSidebarDraw(sidebar);
+	return 0;
+}
 
-	Point2D mousePos{ -1, -1 };
-	if (WWMouseClass::Instance)
+// SidebarClass::StripClass::Help_Text (0x6A92E0, 7 bytes: `mov eax, [ecx+44h]; mov edx, [esp+4]`)
+// Supplies tooltip text for native sidebar cameo slots (`GADGET_CAMEO + visibleSlot`, IDs 1000..1059)
+// so `CCToolTip` draws on top of `OriginalSidebar` cameos and cleans up properly.
+DEFINE_HOOK(0x6A92E0, StripClass_HelpText_OriginalSidebar, 0x7)
+{
+	enum { ReturnText = 0x6A93DF };
+	SidebarClass* sidebar = SidebarClass::Instance;
+	if (!sidebar || !OriginalSidebar::TabOverrideActive(sidebar->ActiveTabIndex))
 	{
-		WWMouseClass::Instance->GetCoords(&mousePos);
+		return 0;
 	}
-	const int logicFrame = static_cast<int>(Unsorted::CurrentFrame.get());
-	const bool buttonChanged = current->ButtonId != LastSyncedTooltipButtonId;
-	const bool mouseMoved = mousePos.X != LastSyncedTooltipMousePos.X
-		|| mousePos.Y != LastSyncedTooltipMousePos.Y;
-
-	bool textChanged = false;
-	if (buttonChanged || logicFrame != LastSyncedTooltipLogicFrame)
+	GET_STACK(int, visibleSlot, 0x4);
+	const wchar_t* text = nullptr;
+	if (OriginalSidebar::Slot* slot = OriginalSidebar::SlotAt(sidebar->ActiveTabIndex, visibleSlot))
 	{
-		LastSyncedTooltipLogicFrame = logicFrame;
-		const wchar_t* rawText = current->GetTooltipText();
-		const wchar_t* safeText = rawText ? rawText : L"";
-		if (LastSyncedTooltipText != safeText)
+		if (slot->Button && slot->Button->Button && slot->Button->LayoutVisible)
 		{
-			LastSyncedTooltipText = safeText;
-			textChanged = true;
+			text = slot->Button->GetTooltipText();
 		}
 	}
-
-	tip.GadgetID = 500;
-	tip.Bounds = { current->X, current->Y, current->Width, current->Height };
-	tip.Text = nullptr;
-	tip.field_18 = false;
-	toolTip->CurrentToolTip = &tip;
-
-	if (!TooltipOwnedOnSidebar || buttonChanged || mouseMoved || textChanged)
-	{
-		const bool hadSidebarTip = TooltipOwnedOnSidebar;
-		TooltipOwnedOnSidebar = true;
-		LastSyncedTooltipButtonId = current->ButtonId;
-		LastSyncedTooltipMousePos = mousePos;
-		toolTip->Process();
-		if (hadSidebarTip)
-		{
-			RequestNativeSidebarBackgroundRedraw();
-		}
-	}
+	R->EAX(reinterpret_cast<DWORD>(text));
+	return ReturnText;
 }
 
 DEFINE_HOOK(0x6AAD23, OriginalSidebar_NativeClickRelay, 0x6)
@@ -754,7 +879,6 @@ DEFINE_HOOK(0x6A6FDF, OriginalSidebar_SkipNativeStrip, 0x5)
 		{
 			OriginalSidebar::LastRenderedActiveTab = -1;
 			OriginalSidebar::ClearPanelSidebarFlags();
-			OriginalSidebar::SyncSkillTooltip();
 		}
 		return 0;
 	}
@@ -767,15 +891,6 @@ DEFINE_HOOK(0x6A6FDF, OriginalSidebar_SkipNativeStrip, 0x5)
 	{
 		return 0x6A6FE4;
 	}
-
-	if (tab != OriginalSidebar::LastRenderedActiveTab)
-	{
-		OriginalSidebar::LastRenderedActiveTab = tab;
-		OriginalSidebar::RefreshLayout();
-		OriginalSidebar::RequestNativeSidebarBackgroundRedraw();
-	}
-
-	OriginalSidebar::SyncSkillTooltip();
 
 	bool& isToBlitSidebar = Make_Global<bool>(0xB0B518);
 	const bool shouldDraw = isToBlitSidebar

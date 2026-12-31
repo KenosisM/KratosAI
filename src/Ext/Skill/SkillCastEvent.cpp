@@ -121,6 +121,11 @@ namespace SkillCommandEvent
 				status->SetAutoCastEnabled(data->SkillId, data->Enabled != 0);
 				break;
 			case Command::ProductionAdd:
+				if (status->pTechno)
+				{
+					SkillUiBus::ConsumePendingProductionAdd(
+						status->pTechno->UniqueID, data->SkillId);
+				}
 				status->AddProductionOrder(data->SkillId, false);
 				break;
 			case Command::ProductionSuspend:

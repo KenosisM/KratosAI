@@ -78,6 +78,66 @@ namespace
 		return data;
 	}
 
+	SkillSuperAnimStageData ReadSuperAnimStage(
+		INIBufferReader* reader, const char* primaryStage, const char* aliasStage = nullptr)
+	{
+		SkillSuperAnimStageData stage{};
+		auto readStagePrefix = [&](const char* stageName)
+		{
+			if (!stageName || !*stageName)
+			{
+				return;
+			}
+			const std::string prefix = std::string("Skill.SuperAnim.") + stageName + ".";
+			std::string strVal{};
+			if (reader->TryGet<std::string>((prefix + "Anim").c_str(), strVal))
+			{
+				trim(strVal);
+				stage.Anim = strVal;
+			}
+			if (reader->TryGet<std::string>((prefix + "AnimDamaged").c_str(), strVal)
+				|| reader->TryGet<std::string>((prefix + "Damaged").c_str(), strVal))
+			{
+				trim(strVal);
+				stage.AnimDamaged = strVal;
+			}
+			const std::vector<int> offsetList = reader->GetList<int>((prefix + "Offset").c_str(), {});
+			if (offsetList.size() >= 2)
+			{
+				stage.Offset.X = offsetList[0];
+				stage.Offset.Y = offsetList[1];
+				stage.HasOffset = true;
+			}
+			int xVal = 0;
+			int yVal = 0;
+			const bool hasX = reader->TryGet<int>((prefix + "X").c_str(), xVal);
+			const bool hasY = reader->TryGet<int>((prefix + "Y").c_str(), yVal);
+			if (hasX || hasY)
+			{
+				if (hasX) stage.Offset.X = xVal;
+				if (hasY) stage.Offset.Y = yVal;
+				stage.HasOffset = true;
+			}
+			int intVal = 0;
+			if (reader->TryGet<int>((prefix + "ZAdjust").c_str(), intVal))
+			{
+				stage.ZAdjust = intVal;
+				stage.HasZAdjust = true;
+			}
+			if (reader->TryGet<int>((prefix + "YSort").c_str(), intVal))
+			{
+				stage.YSort = intVal;
+				stage.HasYSort = true;
+			}
+		};
+		if (aliasStage && *aliasStage)
+		{
+			readStagePrefix(aliasStage);
+		}
+		readStagePrefix(primaryStage);
+		return stage;
+	}
+
 	SkillActionAnimData ReadActionAnim(INIBufferReader* reader, const char* name)
 	{
 		const std::string prefix = std::string(name) + ".";
@@ -509,7 +569,17 @@ namespace
 		}
 		data.ApproachTarget = reader->Get("Skill.ApproachTarget", false);
 		data.OpportunityFire = reader->Get("Skill.OpportunityFire", false);
-		const std::string selectCaster = uppercase(ReadString(reader, "SelectCaster", "All"));
+		std::string rawSelectCaster = ReadString(reader, "SelectCaster", "");
+		if (rawSelectCaster.empty())
+		{
+			rawSelectCaster = ReadString(reader, "Production.SelectCaster", "");
+		}
+		if (rawSelectCaster.empty())
+		{
+			rawSelectCaster = reader->Get<std::string>("SelectCaster", "All");
+		}
+		trim(rawSelectCaster);
+		const std::string selectCaster = uppercase(rawSelectCaster);
 		data.SelectCaster = selectCaster == "NEAREST"
 			? SkillSelectCaster::Nearest : SkillSelectCaster::All;
 		data.NextSkill = ReadString(reader, "Next", "");
@@ -590,6 +660,79 @@ namespace
 		data.Factory.GroundOver = ReadFactoryAnim(reader, "Factory.Ground.Over");
 		data.Factory.AirUnder = ReadFactoryAnim(reader, "Factory.Air.Under");
 		data.Factory.AirOver = ReadFactoryAnim(reader, "Factory.Air.Over");
+
+		{
+			bool explicitEnableSpecified = false;
+			bool explicitEnableValue = false;
+			bool tmpBool = false;
+			if (reader->TryGet<bool>("Skill.SuperAnim", tmpBool))
+			{
+				explicitEnableSpecified = true;
+				explicitEnableValue = tmpBool;
+			}
+			if (reader->TryGet<bool>("Skill.SuperAnim.Enable", tmpBool))
+			{
+				explicitEnableSpecified = true;
+				explicitEnableValue = tmpBool;
+			}
+
+			bool anySuperAnimSubKey = false;
+			int tmpInt = 0;
+			if (reader->TryGet<int>("Skill.SuperAnim.Priority", tmpInt))
+			{
+				data.SuperAnim.Priority = tmpInt;
+				anySuperAnimSubKey = true;
+			}
+			if (reader->TryGet<int>("Skill.SuperAnim.ChargedFrames", tmpInt))
+			{
+				data.SuperAnim.ChargedDuration = std::max(0, tmpInt);
+				anySuperAnimSubKey = true;
+			}
+			if (reader->TryGet<int>("Skill.SuperAnim.ChargedDuration", tmpInt))
+			{
+				data.SuperAnim.ChargedDuration = std::max(0, tmpInt);
+				anySuperAnimSubKey = true;
+			}
+			double tmpDouble = 0.0;
+			if (reader->TryGet<double>("Skill.SuperAnim.ChargedAnimTime", tmpDouble))
+			{
+				data.SuperAnim.ChargedAnimTime = std::max(0.0, tmpDouble);
+				anySuperAnimSubKey = true;
+			}
+			if (reader->TryGet<bool>("Skill.SuperAnim.Powered", tmpBool))
+			{
+				data.SuperAnim.Powered = tmpBool ? 1 : 0;
+				anySuperAnimSubKey = true;
+			}
+			if (reader->TryGet<bool>("Skill.SuperAnim.PoweredSpecial", tmpBool))
+			{
+				data.SuperAnim.PoweredSpecial = tmpBool ? 1 : 0;
+				anySuperAnimSubKey = true;
+			}
+			if (reader->TryGet<bool>("Skill.SuperAnim.HideIdleAnim", tmpBool))
+			{
+				data.SuperAnim.HideIdleAnim = tmpBool;
+				anySuperAnimSubKey = true;
+			}
+
+			data.SuperAnim.One = ReadSuperAnimStage(reader, "One", "1");
+			data.SuperAnim.Two = ReadSuperAnimStage(reader, "Two", "2");
+			data.SuperAnim.Three = ReadSuperAnimStage(reader, "Three", "3");
+			data.SuperAnim.Four = ReadSuperAnimStage(reader, "Four", "4");
+			data.SuperAnim.LowPower = ReadSuperAnimStage(reader, "LowPower", nullptr);
+			if (data.SuperAnim.One.HasAnyOverride()
+				|| data.SuperAnim.Two.HasAnyOverride()
+				|| data.SuperAnim.Three.HasAnyOverride()
+				|| data.SuperAnim.Four.HasAnyOverride()
+				|| data.SuperAnim.LowPower.HasAnyOverride())
+			{
+				anySuperAnimSubKey = true;
+			}
+
+			data.SuperAnim.Enabled = explicitEnableSpecified
+				? explicitEnableValue
+				: anySuperAnimSubKey;
+		}
 
 		data.InitialCooldown = ReadInt(reader, "InitialCooldown", 0);
 		data.Cooldown = ReadInt(reader, "Cooldown", 0);

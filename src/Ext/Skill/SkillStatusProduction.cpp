@@ -633,9 +633,11 @@ void SkillStatus::AddProductionOrder(uint64_t skillId, bool announce)
 		const int outstanding = this->GetProductionReadyCount(skillId)
 			+ this->GetProductionOrderCount(skillId)
 			+ (this->IsProductionActive(skillId) ? 1 : 0);
+		const int effectiveCharges = runtime
+			? this->GetEffectiveChargeCount(data, *runtime) : 0;
 
-		if (!runtime || runtime->ChargeCount <= 0
-			|| outstanding >= runtime->ChargeCount)
+		if (!runtime || effectiveCharges <= 0
+			|| outstanding >= effectiveCharges)
 		{
 			if (announce)
 			{
@@ -773,6 +775,10 @@ void SkillStatus::CancelProductionOrder(uint64_t skillId)
 	this->PlayEVA("EVA_Canceled");
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionCancel,
 		1, 0, "cancel-order");
+	if (this->SuperAnimCandidateCount > 0)
+	{
+		this->UpdateBuildingSuperAnim();
+	}
 }
 
 void SkillStatus::CancelProductionReady(uint64_t skillId)
@@ -799,6 +805,10 @@ void SkillStatus::CancelProductionReady(uint64_t skillId)
 		}
 	}
 	this->PlayEVA("EVA_Canceled");
+	if (this->SuperAnimCandidateCount > 0)
+	{
+		this->UpdateBuildingSuperAnim();
+	}
 }
 bool SkillStatus::RequestPlaceProduction(uint64_t skillId, const CellStruct& cell)
 {
@@ -871,6 +881,10 @@ void SkillStatus::MarkReadyOwnerConsumed(uint64_t ownerProductionId, uint64_t ne
 		if (prod.ReadyCount <= 0 && !prod.ProducingActive)
 		{
 			prod.State = SkillProductionState::Idle;
+		}
+		if (this->SuperAnimCandidateCount > 0)
+		{
+			this->UpdateBuildingSuperAnim();
 		}
 	};
 
@@ -1464,6 +1478,10 @@ void SkillStatus::FinalizePlacedProduction(uint64_t skillId)
 	it->second.Balance = it->second.TotalCost;
 	this->ReportUiChange(skillId, SkillUiChangeKind::ProductionPlace,
 		it->second.ReadyCount + 1, it->second.ReadyCount, "place");
+	if (this->SuperAnimCandidateCount > 0)
+	{
+		this->UpdateBuildingSuperAnim();
+	}
 }
 
 void SkillStatus::UpdateFactoryRuntime()
@@ -1645,6 +1663,652 @@ void SkillStatus::UpdateProductions()
 				TargetClass(this->pTechno), false);
 
 			this->StartNextInQueue(data->QueueName);
+		}
+	}
+}
+
+namespace
+{
+	inline bool IsSuperAnimExplicitNone(const std::string& value) noexcept
+	{
+		return _stricmp(value.c_str(), "none") == 0
+			|| _stricmp(value.c_str(), "<none>") == 0;
+	}
+
+	inline BuildingAnimSlot SuperStageToAnimSlot(SuperAnimStage stage) noexcept
+	{
+		switch (stage)
+		{
+		case SuperAnimStage::One:
+			return BuildingAnimSlot::Super;
+		case SuperAnimStage::Two:
+			return BuildingAnimSlot::SuperTwo;
+		case SuperAnimStage::Three:
+			return BuildingAnimSlot::SuperThree;
+		case SuperAnimStage::Four:
+			return BuildingAnimSlot::SuperFour;
+		default:
+			return BuildingAnimSlot::None;
+		}
+	}
+
+	inline const SkillSuperAnimStageData& GetSuperStageOverride(
+		const SkillSuperAnimData& sa, SuperAnimStage stage) noexcept
+	{
+		switch (stage)
+		{
+		case SuperAnimStage::Two:
+			return sa.Two;
+		case SuperAnimStage::Three:
+			return sa.Three;
+		case SuperAnimStage::Four:
+			return sa.Four;
+		case SuperAnimStage::One:
+		default:
+			return sa.One;
+		}
+	}
+
+	AnimTypeClass* ResolveSuperSlotAnimType(
+		const BuildingClass* building,
+		const SkillSuperAnimStageData& stageOverride,
+		BuildingAnimSlot slot,
+		bool damaged)
+	{
+		if (!building || !building->Type || slot == BuildingAnimSlot::None)
+		{
+			return nullptr;
+		}
+		if (!stageOverride.Anim.empty() && IsSuperAnimExplicitNone(stageOverride.Anim))
+		{
+			return nullptr;
+		}
+
+		const BuildingAnimStruct& art = building->Type->GetBuildingAnim(slot);
+		const char* chosen = nullptr;
+		if (damaged)
+		{
+			if (!stageOverride.AnimDamaged.empty())
+			{
+				if (IsSuperAnimExplicitNone(stageOverride.AnimDamaged))
+				{
+					return nullptr;
+				}
+				chosen = stageOverride.AnimDamaged.c_str();
+			}
+			else if (!stageOverride.Anim.empty())
+			{
+				chosen = stageOverride.Anim.c_str();
+			}
+			else
+			{
+				chosen = art.Damaged[0] ? art.Damaged : art.Anim;
+			}
+		}
+		else
+		{
+			chosen = !stageOverride.Anim.empty()
+				? stageOverride.Anim.c_str()
+				: art.Anim;
+		}
+
+		if (!chosen || !chosen[0] || IsSuperAnimExplicitNone(chosen))
+		{
+			return nullptr;
+		}
+		return AnimTypeClass::Find(chosen);
+	}
+
+	bool HasSuperSlotAnimDefined(
+		const BuildingClass* building,
+		const SkillSuperAnimStageData& stageOverride,
+		BuildingAnimSlot slot,
+		bool damaged)
+	{
+		return ResolveSuperSlotAnimType(building, stageOverride, slot, damaged) != nullptr
+			|| ResolveSuperSlotAnimType(building, stageOverride, slot, false) != nullptr;
+	}
+
+	void ClearAllSuperAnimSlots(BuildingClass* building, bool includeLowPower)
+	{
+		if (!building)
+		{
+			return;
+		}
+		static constexpr BuildingAnimSlot kSuperSlots[4] = {
+			BuildingAnimSlot::Super,
+			BuildingAnimSlot::SuperTwo,
+			BuildingAnimSlot::SuperThree,
+			BuildingAnimSlot::SuperFour
+		};
+		for (BuildingAnimSlot slot : kSuperSlots)
+		{
+			if (building->GetAnim(slot))
+			{
+				building->DestroyNthAnim(slot);
+			}
+		}
+		if (includeLowPower && building->GetAnim(BuildingAnimSlot::SuperLowPower))
+		{
+			building->DestroyNthAnim(BuildingAnimSlot::SuperLowPower);
+		}
+	}
+
+	AnimClass* EnsureSuperSlotAnimPlaying(
+		BuildingClass* building,
+		BuildingAnimSlot slot,
+		const SkillSuperAnimStageData& stageOverride,
+		AnimTypeClass* expectedType,
+		bool damaged,
+		bool resetFrameOnReplace,
+		bool infiniteLoop)
+	{
+		if (!building || !building->Type || slot == BuildingAnimSlot::None)
+		{
+			return nullptr;
+		}
+		if (!expectedType)
+		{
+			if (building->GetAnim(slot))
+			{
+				building->DestroyNthAnim(slot);
+			}
+			return nullptr;
+		}
+
+		AnimClass* current = building->GetAnim(slot);
+		if (!current || current->TimeToDie || current->Type != expectedType)
+		{
+			if (current && resetFrameOnReplace)
+			{
+				building->DestroyNthAnim(slot);
+				current = nullptr;
+			}
+
+			BuildingAnimStruct& artSlot = building->Type->GetBuildingAnim(slot);
+			const BuildingAnimStruct saved = artSlot;
+			artSlot.Anim[0] = '\0';
+			artSlot.Damaged[0] = '\0';
+			artSlot.Garrisoned[0] = '\0';
+			if (stageOverride.HasOffset)
+			{
+				artSlot.Position = stageOverride.Offset;
+			}
+			if (stageOverride.HasZAdjust)
+			{
+				artSlot.ZAdjust = stageOverride.ZAdjust;
+			}
+			if (stageOverride.HasYSort)
+			{
+				artSlot.YSort = stageOverride.YSort;
+			}
+			artSlot.Powered = false;
+			artSlot.PoweredLight = false;
+			artSlot.PoweredEffect = false;
+			artSlot.PoweredSpecial = false;
+
+			building->PlayAnim(expectedType->ID, slot, damaged, false, 0);
+			artSlot = saved;
+			current = building->GetAnim(slot);
+		}
+
+		if (current)
+		{
+			if (infiniteLoop)
+			{
+				current->RemainingIterations = 0xFF;
+			}
+			else if (current->RemainingIterations == 0xFF || current->RemainingIterations == 0)
+			{
+				current->RemainingIterations = 1;
+			}
+		}
+		return current;
+	}
+}
+
+bool SkillStatus::BuildingControlsSuperAnim(const BuildingClass* building)
+{
+	if (!building)
+	{
+		return false;
+	}
+	const SkillStatus* status = SkillStatus::From(building);
+	return status && status->ControlsBuildingSuperAnim();
+}
+
+void SkillStatus::RefreshSuperAnimWatchState()
+{
+	int candidates = 0;
+	BuildingClass* building = this->pTechno
+		? abstract_cast<BuildingClass*>(this->pTechno)
+		: nullptr;
+	if (building && building->GetTechnoType())
+	{
+		uint64_t pinnedId = 0;
+		if (TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(building->GetTechnoType()))
+		{
+			if (!typeData->SuperAnimSkill.empty())
+			{
+				SkillTypeRegistry::GetOrRegister(typeData->SuperAnimSkill);
+				pinnedId = SkillTypeRegistry::GetId(typeData->SuperAnimSkill);
+			}
+		}
+		for (const auto& [skillId, runtime] : this->Runtimes)
+		{
+			const SkillTypeData* data = runtime.Data
+				? runtime.Data : SkillTypeRegistry::Get(skillId);
+			if (!data)
+			{
+				continue;
+			}
+			if (data->SuperAnim.Enabled || (pinnedId != 0 && skillId == pinnedId))
+			{
+				++candidates;
+			}
+		}
+	}
+
+	this->SuperAnimCandidateCount = candidates;
+	if (candidates == 0
+		&& (this->SuperAnimState.Stage != 0
+			|| this->SuperAnimState.OfflineStopped
+			|| this->SuperAnimState.OfflinePaused
+			|| this->SuperAnimState.HidIdleAnim))
+	{
+		this->StopBuildingSuperAnim(building);
+	}
+}
+
+const SkillRuntime* SkillStatus::SelectDrivingSuperAnimRuntime(const SkillTypeData*& outData) const
+{
+	outData = nullptr;
+	TechnoClass* ownerTechno = const_cast<SkillStatus*>(this)->pTechno;
+	if (!ownerTechno || ownerTechno->WhatAmI() != AbstractType::Building)
+	{
+		return nullptr;
+	}
+
+	uint64_t pinnedId = 0;
+	if (TechnoTypeClass* technoType = ownerTechno->GetTechnoType())
+	{
+		if (TechnoTypeExt::TypeData* typeData =
+			GetTypeData<TechnoTypeExt, TechnoTypeExt::TypeData>(technoType))
+		{
+			if (!typeData->SuperAnimSkill.empty())
+			{
+				pinnedId = SkillTypeRegistry::GetId(typeData->SuperAnimSkill);
+			}
+		}
+	}
+
+	if (pinnedId != 0)
+	{
+		auto pinnedIt = this->Runtimes.find(pinnedId);
+		if (pinnedIt != this->Runtimes.end())
+		{
+			const SkillTypeData* data = pinnedIt->second.Data
+				? pinnedIt->second.Data : SkillTypeRegistry::Get(pinnedId);
+			if (data)
+			{
+				outData = data;
+				return &pinnedIt->second;
+			}
+		}
+	}
+
+	const SkillRuntime* bestRuntime = nullptr;
+	const SkillTypeData* bestData = nullptr;
+	for (const auto& [skillId, runtime] : this->Runtimes)
+	{
+		const SkillTypeData* data = runtime.Data
+			? runtime.Data : SkillTypeRegistry::Get(skillId);
+		if (!data || !data->SuperAnim.Enabled)
+		{
+			continue;
+		}
+		if (!bestRuntime
+			|| data->SuperAnim.Priority > bestData->SuperAnim.Priority
+			|| (data->SuperAnim.Priority == bestData->SuperAnim.Priority
+				&& runtime.Order < bestRuntime->Order))
+		{
+			bestRuntime = &runtime;
+			bestData = data;
+		}
+	}
+	outData = bestData;
+	return bestRuntime;
+}
+
+int SkillStatus::ComputeSuperAnimRemainingFrames(
+	const SkillTypeData* data, const SkillRuntime& runtime) const
+{
+	if (!data)
+	{
+		return INT_MAX;
+	}
+
+	SkillStatus* self = const_cast<SkillStatus*>(this);
+	if (self->EvaluateAvailability(data) != SkillAvailability::Available
+		|| !self->CheckPreconditions(data))
+	{
+		return INT_MAX;
+	}
+
+	if (IsProductionSkill(data))
+	{
+		auto prodIt = this->Productions.find(data->Id);
+		if (prodIt != this->Productions.end())
+		{
+			const ProductionRuntime& prod = prodIt->second;
+			if (prod.ReadyCount > 0)
+			{
+				return 0;
+			}
+			if (prod.ProducingActive
+				|| prod.State == SkillProductionState::Producing
+				|| prod.State == SkillProductionState::OnHoldManual
+				|| prod.State == SkillProductionState::OnHoldNoFunds)
+			{
+				const int total = prod.TotalSteps > 0
+					? prod.TotalSteps : this->GetProductionDuration(data->Id);
+				return std::max(1, total - prod.Progress);
+			}
+		}
+		return INT_MAX;
+	}
+
+	if (this->FindReadyChannelIndex(data, runtime) >= 0)
+	{
+		return 0;
+	}
+
+	int blockingCd = 0;
+	int rechargeRemain = 0;
+	int rechargeDur = 0;
+	this->GetEffectiveClockState(data, runtime, blockingCd, rechargeRemain, rechargeDur);
+
+	if (data->MaxCharges > 0)
+	{
+		const int charges = this->GetEffectiveChargeCount(data, runtime);
+		if (charges > 0)
+		{
+			return std::max(1, blockingCd);
+		}
+		if (rechargeRemain > 0)
+		{
+			return std::max(1, std::max(blockingCd, rechargeRemain));
+		}
+		return INT_MAX;
+	}
+
+	const int remainCd = blockingCd > 0 ? blockingCd : rechargeRemain;
+	return remainCd > 0 ? remainCd : 0;
+}
+
+void SkillStatus::StopBuildingSuperAnim(BuildingClass* building)
+{
+	if (!building && this->pTechno)
+	{
+		building = abstract_cast<BuildingClass*>(this->pTechno);
+	}
+	if (building && building->IsAlive)
+	{
+		ClearAllSuperAnimSlots(building, true);
+		if (this->SuperAnimState.HidIdleAnim)
+		{
+			bool factoryHidingIdle = false;
+			auto doorIt = this->FactoryDoors.find(building->UniqueID);
+			if (doorIt != this->FactoryDoors.end() && doorIt->second.Active)
+			{
+				if (const SkillTypeData* doorSkill = SkillTypeRegistry::Get(doorIt->second.SkillId))
+				{
+					factoryHidingIdle = doorSkill->Factory.HideIdleAnim;
+				}
+			}
+			if (!factoryHidingIdle)
+			{
+				if (AnimClass* pIdle = building->GetAnim(BuildingAnimSlot::Idle))
+				{
+					pIdle->Invisible = false;
+				}
+			}
+		}
+		building->MarkForRedraw();
+	}
+	this->SuperAnimState = {};
+}
+
+void SkillStatus::UpdateBuildingSuperAnim()
+{
+	BuildingClass* building = this->pTechno
+		? abstract_cast<BuildingClass*>(this->pTechno)
+		: nullptr;
+	if (!building || !building->Type)
+	{
+		this->SuperAnimState = {};
+		return;
+	}
+
+	// Do not display SuperAnim while building is in limbo, buildup construction, or selling.
+	if (!building->IsAlive
+		|| building->InLimbo
+		|| !building->ActuallyPlacedOnMap
+		|| building->CurrentMission == Mission::Construction
+		|| building->BState == BStateType::Construction
+		|| building->CurrentMission == Mission::Selling)
+	{
+		if (this->SuperAnimState.Stage != 0
+			|| this->SuperAnimState.OfflineStopped
+			|| this->SuperAnimState.OfflinePaused
+			|| this->SuperAnimState.HidIdleAnim)
+		{
+			this->StopBuildingSuperAnim(building);
+		}
+		return;
+	}
+
+	const SkillTypeData* data = nullptr;
+	const SkillRuntime* runtime = this->SelectDrivingSuperAnimRuntime(data);
+	if (!runtime || !data)
+	{
+		if (this->SuperAnimState.Stage != 0
+			|| this->SuperAnimState.OfflineStopped
+			|| this->SuperAnimState.OfflinePaused
+			|| this->SuperAnimState.HidIdleAnim)
+		{
+			this->StopBuildingSuperAnim(building);
+		}
+		return;
+	}
+
+	const SkillSuperAnimData& sa = data->SuperAnim;
+	const bool damaged = !building->IsGreenHP();
+
+	if (this->SuperAnimState.ActiveSkillId != data->Id)
+	{
+		if (this->SuperAnimState.ActiveSkillId != 0)
+		{
+			ClearAllSuperAnimSlots(building, true);
+		}
+		this->SuperAnimState.ActiveSkillId = data->Id;
+		this->SuperAnimState.Stage = static_cast<uint8_t>(SuperAnimStage::None);
+		this->SuperAnimState.OfflineStopped = false;
+		this->SuperAnimState.OfflinePaused = false;
+	}
+
+	// Manage HideIdleAnim transition cleanly alongside FactoryDoors.
+	if (sa.HideIdleAnim)
+	{
+		if (AnimClass* pIdle = building->GetAnim(BuildingAnimSlot::Idle))
+		{
+			pIdle->Invisible = true;
+		}
+		this->SuperAnimState.HidIdleAnim = true;
+	}
+	else if (this->SuperAnimState.HidIdleAnim)
+	{
+		bool factoryHidingIdle = false;
+		auto doorIt = this->FactoryDoors.find(building->UniqueID);
+		if (doorIt != this->FactoryDoors.end() && doorIt->second.Active)
+		{
+			if (const SkillTypeData* doorSkill = SkillTypeRegistry::Get(doorIt->second.SkillId))
+			{
+				factoryHidingIdle = doorSkill->Factory.HideIdleAnim;
+			}
+		}
+		if (!factoryHidingIdle)
+		{
+			if (AnimClass* pIdle = building->GetAnim(BuildingAnimSlot::Idle))
+			{
+				pIdle->Invisible = false;
+			}
+		}
+		this->SuperAnimState.HidIdleAnim = false;
+	}
+
+	const bool hasOne = HasSuperSlotAnimDefined(building, sa.One, BuildingAnimSlot::Super, damaged);
+	const bool hasTwo = HasSuperSlotAnimDefined(building, sa.Two, BuildingAnimSlot::SuperTwo, damaged);
+	const bool hasThree = HasSuperSlotAnimDefined(building, sa.Three, BuildingAnimSlot::SuperThree, damaged);
+	const bool hasFour = HasSuperSlotAnimDefined(building, sa.Four, BuildingAnimSlot::SuperFour, damaged);
+	if (!hasOne && !hasTwo && !hasThree && !hasFour)
+	{
+		return;
+	}
+
+	SuperAnimStage stage = static_cast<SuperAnimStage>(this->SuperAnimState.Stage);
+	const int remainingFrames = this->ComputeSuperAnimRemainingFrames(data, *runtime);
+	const int thresholdFrames = SkillLogic::ResolveSuperAnimChargedThresholdFrames(
+		sa.ChargedDuration, sa.ChargedAnimTime, building->Type->ChargedAnimTime);
+	const bool wantCharged = remainingFrames <= thresholdFrames;
+
+	// Initialize starting stage once placed / after GrandOpening before evaluating power state.
+	bool stageChanged = false;
+	if (stage == SuperAnimStage::None)
+	{
+		stage = SkillLogic::ComputeSuperAnimNextStage(
+			SuperAnimStage::None, wantCharged, hasOne, hasTwo, hasThree, hasFour, false);
+		this->SuperAnimState.Stage = static_cast<uint8_t>(stage);
+		stageChanged = (stage != SuperAnimStage::None);
+	}
+	if (stage == SuperAnimStage::None)
+	{
+		return;
+	}
+
+	const BuildingAnimSlot currentSlot = SuperStageToAnimSlot(stage);
+	const BuildingAnimStruct& artSlot = building->Type->GetBuildingAnim(currentSlot);
+	const bool usePoweredSpecial = (sa.PoweredSpecial >= 0)
+		? (sa.PoweredSpecial != 0)
+		: (building->Type->PoweredSpecial || artSlot.PoweredSpecial || artSlot.PoweredEffect);
+	const bool usePowered = (sa.Powered >= 0)
+		? (sa.Powered != 0)
+		: ((building->Type->Powered && artSlot.Powered) || artSlot.PoweredLight);
+	const bool empOrDeactivated = building->Deactivated || building->IsUnderEMP();
+	const bool lowPowerOrSwitchedOff = !building->IsPowerOnline() || !building->StuffEnabled;
+	const bool isOffline = empOrDeactivated
+		|| ((usePowered || usePoweredSpecial) && lowPowerOrSwitchedOff);
+
+	if (isOffline)
+	{
+		if (usePoweredSpecial)
+		{
+			ClearAllSuperAnimSlots(building, false);
+			this->SuperAnimState.OfflineStopped = true;
+			this->SuperAnimState.OfflinePaused = false;
+
+			const bool showLowPower = (stage == SuperAnimStage::Three) || sa.LowPower.HasAnyOverride();
+			AnimTypeClass* lowPowerType = showLowPower
+				? ResolveSuperSlotAnimType(building, sa.LowPower, BuildingAnimSlot::SuperLowPower, damaged)
+				: nullptr;
+			EnsureSuperSlotAnimPlaying(
+				building, BuildingAnimSlot::SuperLowPower, sa.LowPower,
+				lowPowerType, damaged, false, true);
+			return;
+		}
+
+		if (building->GetAnim(BuildingAnimSlot::SuperLowPower))
+		{
+			building->DestroyNthAnim(BuildingAnimSlot::SuperLowPower);
+		}
+		const SkillSuperAnimStageData& stageOverride = GetSuperStageOverride(sa, stage);
+		AnimTypeClass* expectedType = ResolveSuperSlotAnimType(building, stageOverride, currentSlot, damaged);
+		const bool infiniteLoop = (stage == SuperAnimStage::One || stage == SuperAnimStage::Three);
+		if (AnimClass* pAnim = EnsureSuperSlotAnimPlaying(
+			building, currentSlot, stageOverride, expectedType, damaged, stageChanged, infiniteLoop))
+		{
+			pAnim->PowerOff = true;
+		}
+		this->SuperAnimState.OfflinePaused = true;
+		this->SuperAnimState.OfflineStopped = false;
+		return;
+	}
+
+	// Building is online: wake up from any previous offline state BEFORE checking
+	// whether a one-shot transition animation has naturally completed.
+	const bool wokeFromOfflineStop = this->SuperAnimState.OfflineStopped;
+	if (this->SuperAnimState.OfflineStopped || this->SuperAnimState.OfflinePaused)
+	{
+		this->SuperAnimState.OfflineStopped = false;
+		this->SuperAnimState.OfflinePaused = false;
+		if (building->GetAnim(BuildingAnimSlot::SuperLowPower))
+		{
+			building->DestroyNthAnim(BuildingAnimSlot::SuperLowPower);
+		}
+	}
+
+	bool transitionFinished = false;
+	if (!stageChanged && !wokeFromOfflineStop
+		&& (stage == SuperAnimStage::Two || stage == SuperAnimStage::Four))
+	{
+		AnimClass* transAnim = building->GetAnim(currentSlot);
+		transitionFinished = (transAnim == nullptr || transAnim->TimeToDie);
+	}
+
+	const SuperAnimStage nextStage = SkillLogic::ComputeSuperAnimNextStage(
+		stage, wantCharged, hasOne, hasTwo, hasThree, hasFour, transitionFinished);
+	if (nextStage != stage)
+	{
+		stage = nextStage;
+		this->SuperAnimState.Stage = static_cast<uint8_t>(stage);
+		stageChanged = true;
+	}
+
+	if (stage == SuperAnimStage::None)
+	{
+		ClearAllSuperAnimSlots(building, true);
+		return;
+	}
+
+	const BuildingAnimSlot activeSlot = SuperStageToAnimSlot(stage);
+	static constexpr BuildingAnimSlot kAllSuperSlots[4] = {
+		BuildingAnimSlot::Super,
+		BuildingAnimSlot::SuperTwo,
+		BuildingAnimSlot::SuperThree,
+		BuildingAnimSlot::SuperFour
+	};
+	for (BuildingAnimSlot slot : kAllSuperSlots)
+	{
+		if (slot != activeSlot && building->GetAnim(slot))
+		{
+			building->DestroyNthAnim(slot);
+		}
+	}
+	if (building->GetAnim(BuildingAnimSlot::SuperLowPower))
+	{
+		building->DestroyNthAnim(BuildingAnimSlot::SuperLowPower);
+	}
+
+	const SkillSuperAnimStageData& activeOverride = GetSuperStageOverride(sa, stage);
+	AnimTypeClass* expectedType = ResolveSuperSlotAnimType(building, activeOverride, activeSlot, damaged);
+	const bool infiniteLoop = (stage == SuperAnimStage::One || stage == SuperAnimStage::Three);
+	if (AnimClass* pAnim = EnsureSuperSlotAnimPlaying(
+		building, activeSlot, activeOverride, expectedType, damaged, stageChanged, infiniteLoop))
+	{
+		if (pAnim->PowerOff)
+		{
+			pAnim->PowerOff = false;
 		}
 	}
 }

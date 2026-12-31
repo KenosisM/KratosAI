@@ -48,6 +48,7 @@
    - 5.13 自动施法
    - 5.14 Production
    - 5.15 Factory
+   - 5.16 建筑技能 SuperAnim
 6. AE：Skill 效果器
 7. AE：CommandLink 指令链
 
@@ -80,6 +81,7 @@ UI.FocusKey=192 ; 循环本地面板的按键，值为虚拟键码，按下沿�
 ```ini
 Skills= ; 该类型拥有的技能段名列表，逗号分隔；空=该类型没有任何技能；其他可用值：技能段名=引用该技能定义并让该类型拥有它
 UI.CommandSets= ; 该类型绑定的顶层 CommandSet 段名列表，逗号分隔；空=该类型不参与任何技能面板；其他可用值：CommandSet 段名=引用该面板定义，多套 Set 按 UI.Group 归并到同一块面板
+SuperAnim.Skill= ; 仅建筑生效（别名 Skill.SuperAnim=）：显式指定驱动该建筑 SuperAnim 四阶段动画的技能段名；空=从该建筑已拥有的启用了 Skill.SuperAnim 的技能里按优先级自动选取
 ```
 
 技能段要能被当成技能，段内至少要有 `Skill.Name`、`Skill.Type`、`Skill.Cast.AttachEffects`、`Skill.Cast.Weapon` 之一，四者都没有时该段读不出来，引用了也不报错、只是不产生技能。CommandSet 段要能被当成面板，段内至少要有 `UI.Buttons`、`UI.Slot1`、`UI.Layout`、`UI.Collect`、`UI.CollectTags`、`UI.OverrideOriginal`、`UI.RevealToAll` 之一。按钮只在单位确实拥有对应技能、且技能当前可见时才出现，单位类型写了技能不等于按钮一定在。
@@ -732,7 +734,7 @@ Skill.QueueName= ; 订单队列名，同一施法者上的同名队列共用一�
 
 读条、完成读条、排队都不扣充能，真正扣充能只有两处：建筑放置成功时扣 1 点，待用被接续技能消耗时扣 1 点；没写 `Skill.MaxCharges` 时既没有充能上限，也没有充能可扣。右键生产按钮按当前进度撤销一步：读条中或缺资金暂停时转成手动暂停，有排队订单时取消该技能最新的一条排队订单，手动暂停中时取消这一单并退回已付资金，有待用时取消一件待用并退回该件全额资金。
 
-左键点生产按钮的优先级是：有手动暂停时先把该按钮下的暂停全部恢复，本次不再下单；否则优先消耗待用（`Building` 进放置、待用接续进下一技能的指向选择），本次同样不再下单；两者都没有才下单。`Skill.SelectCaster=All` 时每个可用施法者各下一单；`Skill.SelectCaster=Nearest` 时只让该队列剩余生产时间最少的施法者接单，剩余生产时间等于在制订单的剩余帧数加上该队列里所有排队订单的满时长，并排除该队列已有暂停订单（手动暂停或缺资金暂停）的施法者。按住 Shift 左键一次下 5 单，`Nearest` 下 5 单都给剩余生产时间最少的那个施法者，`All` 下每个施法者各 5 单。
+左键点生产按钮的优先级是：有手动暂停时先把该按钮下的暂停全部恢复，本次不再下单；否则优先消耗待用（`Building` 进放置、待用接续进下一技能的指向选择），本次同样不再下单；两者都没有才下单。`Skill.SelectCaster=All` 时每个可用施法者各下一单；`Skill.SelectCaster=Nearest` 时只让该队列剩余生产时间最少的施法者接单，剩余生产时间等于在制订单的剩余帧数加上该队列里所有排队订单的满时长，并排除该队列已有暂停订单（手动暂停或缺资金暂停）的施法者。按住 Shift 左键一次下 5 单：`Nearest` 下视同连续点击 5 次，逐单动态分配给当前预计剩余生产时间最少的施法者；`All` 下每个施法者各 5 单。
 
 提示音只在自己单位的按钮上播：开工播 EVA_Building（该技能此前没有在制、排队与待用时才播），读完播 EVA_ConstructionComplete（Factory 类型不播它，改为在单位生成时播 EVA_UnitReady），手动暂停播 EVA_OnHold，取消订单与取消待用播 EVA_Canceled；下单被拒与放置失败没有提示音。
 
@@ -792,6 +794,32 @@ Skill.Factory.Air.Over.YSort=0 ; 空中组门上动画的 Y 排序偏移；其�
 `SpawnFacing` 在生成当帧设置，有炮塔的单位同时设置炮塔朝向。N、NE、E、SE、S、SW、W、NW 与全称都接受，也接受 0-255 的数字；数字会夹到 -1..255，负数一律视为不修改；非关键字按数字解析，解析不出来按 0（北）。不写时为东。
 
 Factory 的边界：SpawnCell 是相对工厂左上角格的偏移，第三参数是叠加到该格地面 Z 的 lepton 高度，只写两参数时高度为 0；ExitFLH 是相对生成单位当时坐标的 FLH；`MoveTime` 写 0 与 1 等价，都是下一帧到点；`MoveToExit=No` 且没有附加效果接管时，单位会停在 SpawnCell 的生成高度；出厂流程不等待附加效果结束；施法者不是建筑、`UnitType` 为空、找不到或写成建筑类型时，这一单直接作废，不生成单位；`SpawnInitialDelay` 期间地图上没有单位，工厂死亡或进出场会让这次生成作废；单位或工厂在出厂途中消失时，这次出厂直接丢弃，不再恢复占格；Factory 不产生待用、不消耗充能，订单上限仍按当前充能数量算；读条完成不播完成提示，单位真正生成时播单位就绪提示 EVA_UnitReady。
+
+### 5.16 建筑技能 SuperAnim
+
+仅对建筑（`BuildingClass`）生效。用于让建筑技能驱动与原版超武 `SuperAnim` ~ `SuperAnimFour` 完全一致的四阶段充能外观状态机：既可直接复用建筑在 `artmd.ini` 中配置的 `SuperAnim`、`SuperAnimTwo`、`SuperAnimThree`、`SuperAnimFour`、`SuperLowPower`（含 `Damaged`、`X/Y`、`ZAdjust`、`YSort`、`Powered`）及 `rulesmd.ini` 中的 `ChargedAnimTime`，也可在 `[Skill]` 段逐阶段覆盖。
+
+```ini
+Skill.SuperAnim=No ; 是否由本技能驱动持有建筑的 SuperAnim 四阶段动画（别名 Skill.SuperAnim.Enable=）；若本段填写了任意 Skill.SuperAnim.* 子键且未显式写 No，则自动视为 Yes
+Skill.SuperAnim.Priority=0 ; 同一建筑拥有多个启用 SuperAnim 的技能且建筑未指定 SuperAnim.Skill= 时的选取优先级；数值大者优先，同优先级取建筑最先获得的技能
+Skill.SuperAnim.ChargedDuration=-1 ; 距离就绪剩余多少帧时切入预备/就绪态（One -> Two -> Three），别名 Skill.SuperAnim.ChargedFrames；>=0 时优先于 ChargedAnimTime
+Skill.SuperAnim.ChargedAnimTime=-1 ; 按原版分钟口径指定切入预备/就绪态的剩余时间（1.0 = 900 帧）；<0 时回退读取建筑类型的 ChargedAnimTime，建筑也未配置时按 0 帧（即完全就绪时切换）
+Skill.SuperAnim.Powered= ; 断电/关闭电源时是否暂停动画并冻结阶段推进；留空=继承建筑 Powered 与 artmd 槽位设置；Yes=断电暂停；No=断电不暂停（EMP/瘫痪仍暂停）
+Skill.SuperAnim.PoweredSpecial= ; 断电/EMP 时是否隐藏 SuperAnim 并在就绪态改播 SuperLowPower；留空=继承建筑 PoweredSpecial / PoweredEffect；Yes=启用；No=关闭
+Skill.SuperAnim.HideIdleAnim=No ; SuperAnim 生效期间是否隐藏建筑的 IdleAnim；Yes=隐藏并在技能移除或卖建筑时恢复（与 Factory 门动画互不抢占）；No=不隐藏
+Skill.SuperAnim.<S>.Anim= ; 覆盖阶段 <S> 的正常动画（<S> 取 One/Two/Three/Four/LowPower，前四阶段亦支持别名 1/2/3/4）；留空=回退建筑 artmd 对应槽位；写 none=显式禁用该阶段动画
+Skill.SuperAnim.<S>.AnimDamaged= ; 覆盖阶段 <S> 的黄血受损动画（别名 Damaged）；留空=若写了本阶段 Anim 则用该 Anim，否则回退建筑 artmd 对应 Damaged 动画
+Skill.SuperAnim.<S>.Offset= ; 覆盖阶段 <S> 相对建筑渲染原点的像素偏移 X,Y（亦支持分开写 .X 与 .Y）；留空=回退建筑 artmd 对应槽位 X/Y
+Skill.SuperAnim.<S>.ZAdjust= ; 覆盖阶段 <S> 的 ZAdjust；留空=回退建筑 artmd 对应槽位 ZAdjust
+Skill.SuperAnim.<S>.YSort= ; 覆盖阶段 <S> 的 YSort；留空=回退建筑 artmd 对应槽位 YSort
+```
+
+四阶段状态流转与剩余时间口径：
+
+- `One`（对应 `SuperAnim`）：未就绪/冷却中/充能中/无待用产品时的循环动画；`Two`（对应 `SuperAnimTwo`）：进入就绪阈值时的单次展开过渡动画，播完自动进 `Three`；`Three`（对应 `SuperAnimThree`）：就绪态循环动画；`Four`（对应 `SuperAnimFour`）：技能释放、消耗完充能/待用或前置失效退回未就绪时的单次收回过渡动画，播完自动回 `One`。
+- 若未配置 `Two` 或 `Four`（或写为 `none`），状态机自动在 `One` 与 `Three` 之间直接切换；展开/收回途中状态反转时也会立即平滑切向反向过渡。
+- 建造展开（`Mission::Construction`）与变卖收起（`Mission::Selling`）期间自动清空并不播放 `SuperAnim`，建造完成后按当时是否就绪直接进入 `One` 或 `Three`；若该建筑同时带有原版 `SuperWeapon=`，技能接管期间自动屏蔽原版超武对 `SuperAnim` 槽位的改写。
+- 各技能类型的剩余帧数计算：普通无充能技能取剩余冷却（多通道取最早就绪通道）；充能技能在有可用充能时取阻塞冷却（无冷却即为 `0`），无充能时取最早一层充能完成剩余帧数（不自动回充且层数为 0 时视为无限大，停在 `One`）；`Production` / `Factory` 技能在 `ReadyCount > 0` 时为 `0`，在制或暂停订单中为当前订单剩余帧数，空闲且无待用时停在 `One`；当前置建筑/科技或可用性不满足时统一视为未就绪（停在 `One`）。
 
 ## 六、AE：Skill 效果器
 

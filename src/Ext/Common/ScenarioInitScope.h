@@ -10,6 +10,9 @@ public:
 	ScenarioInitScope() noexcept;
 	~ScenarioInitScope() noexcept;
 
+	static int ActiveDepth() noexcept;
+	static bool IsRealScenarioInit() noexcept;
+
 	ScenarioInitScope(const ScenarioInitScope&) = delete;
 	ScenarioInitScope& operator=(const ScenarioInitScope&) = delete;
 	ScenarioInitScope(ScenarioInitScope&&) = delete;

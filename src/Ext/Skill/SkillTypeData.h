@@ -134,6 +134,40 @@ struct SkillFactoryData
 	FactoryAnimData AirOver{};
 };
 
+struct SkillSuperAnimStageData
+{
+	std::string Anim{};
+	std::string AnimDamaged{};
+	Point2D Offset{ 0, 0 };
+	bool HasOffset = false;
+	int ZAdjust = 0;
+	bool HasZAdjust = false;
+	int YSort = 0;
+	bool HasYSort = false;
+
+	bool HasAnyOverride() const noexcept
+	{
+		return !Anim.empty() || !AnimDamaged.empty()
+			|| HasOffset || HasZAdjust || HasYSort;
+	}
+};
+
+struct SkillSuperAnimData
+{
+	bool Enabled = false;
+	int Priority = 0;
+	int ChargedDuration = -1;       // 帧数（>= 0 时优先使用）
+	double ChargedAnimTime = -1.0;  // 分钟数（1.0 = 900 帧；< 0 时回退建筑 ChargedAnimTime）
+	int Powered = -1;               // -1=继承建筑/Art，0=不受断电暂停，1=断电暂停
+	int PoweredSpecial = -1;        // -1=继承建筑/Art，0=否，1=断电隐藏并播放 SuperLowPower
+	bool HideIdleAnim = false;
+	SkillSuperAnimStageData One{};
+	SkillSuperAnimStageData Two{};
+	SkillSuperAnimStageData Three{};
+	SkillSuperAnimStageData Four{};
+	SkillSuperAnimStageData LowPower{};
+};
+
 enum class SkillProductionState : int
 {
 	Idle = 0,
@@ -405,6 +439,7 @@ struct SkillTypeData
 	std::string QueueName{};
 	std::vector<std::string> ProductionAttachEffects{};
 	SkillFactoryData Factory{};
+	SkillSuperAnimData SuperAnim{};
 	int InitialCooldown = 0;
 	int Cooldown = 0;
 	int InitialCharges = 0;

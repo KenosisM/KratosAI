@@ -55,6 +55,7 @@ namespace SkillValidateCore
 		std::vector<std::string> OccupyEliteSkills{};
 		std::vector<std::string> PassengerSkills{};
 		std::vector<std::string> PassengerEliteSkills{};
+		std::string SuperAnimSkill{};
 		std::vector<std::string> CommandSets{};
 	};
 
@@ -386,6 +387,12 @@ namespace SkillValidateCore
 			checkList(techno.OccupyEliteSkills, "TechnoType.Occupy.EliteSkills");
 			checkList(techno.PassengerSkills, "TechnoType.Passenger.Skills");
 			checkList(techno.PassengerEliteSkills, "TechnoType.Passenger.EliteSkills");
+			if (!techno.SuperAnimSkill.empty())
+			{
+				Detail::ValidateSkillNode(src, techno.SuperAnimSkill,
+					"TechnoType.SuperAnim.Skill", techno.ID.c_str(),
+					visitedSkills, onIssue, warnings);
+			}
 
 			for (const std::string& setName : techno.CommandSets)
 			{

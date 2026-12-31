@@ -157,13 +157,13 @@ DEFINE_HOOK(0x4AE51E, DisplayClass_GetToolTip_SkillUI, 0x6)
 	enum { ApplyToolTip = 0x4AE69D };
 
 	SkillButton* button = SkillUIManager::Instance.GetCurrentButton();
-	if (button && button->Button)
+	if (button && button->Button && !button->SidebarSurface)
 	{
 		R->EAX(reinterpret_cast<unsigned int>(button->GetTooltipText()));
 		return ApplyToolTip;
 	}
 
-	if (SkillUIManager::Instance.IsMouseOver())
+	if (SkillUIManager::Instance.IsMouseOver() && !OriginalSidebar::IsCursorOverSidebar())
 	{
 		R->EAX(0);
 		return ApplyToolTip;
@@ -720,6 +720,95 @@ DEFINE_HOOK(0x7010D0, TechnoClass_CanPlayerFire_OccupantSkill, 0x9)
 			R->AL(1);
 			return ReturnAl;
 		}
+	}
+	return 0;
+}
+
+// ----------------------------------------------------------------------------
+// Real-time House Inventory & Building Upgrade Prerequisite Refresh Hooks
+// ----------------------------------------------------------------------------
+
+// HouseClass::AddTracking / Tracking_Add (0x4FF700, 6 bytes: `push ebx; push esi; mov esi, [esp+0Ch]`)
+// Fires whenever Owned*Types (CountOwnedNow) increments for any techno.
+DEFINE_HOOK(0x4FF700, HouseClass_AddTracking_SkillUI, 0x6)
+{
+	GET(HouseClass*, pHouse, ECX);
+	SkillUIManager::NotifyHouseInventoryChanged(pHouse);
+	return 0;
+}
+
+// HouseClass::RemoveTracking / Tracking_Remove (0x4FF550, 5 bytes: `push esi; mov esi, [esp+8]`)
+// Fires whenever Owned*Types (CountOwnedNow) decrements for any techno.
+DEFINE_HOOK(0x4FF550, HouseClass_RemoveTracking_SkillUI, 0x5)
+{
+	GET(HouseClass*, pHouse, ECX);
+	SkillUIManager::NotifyHouseInventoryChanged(pHouse);
+	return 0;
+}
+
+// HouseClass::RegisterGain / Tracking_Active_Add (0x502A80, 8 bytes: `sub esp, 10h; push esi; mov esi, [esp+18h]`)
+// Fires inside TechnoClass::Unlimbo / SetOwningHouse whenever Active*Types (CountOwnedAndPresent) increments.
+DEFINE_HOOK(0x502A80, HouseClass_RegisterGain_SkillUI, 0x8)
+{
+	GET(HouseClass*, pHouse, ECX);
+	SkillUIManager::NotifyHouseInventoryChanged(pHouse);
+	return 0;
+}
+
+// HouseClass::RegisterLoss / Tracking_Active_Remove (0x5025F0, 5 bytes: `sub esp, 14h; push ebx; push esi`)
+// Fires inside TechnoClass::Limbo / SetOwningHouse whenever Active*Types (CountOwnedAndPresent) decrements.
+DEFINE_HOOK(0x5025F0, HouseClass_RegisterLoss_SkillUI, 0x5)
+{
+	GET(HouseClass*, pHouse, ECX);
+	SkillUIManager::NotifyHouseInventoryChanged(pHouse);
+	return 0;
+}
+
+// BuildingClass::Unlimbo power-up upgrade attachment (0x4409E2, 7 bytes: `mov [edi+eax*4+5E8h], ecx`)
+// Power-up upgrades attach to `building->Upgrades` and immediately Delete_Me() before BASECLASS::Unlimbo.
+DEFINE_HOOK(0x4409E2, BuildingClass_Unlimbo_AttachUpgrade_SkillUI, 0x7)
+{
+	GET(BuildingClass*, pCoreBuilding, EDI);
+	if (pCoreBuilding && pCoreBuilding->Owner)
+	{
+		SkillUIManager::NotifyHouseInventoryChanged(pCoreBuilding->Owner);
+	}
+	return 0;
+}
+
+// BuildingClass::Remove_Upgrade (0x451690, 10 bytes: `push ebx; push esi; mov esi, ecx; mov al, [esi+702h]`)
+DEFINE_HOOK(0x451690, BuildingClass_RemoveUpgrade_SkillUI, 0xA)
+{
+	GET(BuildingClass*, pCoreBuilding, ECX);
+	if (pCoreBuilding && pCoreBuilding->Owner)
+	{
+		SkillUIManager::NotifyHouseInventoryChanged(pCoreBuilding->Owner);
+	}
+	return 0;
+}
+
+// Prevent vanilla SuperWeapon SuperAnim startup/ticks from overriding buildings
+// whose SuperAnim slots are actively driven by a Kratos building skill.
+// 1) BuildingClass::Grand_Opening (0x4463F0, 6 bytes: `mov eax, [ebp+520h]`)
+DEFINE_HOOK(0x4463F0, BuildingClass_GrandOpening_SkillSuperAnim, 0x6)
+{
+	enum { SkipVanillaSuperAnim = 0x446580 };
+	GET(BuildingClass*, pBuilding, EBP);
+	if (pBuilding && SkillStatus::BuildingControlsSuperAnim(pBuilding))
+	{
+		return SkipVanillaSuperAnim;
+	}
+	return 0;
+}
+
+// 2) BuildingClass::UpdateAnimations / Animation_AI (0x450F9E, 6 bytes: `mov eax, [esi+520h]`)
+DEFINE_HOOK(0x450F9E, BuildingClass_UpdateAnimations_SkillSuperAnim, 0x6)
+{
+	enum { SkipVanillaSuperAnim = 0x451145 };
+	GET(BuildingClass*, pBuilding, ESI);
+	if (pBuilding && SkillStatus::BuildingControlsSuperAnim(pBuilding))
+	{
+		return SkipVanillaSuperAnim;
 	}
 	return 0;
 }

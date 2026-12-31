@@ -46,7 +46,6 @@ namespace OriginalSidebar
 	bool HitTest(const Point2D& point);
 	bool IsCursorOverSidebar();
 	void ScrollActiveTab(int delta);
-	void SyncSkillTooltip();
 	void QueueClick(const Point2D& point, GadgetFlag flags);
 	void ProcessPendingClick();
 	void LayoutPanels();

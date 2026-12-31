@@ -65,6 +65,7 @@ namespace SkillUiBus
 	void PublishHouseInventoryChanged(HouseClass* house);
 	void PublishHouseTechChanged(HouseClass* house);
 	void PublishContainerMembersChanged(TechnoClass* container);
+	void ConsumePendingProductionAdd(DWORD unitId, uint64_t skillId);
 
 	void RequestPlayerTargeting(uint64_t skillId, uint8_t targetKind,
 		const std::vector<TechnoClass*>& casters);

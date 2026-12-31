@@ -1,4 +1,5 @@
 #include "SkillUIInternal.h"
+#include <Ext/Common/ScenarioInitScope.h>
 
 using namespace SkillUIDetail;
 
@@ -2168,6 +2169,14 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 
 	if (!this->IsGlobalIndexReady())
 	{
+		std::map<std::string, UnitKey> previousFocus{};
+		for (const auto& [groupId, group] : this->Groups)
+		{
+			if (group.Global && group.Focus.IsValid())
+			{
+				previousFocus[groupId] = group.Focus;
+			}
+		}
 		this->GlobalCarrierIndex.clear();
 		for (auto it = this->Groups.begin(); it != this->Groups.end();)
 		{
@@ -2189,6 +2198,24 @@ void SkillUIManager::EnsureGlobalCarrierIndex()
 				{
 					this->CollectGroupsForUnits({ unit }, true);
 				}
+			}
+		}
+		for (auto& [groupId, group] : this->Groups)
+		{
+			if (!group.Global)
+			{
+				continue;
+			}
+			this->SortGroupSets(group);
+			auto previous = previousFocus.find(groupId);
+			if (previous != previousFocus.end()
+				&& group.Members.find(previous->second) != group.Members.end())
+			{
+				group.Focus = previous->second;
+			}
+			else
+			{
+				this->RecomputeGroupFocus(group);
 			}
 		}
 		this->RebuildGlobalIndex();
@@ -2602,16 +2629,14 @@ void SkillUIManager::Invalidate(SkillInvalidateReason reason,
 		}
 		break;
 	case SkillInvalidateReason::HouseConditions:
+		this->InvalidateMask |= static_cast<uint8_t>(SkillInvalidateBit::Local);
+		this->DirtyGlobalGroups.insert(this->GlobalAllGroupsKey);
 		for (auto& [id, group] : this->Groups)
 		{
 			group.Dirty = true;
 			if (group.Global)
 			{
 				this->DirtyGlobalGroups.insert(id);
-			}
-			else
-			{
-				this->InvalidateMask |= static_cast<uint8_t>(SkillInvalidateBit::Local);
 			}
 		}
 		break;
@@ -2948,7 +2973,7 @@ void SkillUIManager::NotifySelectionChanged()
 
 void SkillUIManager::NotifyContainerMembersChanged(TechnoClass* container)
 {
-	if (!container || Unsorted::ScenarioInit > 0)
+	if (!container || ScenarioInitScope::IsRealScenarioInit())
 	{
 		return;
 	}
@@ -3024,7 +3049,7 @@ void SkillUIManager::EnqueueSkillUiEvent(SkillUiEventType type, TechnoClass* uni
 
 void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
 {
-	if (!house || house != HouseClass::CurrentPlayer || Unsorted::ScenarioInit > 0)
+	if (!house || house != HouseClass::CurrentPlayer || ScenarioInitScope::IsRealScenarioInit())
 	{
 		return;
 	}
@@ -3045,7 +3070,7 @@ void SkillUIManager::NotifyHouseTechChanged(HouseClass* house)
 void SkillUIManager::NotifyHouseInventoryChanged(HouseClass* house)
 {
 	if (!house || house != HouseClass::CurrentPlayer
-		|| Unsorted::ScenarioInit > 0
+		|| ScenarioInitScope::IsRealScenarioInit()
 		|| !SkillTypeRegistry::AnyUsesInventoryConditions())
 	{
 		return;
@@ -3120,7 +3145,7 @@ bool SkillUIManager::UnitUsesVeterancyConditions(TechnoClass* unit) const
 void SkillUIManager::NotifyUnitAvailabilityChanged(TechnoClass* unit,
 	SkillAvailabilityChangeReason reason)
 {
-	if (!unit || Unsorted::ScenarioInit > 0)
+	if (!unit || ScenarioInitScope::IsRealScenarioInit())
 	{
 		return;
 	}
@@ -3778,6 +3803,11 @@ namespace SkillUiBus
 	void PublishContainerMembersChanged(TechnoClass* container)
 	{
 		SkillUIManager::NotifyContainerMembersChanged(container);
+	}
+
+	void ConsumePendingProductionAdd(DWORD unitId, uint64_t skillId)
+	{
+		SkillUIManager::Instance.ConsumePendingProductionAdd(unitId, skillId);
 	}
 
 	void RequestPlayerTargeting(uint64_t skillId, uint8_t targetKind,
